@@ -1,0 +1,77 @@
+#!/usr/bin/env bash
+set -euo pipefail
+here=$(dirname "$(readlink -f "$0")")
+project=$(realpath -e "${1:-.}")
+
+die() { echo "claude-sandbox: $*" >&2; exit 1; }
+
+check_mountable() {
+	[[ -d $1 ]] || die "$1 is not a folder"
+	[[ $HOME/ != "$1"/* && $1 != / ]] || die "refusing $1: it contains your home directory"
+	[[ $1 != "$HOME"/.* ]] || die "refusing $1: hidden folders in your home directory hold settings and keys"
+	[[ $here/ != "$1"/* && $1/ != "$here"/* ]] || die "refusing $1: it holds the sandbox policy"
+	[[ $1 != /usr* && $1 != /etc* && $1 != /sandbox* && $1 != /run* && $1 != /opt/openshell* ]] || die "refusing system path $1"
+	[[ $1 != *[\"\',]* ]] || die "unsupported character in path $1"
+}
+
+mounts=()
+writable=()
+mount_rw() { mounts+=("$1" false); writable+=("$1"); }
+mount_ro() { [[ ! -e $1 ]] || mounts+=("$1" true); }
+
+check_mountable "$project"
+mount_rw "$project"
+
+for settings in .claude .cursor .codex; do
+	mkdir -p "$project/$settings"
+	mount_ro "$project/$settings"
+done
+
+if [[ -e $project/.git ]]; then
+	gitdir=$(git -C "$project" rev-parse --path-format=absolute --git-dir)
+	common=$(git -C "$project" rev-parse --path-format=absolute --git-common-dir)
+	[[ -z $(git -C "$project" config --get core.hooksPath || true) ]] || echo "claude-sandbox: core.hooksPath is set; those hooks are writable by the agent unless they are in .git/hooks" >&2
+	if [[ $common != "$project"/* ]]; then
+		check_mountable "$common"
+		mount_rw "$common"
+		mount_ro "$project/.git"
+	fi
+	mkdir -p "$common/hooks" "$common/modules" "$common/worktrees"
+	mount_ro "$common/hooks"
+	mount_ro "$common/config"
+	mount_ro "$common/modules"
+	mount_ro "$common/worktrees"
+	if [[ $gitdir != "$common" ]]; then
+		mounts+=("$gitdir" false)
+		mount_ro "$gitdir/commondir"
+		mount_ro "$gitdir/gitdir"
+		mount_ro "$gitdir/config.worktree"
+		mount_ro "$gitdir/modules"
+	fi
+	if [[ -f $project/.gitmodules ]]; then
+		while read -r _ path; do
+			mount_ro "$project/$path/.git"
+		done < <(git config -f "$project/.gitmodules" --get-regexp '\.path$' || true)
+	fi
+elif git -C "$project" rev-parse --is-inside-work-tree >/dev/null 2>&1; then
+	echo "claude-sandbox: $project is inside a git repository but is not its top folder, so git will not work in the sandbox" >&2
+fi
+
+slug=$(basename "$project" | tr '[:upper:]' '[:lower:]' | tr -c 'a-z0-9\n' '-' | cut -c1-12)
+slug=${slug%%-}
+name="$slug-$(printf '%s' "$project" | sha256sum | cut -c1-6)"
+
+if ! openshell sandbox get "$name" >/dev/null 2>&1; then
+	driver=$(printf '%s\t%s\n' "${mounts[@]}" | jq -Rsc '{docker: {mounts: [split("\n")[] | select(length > 0) | split("\t") | {type: "bind", source: .[0], target: .[0], read_only: (.[1] == "true")}]}}')
+	policy=$(mktemp --suffix=.yaml)
+	trap 'rm -f "$policy"' EXIT
+	list=$(printf '"%s", ' "${writable[@]}")
+	awk -v list="$list" '{ sub(/read_write: \[/, "read_write: [" list) } 1' "$here/policies/claude.yaml" > "$policy"
+	openshell sandbox create --name "$name" --from agent-sandbox:latest --policy "$policy" \
+		--driver-config-json "$driver" --no-auto-providers --detach -- sleep infinity
+	rm -f "$policy"
+	trap - EXIT
+fi
+
+if (( $# > 1 )); then command=("${@:2}"); else command=(claude); fi
+exec openshell sandbox exec --name "$name" --workdir "$project" -- "${command[@]}"

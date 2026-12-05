@@ -1,0 +1,18 @@
+version: 1
+
+filesystem_policy:
+  include_workdir: true
+  read_only: [/usr, /lib, /lib64, /bin, /etc, /proc, /dev/urandom, /var/log]
+  read_write: [/sandbox, /tmp, /dev/null]
+
+landlock:
+  compatibility: hard_requirement
+
+network_policies:
+  claude:
+    endpoints:
+      - { host: api.anthropic.com, port: 443, protocol: rest, access: read-write, enforcement: enforce }
+      - { host: platform.claude.com, port: 443, protocol: rest, access: read-write, enforcement: enforce }
+      - { host: claude.ai, port: 443, protocol: rest, access: read-write, enforcement: enforce }
+    binaries:
+      - { path: /usr/bin/claude }

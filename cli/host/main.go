@@ -81,6 +81,7 @@ func hook() {
 	}
 	req, _ := http.NewRequest("POST", strings.TrimSuffix(brokerURL(), "/")+"/v1/hook", bytes.NewReader(data))
 	req.Header.Set("Authorization", "Bearer "+token())
+	req.Header.Set("X-Keel-Account", os.Getenv("KEEL_ACCOUNT"))
 	resp, err := http.DefaultClient.Do(req)
 	if err != nil {
 		fmt.Fprintln(os.Stderr, "host: budget check skipped, broker unreachable:", err)

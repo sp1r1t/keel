@@ -68,10 +68,15 @@ Each agent CLI gets a home folder created by `keel init`, separate from the host
 
 - **Shared read-only part** (`~/.local/share/keel/homes/claude/shared`, mounted at `/etc/claude-code`): Claude Code's managed settings, which hold the budget hooks, and a `CLAUDE.md` for sandboxed agents. Managed settings take precedence over every other settings file, and the mount is read-only, so an agent cannot remove its own hooks.
 - **Writable part per sandbox** (`~/.local/share/keel/homes/claude/<sandbox>`, at the same path, as `CLAUDE_CONFIG_DIR`): transcripts, session state, to-dos. Agents of one project do not see the history of other projects. Deleting a sandbox keeps it.
-- **Login:** one long-lived token from `claude setup-token`, stored with `keel login` and passed to new sandboxes as `CLAUDE_CODE_OAUTH_TOKEN`. Without it, each sandbox logs in once with `/login`.
+- **Accounts:** a Keel account is one login of a provider. Only `anthropic` exists so far (a Claude subscription; the login is a long-lived token from `claude setup-token`); the store has a provider field so others can follow.
+  - `keel account add|default|remove`, `keel accounts`, `keel login [<account>]`. One account is the default; the first one added becomes it.
+  - Each account links to a Claude config folder on the host (for example `~/.claude-work`), which selects its budget calibration.
+  - The account is picked per session, not per sandbox: `keel start --account <name>` and `keel resume --account <name>`, the default otherwise. One sandbox can run sessions of different accounts without being recreated.
+  - At each start Keel writes the token to a file in the sandbox's agent home and a wrapper puts it into `CLAUDE_CODE_OAUTH_TOKEN`, so it shows neither in the sandbox definition nor in the host's process list. `KEEL_ACCOUNT` names the account; `host --hook` sends it to the broker, which prices the session with that account's calibration.
+  - Every command asks for the values left out, with Tab completion of names and folders.
 - **Budget:** `keel init` gives the homes folder the budget calibration of the account sandboxes log in with. The sandbox's hook (`host --hook`) sends each event to the broker, which keeps the budget state on the host, out of the agent's reach.
 
-The login token is readable by the agent. The network policy limits where it can be sent: only the agent CLI may reach its provider. (OpenShell providers could hide it from the agent; a later step.)
+The login token is readable by the agent, and so is `KEEL_ACCOUNT`: an agent could name another configured account to the broker and be priced with that account's calibration. The network policy limits where it can be sent: only the agent CLI may reach its provider. (OpenShell providers could hide it from the agent; a later step.)
 
 Codex (`CODEX_HOME`) and Cursor get homes with the same split.
 
@@ -191,6 +196,6 @@ Resuming a session after a long pause loads its whole context again at full pric
 1. Token budget hook for Claude (built; active for `~/.claude-7bit` and `~/.claude-work`; `keel` CLI with zsh and bash completion).
 2. Host reachability test (done: `tests/host-reach.sh` passes on macOS with the VM driver and on Linux).
 3. Host broker with `gradle`, `adb`, `device` and `nmap` (built and tested on both platforms; running as a service on the Linux host).
-4. Main sandbox: `keel init`, `keel login`, `keel start|stop|delete` with the Debian slim image (`image/Dockerfile`, `make keel-image`), agent homes and budget through the broker (done on Linux; `tests/start-e2e.sh`). Not yet: `idle_stop`, macOS (needs an arm64 image), Keel profiles beyond the broker profile.
+4. Main sandbox: `keel init`, accounts (`keel account`, `keel login`), `keel start|stop|delete|resume` with the Debian slim image (`image/Dockerfile`, `make keel-image`), agent homes and budget through the broker (done on Linux; `tests/start-e2e.sh`). Not yet: `idle_stop`, macOS (needs an arm64 image), Keel profiles beyond the broker profile.
 5. Setup repository: Debian slim image in a registry, Podman on Linux, VM driver on macOS, `make install-host`, `make init`, profiles.
 6. Codex, then Cursor.

@@ -258,8 +258,13 @@ func sessions(args []string) error {
 				if t := lastUsage(st); !t.IsZero() {
 					row.active = t
 				}
-				if acct.USDPerPct > 0 {
-					row.usedPct, row.calibrated = usd/acct.USDPerPct, true
+				cal := acct
+				if a, ok := c.Accounts[st.Account]; ok && st.Account != account {
+					cal = a
+					row.account = tilde(st.Account) + " (sandbox)"
+				}
+				if cal.USDPerPct > 0 {
+					row.usedPct, row.calibrated = usd/cal.USDPerPct, true
 				}
 				if st.Kind != "" {
 					row.limit = fmt.Sprintf("%.0f%%", st.LimitPct+st.granted(now))

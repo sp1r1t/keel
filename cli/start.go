@@ -1,7 +1,6 @@
 package main
 
 import (
-	"bufio"
 	"crypto/sha256"
 	"encoding/hex"
 	"encoding/json"
@@ -21,7 +20,7 @@ import (
 const startHelp = `keel start: start the main sandbox of a project folder and run Claude in it
 
 Usage:
-  keel start [--profile <p>] [--recreate] [<folder>] [-- <command>...]
+  keel start [--account <a>] [--profile <p>] [--recreate] [<folder>] [-- <command>...]
   keel stop [--profile <p>] [<folder>]       stop it; keel start resumes it in seconds
   keel delete [--profile <p>] [<folder>]     delete it and its broker token; the agent
                                              home (login, history) is kept
@@ -43,6 +42,7 @@ What the sandbox gets:
   - the token budget of a main session, checked on the host by the broker
 
 Options:
+  --account <a>   log in with this account (keel accounts), default: the default account
   --profile <p>   broker profile (see keel broker status), default android
   --recreate      delete and create the sandbox again (picks up a new image,
                   new mounts or a new policy); the agent home is kept
@@ -62,8 +62,7 @@ settings with the budget hooks, a CLAUDE.md for sandboxes) and sets the
 token budget calibration for sandboxes to that of the account sandboxes
 log in with (default: $CLAUDE_CONFIG_DIR, else ~/.claude).
 
-Login: run "claude setup-token" with that account, then "keel login" and
-paste the token. Without it, log in once per sandbox with /login.
+Logins: keel account add (see keel account --help).
 `
 
 const sandboxClaudeMD = `# Keel sandbox
@@ -92,9 +91,6 @@ a short handoff note: what is done, what is left, and the next step.
 func keelDataDir() string { return filepath.Join(home(), ".local", "share", "keel") }
 func homesRoot() string   { return filepath.Join(keelDataDir(), "homes", "claude") }
 func sharedHome() string  { return filepath.Join(homesRoot(), "shared") }
-func oauthTokenPath() string {
-	return filepath.Join(filepath.Dir(configPath()), "claude-oauth-token")
-}
 
 func managedSettings() []byte {
 	h := []map[string]any{{"type": "command", "command": "/usr/local/bin/host --hook", "timeout": 15}}
@@ -169,33 +165,9 @@ func keelInit(args []string) error {
 		}
 		fmt.Printf("budget: sandboxes use the calibration of %s %s\n", tilde(account), cal)
 	}
-	if _, err := os.Stat(oauthTokenPath()); err != nil {
-		fmt.Printf("login: run CLAUDE_CONFIG_DIR=%s claude setup-token, then keel login\n", tilde(account))
+	if s, err := loadAccounts(); err == nil && len(s.Accounts) == 0 {
+		fmt.Println("login: add the account sandboxes log in with: keel account add")
 	}
-	return nil
-}
-
-func keelLogin(args []string) error {
-	if len(args) > 0 {
-		fmt.Println("keel login: paste the token from claude setup-token; it is stored for all sandboxes")
-		return nil
-	}
-	fmt.Fprint(os.Stderr, "token from claude setup-token: ")
-	line, err := bufio.NewReader(os.Stdin).ReadString('\n')
-	if err != nil && line == "" {
-		return err
-	}
-	tok := strings.TrimSpace(line)
-	if !strings.HasPrefix(tok, "sk-ant-") {
-		return errors.New("that does not look like a token from claude setup-token (sk-ant-...)")
-	}
-	if err := os.MkdirAll(filepath.Dir(oauthTokenPath()), 0o755); err != nil {
-		return err
-	}
-	if err := os.WriteFile(oauthTokenPath(), []byte(tok+"\n"), 0o600); err != nil {
-		return err
-	}
-	fmt.Fprintf(os.Stderr, "stored; new sandboxes log in with it (existing ones: keel start --recreate)\n")
 	return nil
 }
 
@@ -444,6 +416,8 @@ func parseStartArgs(args []string, allowCommand bool) (project, profile string, 
 	for i := 0; i < len(args); i++ {
 		a := args[i]
 		switch {
+		case a == "--account" && i+1 < len(args): // handled by takeAccount
+			i++
 		case a == "--":
 			if !allowCommand {
 				return "", "", false, nil, errors.New("no command allowed here")
@@ -482,7 +456,12 @@ func keelStart(args []string) error {
 		fmt.Print(startHelp)
 		return nil
 	}
+	acct, args := takeAccount(args)
 	project, profile, recreate, command, err := parseStartArgs(args, true)
+	if err != nil {
+		return err
+	}
+	login, err := sessionLogin(acct)
 	if err != nil {
 		return err
 	}
@@ -493,7 +472,7 @@ func keelStart(args []string) error {
 	if len(command) == 0 {
 		command = []string{"claude"}
 	}
-	return execIn(sb, project, command)
+	return execIn(sb, project, login, command)
 }
 
 // ensureSandbox creates, starts or resumes a folder's main sandbox and waits until it is ready.
@@ -545,13 +524,78 @@ func ensureSandbox(project, profile string, recreate bool) (string, error) {
 	return s.name, waitReady(s.name, 3*time.Minute)
 }
 
-// execIn replaces keel with a command in the sandbox, in the given folder.
-func execIn(name, dir string, command []string) error {
+// takeAccount removes --account <name> from the arguments.
+func takeAccount(args []string) (string, []string) {
+	var rest []string
+	name := ""
+	for i := 0; i < len(args); i++ {
+		if args[i] == "--" {
+			rest = append(rest, args[i:]...)
+			break
+		}
+		if args[i] == "--account" && i+1 < len(args) {
+			name = args[i+1]
+			i++
+			continue
+		}
+		rest = append(rest, args[i])
+	}
+	return name, rest
+}
+
+type sessionAccount struct {
+	name, token string
+}
+
+// sessionLogin resolves the account of a session and its token, asking for a login if it has none.
+func sessionLogin(name string) (*sessionAccount, error) {
+	s, err := loadAccounts()
+	if err != nil {
+		return nil, err
+	}
+	name, a, err := s.resolve(name)
+	if err != nil {
+		return nil, err
+	}
+	tok, err := accountToken(name)
+	if err != nil {
+		if !isTerminal(os.Stdin) {
+			return nil, fmt.Errorf("account %s has no login yet: keel login %s", name, name)
+		}
+		fmt.Fprintf(os.Stderr, "account %s (%s) has no login yet.\n", name, a.Provider)
+		if err := login(s, name); err != nil {
+			return nil, err
+		}
+		if tok, err = accountToken(name); err != nil {
+			return nil, err
+		}
+	}
+	return &sessionAccount{name: name, token: tok}, nil
+}
+
+// execIn replaces keel with a command in the sandbox, in the given folder, logged in with the account.
+// The token goes into a file in the sandbox's agent home, so it shows neither in the sandbox's
+// definition nor in the host's process list; a wrapper puts it into Claude's environment.
+func execIn(name, dir string, acct *sessionAccount, command []string) error {
 	bin, err := exec.LookPath("openshell")
 	if err != nil {
 		return err
 	}
-	argv := append([]string{"openshell", "sandbox", "exec", "--name", name, "--workdir", dir, "--"}, command...)
+	argv := []string{"openshell", "sandbox", "exec", "--name", name, "--workdir", dir}
+	if acct != nil {
+		tokFile := filepath.Join(homesRoot(), name, ".keel", "token-"+acct.name)
+		if err := os.MkdirAll(filepath.Dir(tokFile), 0o700); err != nil {
+			return err
+		}
+		if err := os.WriteFile(tokFile, []byte(acct.token+"\n"), 0o600); err != nil {
+			return err
+		}
+		argv = append(argv, "--env", "KEEL_ACCOUNT="+acct.name, "--", "sh", "-c",
+			`CLAUDE_CODE_OAUTH_TOKEN=$(cat "$1") && export CLAUDE_CODE_OAUTH_TOKEN && shift && exec "$@"`, "keel-login", tokFile)
+	} else {
+		argv = append(argv, "--")
+	}
+	argv = append(argv, command...)
 	return syscall.Exec(bin, argv, os.Environ())
 }
 
@@ -576,9 +620,6 @@ func createSandbox(s *sandboxSpec, bc *BrokerConfig) error {
 		"CLAUDE_CONFIG_DIR=" + s.agentHome(),
 		"CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC=1",
 		"DISABLE_AUTOUPDATER=1",
-	}
-	if b, err := os.ReadFile(oauthTokenPath()); err == nil {
-		env = append(env, "CLAUDE_CODE_OAUTH_TOKEN="+strings.TrimSpace(string(b)))
 	}
 	args := []string{"sandbox", "create", "--name", s.name, "--from", s.image, "--policy", tmp.Name(),
 		"--driver-config-json", s.driverConfig(), "--no-auto-providers", "--detach"}

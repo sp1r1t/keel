@@ -857,8 +857,15 @@ func handleHook(w http.ResponseWriter, req *http.Request) {
 	if kind == "" {
 		kind = "main"
 	}
+	// The session's account (keel start --account) decides the budget calibration.
+	accountDir := ""
+	if name := req.Header.Get("X-Keel-Account"); name != "" {
+		if s, err := loadAccounts(); err == nil && s.Accounts[name] != nil {
+			accountDir = s.Accounts[name].ConfigDir
+		}
+	}
 	var out strings.Builder
-	if err := runHook(data, &out, kind); err != nil {
+	if err := runHook(data, &out, kind, accountDir); err != nil {
 		logRequest(name, []string{"hook", in.HookEventName}, "error: "+err.Error())
 		return
 	}

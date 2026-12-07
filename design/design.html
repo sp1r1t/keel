@@ -315,19 +315,44 @@ hooks.</li>
 same path, as <code>CLAUDE_CONFIG_DIR</code>): transcripts, session
 state, to-dos. Agents of one project do not see the history of other
 projects. Deleting a sandbox keeps it.</li>
-<li><strong>Login:</strong> one long-lived token from
-<code>claude setup-token</code>, stored with <code>keel login</code> and
-passed to new sandboxes as <code>CLAUDE_CODE_OAUTH_TOKEN</code>. Without
-it, each sandbox logs in once with <code>/login</code>.</li>
+<li><strong>Accounts:</strong> a Keel account is one login of a
+provider. Only <code>anthropic</code> exists so far (a Claude
+subscription; the login is a long-lived token from
+<code>claude setup-token</code>); the store has a provider field so
+others can follow.
+<ul>
+<li><code>keel account add|default|remove</code>,
+<code>keel accounts</code>, <code>keel login [&lt;account&gt;]</code>.
+One account is the default; the first one added becomes it.</li>
+<li>Each account links to a Claude config folder on the host (for
+example <code>~/.claude-work</code>), which selects its budget
+calibration.</li>
+<li>The account is picked per session, not per sandbox:
+<code>keel start --account &lt;name&gt;</code> and
+<code>keel resume --account &lt;name&gt;</code>, the default otherwise.
+One sandbox can run sessions of different accounts without being
+recreated.</li>
+<li>At each start Keel writes the token to a file in the sandbox's agent
+home and a wrapper puts it into <code>CLAUDE_CODE_OAUTH_TOKEN</code>, so
+it shows neither in the sandbox definition nor in the host's process
+list. <code>KEEL_ACCOUNT</code> names the account;
+<code>host --hook</code> sends it to the broker, which prices the
+session with that account's calibration.</li>
+<li>Every command asks for the values left out, with Tab completion of
+names and folders.</li>
+</ul></li>
 <li><strong>Budget:</strong> <code>keel init</code> gives the homes
 folder the budget calibration of the account sandboxes log in with. The
 sandbox's hook (<code>host --hook</code>) sends each event to the
 broker, which keeps the budget state on the host, out of the agent's
 reach.</li>
 </ul>
-<p>The login token is readable by the agent. The network policy limits
-where it can be sent: only the agent CLI may reach its provider.
-(OpenShell providers could hide it from the agent; a later step.)</p>
+<p>The login token is readable by the agent, and so is
+<code>KEEL_ACCOUNT</code>: an agent could name another configured
+account to the broker and be priced with that account's calibration. The
+network policy limits where it can be sent: only the agent CLI may reach
+its provider. (OpenShell providers could hide it from the agent; a later
+step.)</p>
 <p>Codex (<code>CODEX_HOME</code>) and Cursor get homes with the same
 split.</p>
 <h2 id="host-broker">Host broker</h2>
@@ -564,8 +589,9 @@ passes on macOS with the VM driver and on Linux).</li>
 <li>Host broker with <code>gradle</code>, <code>adb</code>,
 <code>device</code> and <code>nmap</code> (built and tested on both
 platforms; running as a service on the Linux host).</li>
-<li>Main sandbox: <code>keel init</code>, <code>keel login</code>,
-<code>keel start|stop|delete</code> with the Debian slim image
+<li>Main sandbox: <code>keel init</code>, accounts
+(<code>keel account</code>, <code>keel login</code>),
+<code>keel start|stop|delete|resume</code> with the Debian slim image
 (<code>image/Dockerfile</code>, <code>make keel-image</code>), agent
 homes and budget through the broker (done on Linux;
 <code>tests/start-e2e.sh</code>). Not yet: <code>idle_stop</code>, macOS

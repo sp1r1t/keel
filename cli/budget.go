@@ -361,11 +361,12 @@ func hook() error {
 	if err != nil {
 		return err
 	}
-	return runHook(b, os.Stdout, "")
+	return runHook(b, os.Stdout, "", "")
 }
 
-// runHook handles one hook event. kind overrides KEEL_KIND (the broker passes the sandbox's kind).
-func runHook(data []byte, w io.Writer, kind string) error {
+// runHook handles one hook event. kind overrides KEEL_KIND (the broker passes the sandbox's kind);
+// accountDir, if set, is the calibrated account the session is logged in with.
+func runHook(data []byte, w io.Writer, kind, accountDir string) error {
 	var in HookInput
 	if err := json.Unmarshal(data, &in); err != nil {
 		return err
@@ -406,6 +407,9 @@ func runHook(data []byte, w io.Writer, kind string) error {
 	}
 
 	account, acct, ok := c.account(in.TranscriptPath)
+	if a, found := c.Accounts[accountDir]; accountDir != "" && found {
+		account, acct, ok = accountDir, a, true
+	}
 	if !ok || acct.USDPerPct <= 0 {
 		fmt.Fprintf(os.Stderr, "keel: no calibration for %q, not enforcing\n", account)
 		return nil

@@ -43,6 +43,12 @@ _keel_sandbox_sessions() {
   _describe -V -t sessions 'sandbox session' ids
 }
 
+_keel_accounts() {
+  local -a names
+  names=(${(f)"$(_call_program accounts keel account names 2>/dev/null)"})
+  _describe -t accounts 'account' names
+}
+
 _keel_sandboxes() {
   local -a names
   names=(${${(f)"$(_call_program sandboxes keel broker list 2>/dev/null)"}[2,-1]%% *})
@@ -60,9 +66,11 @@ _keel() {
     cmd)
       local -a cmds=(
         'init:create the agent homes for sandboxes'
-        'login:store the Claude login for sandboxes'
+        'login:store an account'"'"'s login'
         'start:start a folder'"'"'s main sandbox and run claude in it'
         'resume:continue a sandbox session'
+        'accounts:list the accounts sandboxes log in with'
+        'account:add, remove or choose the default account'
         'stop:stop a folder'"'"'s main sandbox'
         'delete:delete a folder'"'"'s main sandbox (the agent home stays)'
         'sessions:list sessions and their budget use'
@@ -79,6 +87,7 @@ _keel() {
         start)
           _arguments \
             '(- *)'{-h,--help}'[show help]' \
+            '--account[log in with this account]:account:_keel_accounts' \
             '--profile[broker profile]:profile:(android recon)' \
             '--recreate[create the sandbox again]' \
             '1:folder:_files -/' \
@@ -88,11 +97,36 @@ _keel() {
           _arguments \
             '(- *)'{-h,--help}'[show help]' \
             '(-y --yes)'{-y,--yes}'[resume without asking about an expired cache]' \
+            '--account[log in with this account]:account:_keel_accounts' \
             '1: :->target' && ret=0
           if [[ $state == target ]]; then
             _keel_sandbox_sessions
             _files -/ && ret=0
           fi
+          ;;
+        login)
+          _arguments '1:account:_keel_accounts' && ret=0
+          ;;
+        account)
+          _arguments -C '(- *)'{-h,--help}'[show help]' '1: :->sub' '*:: :->subargs' && return 0
+          case $state in
+            sub)
+              local -a subs=(
+                'add:add an account (asks for missing values)'
+                'list:list accounts'
+                'default:make an account the default'
+                'remove:remove an account and its login'
+              )
+              _describe -t commands 'account command' subs && ret=0
+              ;;
+            subargs)
+              case $words[1] in
+                add) _arguments '1:account name:' '--provider[login provider]:provider:(anthropic)' '--config-dir[the account'"'"'s Claude config folder]:folder:_files -/' && ret=0 ;;
+                default) _arguments '1:account:_keel_accounts' && ret=0 ;;
+                remove) _arguments '1:account:_keel_accounts' '(-y --yes)'{-y,--yes}'[do not ask]' && ret=0 ;;
+              esac
+              ;;
+          esac
           ;;
         stop|delete)
           _arguments '--profile[broker profile]:profile:(android recon)' '1:folder:_files -/' && ret=0
@@ -181,10 +215,22 @@ _keel() {
   local cur=${COMP_WORDS[COMP_CWORD]}
   COMPREPLY=()
   if [[ $COMP_CWORD == 1 ]]; then
-    COMPREPLY=($(compgen -W "init login start resume stop delete sessions budget broker completion help --help" -- "$cur"))
+    COMPREPLY=($(compgen -W "init accounts account login start resume stop delete sessions budget broker completion help --help" -- "$cur"))
     return
   fi
   case ${COMP_WORDS[1]} in
+    login) COMPREPLY=($(compgen -W "$(keel account names 2>/dev/null)" -- "$cur")) ;;
+    account)
+      if [[ $COMP_CWORD == 2 ]]; then
+        COMPREPLY=($(compgen -W "add list default remove --help" -- "$cur"))
+      elif [[ ${COMP_WORDS[2]} =~ ^(default|remove)$ ]]; then
+        COMPREPLY=($(compgen -W "$(keel account names 2>/dev/null)" -- "$cur"))
+      elif [[ ${COMP_WORDS[COMP_CWORD-1]} == --config-dir ]]; then
+        COMPREPLY=($(compgen -d -- "$cur"))
+      else
+        COMPREPLY=($(compgen -W "--provider --config-dir" -- "$cur"))
+      fi
+      ;;
     resume) COMPREPLY=($(compgen -W "$(keel resume --ids 2>/dev/null | cut -f1) --yes" -- "$cur")) ;;
     start|stop|delete) COMPREPLY=($(compgen -d -W "--profile --recreate" -- "$cur")) ;;
     sessions) COMPREPLY=($(compgen -W "--all --ids --help" -- "$cur")) ;;

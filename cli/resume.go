@@ -16,8 +16,8 @@ import (
 const resumeHelp = `keel resume: continue a Claude session of a Keel sandbox
 
 Usage:
-  keel resume <session> [--yes]    continue that session in its sandbox and folder
-  keel resume [<folder>]           pick a session in the folder's main sandbox
+  keel resume [--account <a>] <session> [--yes]   continue that session in its sandbox and folder
+  keel resume [--account <a>] [<folder>]          pick a session in the folder's main sandbox
   keel resume --ids                list sandbox sessions (for shell completion)
 
 The sandbox is started or resumed first if needed. Session IDs complete in
@@ -116,6 +116,7 @@ func keelResume(args []string) error {
 		fmt.Print(resumeHelp)
 		return nil
 	}
+	acctName, args := takeAccount(args)
 	yes, ids := false, false
 	var rest []string
 	for _, a := range args {
@@ -169,11 +170,15 @@ func keelResume(args []string) error {
 			if !resumeCost(s, yes) {
 				return nil
 			}
+			login, err := sessionLogin(acctName)
+			if err != nil {
+				return err
+			}
 			name, err := ensureSandbox(s.cwd, profile, false)
 			if err != nil {
 				return err
 			}
-			return execIn(name, s.cwd, []string{"claude", "--resume", s.id})
+			return execIn(name, s.cwd, login, []string{"claude", "--resume", s.id})
 		}
 		if info, err := os.Stat(rest[0]); err != nil || !info.IsDir() {
 			return fmt.Errorf("no sandbox session %s (keel resume --ids lists them)", rest[0])
@@ -185,11 +190,15 @@ func keelResume(args []string) error {
 	if err != nil {
 		return err
 	}
+	login, err := sessionLogin(acctName)
+	if err != nil {
+		return err
+	}
 	name, err := ensureSandbox(project, profile, false)
 	if err != nil {
 		return err
 	}
-	return execIn(name, project, []string{"claude", "--resume"})
+	return execIn(name, project, login, []string{"claude", "--resume"})
 }
 
 // isTerminal reports whether f is a terminal (a character device alone could be /dev/null).

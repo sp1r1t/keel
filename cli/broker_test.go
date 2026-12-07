@@ -23,7 +23,7 @@ func testSetup(t *testing.T) (*BrokerConfig, *Sandbox, string) {
 		{"id":"emulator-5554","holder":"sb1"},
 		{"id":"emulator-5556","holder":"other"},
 		{"id":"serenity-8","holder":"sb1"}]}`), 0o644)
-	phoneSerial = func(model string) string {
+	phoneSerial = func(adb, model string) string {
 		if model == "SM_F776B" {
 			return "R5CX1234"
 		}

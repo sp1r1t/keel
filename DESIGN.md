@@ -75,7 +75,10 @@ Codex (`CODEX_HOME`) and Cursor get homes with the same split.
 
 ## Host broker
 
-A small Go service on the host that runs approved host commands for sandboxes: `keel broker serve`, running as a user service (`service/keel-broker.service` for systemd, `service/sh.keel.broker.plist` for launchd).
+A small Go service on the host that runs approved host commands for sandboxes: `keel broker serve`. Sandboxes reach host programs and devices only through it; their network access is governed by the OpenShell policy instead.
+
+- `keel broker init` writes the config from the tools it finds (Java, Android SDK, `adb`, Gradle, `nmap`, the `device` script and its phone models, the local network for `nmap`).
+- `keel broker install` runs the broker as a user service, now and at login: systemd on Linux, launchd on macOS. `keel broker uninstall` removes it.
 
 - Inside the sandbox, the `host` client (a separate small binary) sends the command words, the working folder and the sandbox's token, for example `host gradle :app:assembleDebug`.
 - The broker listens on the host's loopback only (`127.0.0.1:7777`); it refuses to start on any other address.
@@ -182,6 +185,6 @@ Resuming a session after a long pause loads its whole context again at full pric
 
 1. Token budget hook for Claude (built; active for `~/.claude-7bit` and `~/.claude-work`; `keel` CLI with zsh and bash completion).
 2. Host reachability test (done: `tests/host-reach.sh` passes on macOS with the VM driver and on Linux).
-3. Host broker with `gradle`, `adb`, `device` and `nmap` (built and tested on both platforms; not yet installed as a service).
+3. Host broker with `gradle`, `adb`, `device` and `nmap` (built and tested on both platforms; running as a service on the Linux host).
 4. Setup repository: Debian slim image in a registry, Podman on Linux, VM driver on macOS, `make install-host`, `make init`, profiles.
 5. Codex, then Cursor.

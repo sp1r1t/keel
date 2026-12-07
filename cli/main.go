@@ -14,7 +14,7 @@ Usage:
   keel budget status <session>                  show one session's usage and limit
   keel budget grant <session> <percent>         give a session more budget
   keel budget hook                              run as a Claude Code hook
-  keel broker serve|add|remove|list|check       run host commands for sandboxes
+  keel broker init|install|add|list|check ...   run host commands for sandboxes
   keel completion zsh|bash                      print a shell completion script
   keel <command> -h                             help for a command
 

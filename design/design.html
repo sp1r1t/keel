@@ -317,34 +317,42 @@ its provider.</p>
 split.</p>
 <h2 id="host-broker">Host broker</h2>
 <p>A small Go service on the host that runs approved host commands for
-sandboxes: <code>keel broker serve</code>, running as a user service
-(<code>service/keel-broker.service</code> for systemd,
-<code>service/sh.keel.broker.plist</code> for launchd).</p>
+sandboxes: <code>keel broker serve</code>. Sandboxes reach host programs
+and devices only through it; their network access is governed by the
+OpenShell policy instead.</p>
 <ul>
-<li>Inside the sandbox, the <code>host</code> client (a separate small
-binary) sends the command words, the working folder and the sandbox's
-token, for example <code>host gradle :app:assembleDebug</code>.</li>
-<li>The broker listens on the host's loopback only
+<li><p><code>keel broker init</code> writes the config from the tools it
+finds (Java, Android SDK, <code>adb</code>, Gradle, <code>nmap</code>,
+the <code>device</code> script and its phone models, the local network
+for <code>nmap</code>).</p></li>
+<li><p><code>keel broker install</code> runs the broker as a user
+service, now and at login: systemd on Linux, launchd on macOS.
+<code>keel broker uninstall</code> removes it.</p></li>
+<li><p>Inside the sandbox, the <code>host</code> client (a separate
+small binary) sends the command words, the working folder and the
+sandbox's token, for example
+<code>host gradle :app:assembleDebug</code>.</p></li>
+<li><p>The broker listens on the host's loopback only
 (<code>127.0.0.1:7777</code>); it refuses to start on any other
-address.</li>
-<li>Sandboxes reach it at <code>host.openshell.internal</code>
+address.</p></li>
+<li><p>Sandboxes reach it at <code>host.openshell.internal</code>
 (198.18.0.2), which OpenShell maps to the host, loopback included. This
 works the same with the VM driver on macOS and with containers on
-Linux.</li>
-<li>The network policy allows only the <code>host</code> program, and
+Linux.</p></li>
+<li><p>The network policy allows only the <code>host</code> program, and
 only the broker's port. Other programs and ports are refused, also when
-they bypass the proxy (<code>tests/host-reach.sh</code>).</li>
-<li><code>keel broker add &lt;sandbox&gt; --profile &lt;p&gt; --mount &lt;path&gt;[:ro]</code>
+they bypass the proxy (<code>tests/host-reach.sh</code>).</p></li>
+<li><p><code>keel broker add &lt;sandbox&gt; --profile &lt;p&gt; --mount &lt;path&gt;[:ro]</code>
 registers a sandbox and prints its token. The token reaches the sandbox
 as <code>KEEL_HOST_TOKEN</code>. The broker stores only a hash of it, in
-Keel's state folder.</li>
-<li>The token identifies the sandbox, and with it its profile and
-mounts.</li>
-<li><code>keel broker check &lt;sandbox&gt; -- &lt;command&gt;</code>
-shows what a command would run, or why it is refused.</li>
-<li>Protocol: one HTTP request per command. The reply streams JSON
+Keel's state folder.</p></li>
+<li><p>The token identifies the sandbox, and with it its profile and
+mounts.</p></li>
+<li><p><code>keel broker check &lt;sandbox&gt; -- &lt;command&gt;</code>
+shows what a command would run, or why it is refused.</p></li>
+<li><p>Protocol: one HTTP request per command. The reply streams JSON
 lines: start, waiting for a lock, still running (every 20 seconds), and
-finally the exit code, the last lines and the log path.</li>
+finally the exit code, the last lines and the log path.</p></li>
 </ul>
 <p>Rules:</p>
 <ul>
@@ -529,7 +537,7 @@ configuration although the gateway runs with it.</li>
 passes on macOS with the VM driver and on Linux).</li>
 <li>Host broker with <code>gradle</code>, <code>adb</code>,
 <code>device</code> and <code>nmap</code> (built and tested on both
-platforms; not yet installed as a service).</li>
+platforms; running as a service on the Linux host).</li>
 <li>Setup repository: Debian slim image in a registry, Podman on Linux,
 VM driver on macOS, <code>make install-host</code>,
 <code>make init</code>, profiles.</li>

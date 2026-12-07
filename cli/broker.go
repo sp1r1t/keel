@@ -34,7 +34,11 @@ sandbox, the host client sends a command to the broker, for example
 and the broker runs it on the host, if the sandbox's profile allows it.
 
 Usage:
-  keel broker serve                          run the broker (as a user service)
+  keel broker init [--force] [--print]       write the config from the tools found here
+  keel broker install                        run the broker as a user service (systemd
+                                             on Linux, launchd on macOS), now and at login
+  keel broker uninstall                      stop and remove the service
+  keel broker serve                          run the broker in the foreground
   keel broker add <sandbox> --profile <p> --mount <path>[:ro] ...
                                              register a sandbox, print its token
   keel broker remove <sandbox>               forget a sandbox and its token
@@ -85,14 +89,14 @@ Example config:
 type BrokerTool struct {
 	Path       string            `json:"path"`
 	TimeoutMin float64           `json:"timeout_min"`
-	Register   string            `json:"register"` // device: claim register (devices.json)
-	Phones     map[string]string `json:"phones"`   // device: phone name -> adb model
+	Register   string            `json:"register,omitempty"` // device: claim register (devices.json)
+	Phones     map[string]string `json:"phones,omitempty"`   // device: phone name -> adb model
 }
 
 type BrokerProfile struct {
 	Tools       []string `json:"tools"`
-	NmapTargets []string `json:"nmap_targets"`
-	NmapScans   []string `json:"nmap_scans"`
+	NmapTargets []string `json:"nmap_targets,omitempty"`
+	NmapScans   []string `json:"nmap_scans,omitempty"`
 }
 
 type BrokerConfig struct {
@@ -297,7 +301,7 @@ func planGradle(c *BrokerConfig, sb *Sandbox, args []string, cwd string) (*Plan,
 }
 
 // deviceHolder returns the holder of the device with the given adb serial.
-func deviceHolder(t BrokerTool, serial string) (string, error) {
+func deviceHolder(t BrokerTool, adb, serial string) (string, error) {
 	if t.Register == "" {
 		return "", errors.New(`adb needs the device tool's "register" in the broker config`)
 	}
@@ -325,15 +329,18 @@ func deviceHolder(t BrokerTool, serial string) (string, error) {
 	}
 	// Phones are registered by name; find the name whose model has this serial.
 	for name, model := range t.Phones {
-		if h, ok := ids[name]; ok && phoneSerial(model) == serial {
+		if h, ok := ids[name]; ok && phoneSerial(adb, model) == serial {
 			return h, nil
 		}
 	}
 	return "", nil
 }
 
-var phoneSerial = func(model string) string {
-	out, err := exec.Command("adb", "devices", "-l").Output()
+var phoneSerial = func(adb, model string) string {
+	if adb == "" {
+		adb = "adb"
+	}
+	out, err := exec.Command(adb, "devices", "-l").Output()
 	if err != nil {
 		return ""
 	}
@@ -376,7 +383,7 @@ func planAdb(c *BrokerConfig, sb *Sandbox, name string, args []string, cwd strin
 		if serial == "" {
 			return nil, fmt.Errorf("adb %s needs -s <serial> of a device this sandbox has claimed (host device claim ...)", sub)
 		}
-		holder, err := deviceHolder(c.Tools["device"], serial)
+		holder, err := deviceHolder(c.Tools["device"], c.Tools["adb"].Path, serial)
 		if err != nil {
 			return nil, err
 		}
@@ -993,6 +1000,12 @@ func broker(args []string) error {
 		return nil
 	}
 	switch args[0] {
+	case "init":
+		return brokerInit(args[1:])
+	case "install":
+		return brokerInstall(args[1:])
+	case "uninstall":
+		return brokerUninstall(args[1:])
 	case "serve":
 		return serveBroker()
 	case "add":

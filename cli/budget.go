@@ -51,6 +51,11 @@ type Config struct {
 type Entry struct {
 	TS   int64   `json:"ts"`
 	Cost float64 `json:"cost"`
+	// Token counts, kept only in the temporary state of sessionTokens.
+	In         float64 `json:"-"`
+	Out        float64 `json:"-"`
+	CacheRead  float64 `json:"-"`
+	CacheWrite float64 `json:"-"`
 }
 
 type FileState struct {
@@ -272,7 +277,8 @@ func scan(c *Config, st *State, path string, since int64) error {
 		}
 		u := l.Message.Usage
 		cost := (u.Input*p.Input + u.CacheWrite*p.Input*c.CacheWriteFactor + u.CacheRead*p.CacheRead + u.Output*p.Output) / 1e6
-		st.Entries[l.Message.ID+"|"+l.RequestID] = Entry{TS: t.Unix(), Cost: cost}
+		st.Entries[l.Message.ID+"|"+l.RequestID] = Entry{TS: t.Unix(), Cost: cost,
+			In: u.Input, Out: u.Output, CacheRead: u.CacheRead, CacheWrite: u.CacheWrite}
 	}
 	return nil
 }
@@ -280,14 +286,7 @@ func scan(c *Config, st *State, path string, since int64) error {
 // usage updates the state from all of the session's transcripts and returns the window's cost in USD.
 func usage(c *Config, st *State, transcript, session string, now time.Time) float64 {
 	since := now.Add(-time.Duration(c.WindowHours * float64(time.Hour))).Unix()
-	files := []string{transcript}
-	_ = filepath.WalkDir(filepath.Join(filepath.Dir(transcript), session), func(p string, d os.DirEntry, err error) error {
-		if err == nil && !d.IsDir() && strings.HasSuffix(p, ".jsonl") {
-			files = append(files, p)
-		}
-		return nil
-	})
-	for _, f := range files {
+	for _, f := range sessionFiles(transcript, session) {
 		_ = scan(c, st, f, since)
 	}
 	total := 0.0
@@ -299,6 +298,61 @@ func usage(c *Config, st *State, transcript, session string, now time.Time) floa
 		total += e.Cost
 	}
 	return total
+}
+
+// sessionFiles returns the session's transcript and its subagents' transcripts.
+func sessionFiles(transcript, session string) []string {
+	files := []string{transcript}
+	_ = filepath.WalkDir(filepath.Join(filepath.Dir(transcript), session), func(p string, d os.DirEntry, err error) error {
+		if err == nil && !d.IsDir() && strings.HasSuffix(p, ".jsonl") {
+			files = append(files, p)
+		}
+		return nil
+	})
+	return files
+}
+
+// Tokens adds up the token counts of a set of replies.
+type Tokens struct{ In, Out, CacheRead, CacheWrite float64 }
+
+func (t *Tokens) add(e Entry) {
+	t.In += e.In
+	t.Out += e.Out
+	t.CacheRead += e.CacheRead
+	t.CacheWrite += e.CacheWrite
+}
+
+func (t Tokens) String() string {
+	return fmt.Sprintf("in %s, out %s, cache read %s, cache write %s",
+		fmtTokens(t.In), fmtTokens(t.Out), fmtTokens(t.CacheRead), fmtTokens(t.CacheWrite))
+}
+
+func fmtTokens(n float64) string {
+	switch {
+	case n >= 1e6:
+		return fmt.Sprintf("%.1fM", n/1e6)
+	case n >= 1e3:
+		return fmt.Sprintf("%.0fk", n/1e3)
+	}
+	return fmt.Sprintf("%.0f", n)
+}
+
+// sessionTokens re-reads all of the session's transcripts into a temporary state
+// (the saved state is not touched) and returns the token totals for the whole
+// session and for the current window. Each reply is counted once.
+func sessionTokens(c *Config, transcript, session string, now time.Time) (total, window Tokens) {
+	since := now.Add(-time.Duration(c.WindowHours * float64(time.Hour))).Unix()
+	tmp := &State{Entries: map[string]Entry{}, Files: map[string]*FileState{}}
+	for _, f := range sessionFiles(transcript, session) {
+		_ = scan(c, tmp, f, 0)
+	}
+	for _, e := range tmp.Entries {
+		total.add(e)
+		if e.TS >= since {
+			window.add(e)
+		}
+	}
+	return total, window
 }
 
 func (st *State) granted(now time.Time) float64 {
@@ -507,6 +561,8 @@ func status(session string) error {
 		fmt.Printf("limit   none: the budget hook has not run for this session\n")
 	}
 	fmt.Printf("agents  %d running\n", st.runningAgents(c, now))
+	total, window := sessionTokens(c, transcript, session, now)
+	fmt.Printf("tokens  total:  %s\n        window: %s\n", total, window)
 	return nil
 }
 

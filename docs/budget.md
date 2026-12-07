@@ -34,7 +34,7 @@ It applies wherever the hook is installed: in every Keel sandbox, and in host se
 - **Undo:** `{{revoke}} <session>` removes a session's grants and fixed limit, so its kind's limit applies again.
 - **All sessions:** edit `kinds` in `{{config}}/budget.json`. The hook reads the file on every call, so changes apply at once, also to running sessions.
 - **One new host session:** `KEEL_BUDGET_PCT=40 claude` sets its limit; `KEEL_KIND=worker claude` makes it a worker.
-- `keel budget status <session>` shows usage, limit, grants and running subagents.
+- `keel budget status <session>` shows usage, limit, grants and running subagents. It also adds up the session's tokens (input, output, cache read and cache write, subagents included) for the whole session and for the current window. Each reply is counted once, even when the transcript writes it in several parts.
 
 Agents cannot change their own budget: tool calls that mention the grant, set or revoke commands, or Keel's config or state folders, are refused. Grants and limits are yours.
 

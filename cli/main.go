@@ -39,7 +39,7 @@ counted over the last 5 hours. Over its limit, every tool call of the
 session is denied and the agent is told to write a handoff note and stop.
 
 Usage:
-  keel budget status <session>            show usage, limit, grants, agents
+  keel budget status <session>            show usage, limit, grants, agents, tokens
   keel budget grant <session> <percent>   add percentage points for one window
   keel {{b}} set <session> <percent>     fix the limit at that value (replaces kind
                                           and grants) until revoked; 0 stops it

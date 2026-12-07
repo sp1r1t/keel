@@ -550,6 +550,9 @@ func targetAllowed(t string, ranges []*net.IPNet) bool {
 	return false
 }
 
+// supportedTools have validators below; any other command is refused.
+var supportedTools = []string{"gradle", "adb", "device", "nmap"}
+
 // plan checks a command of a sandbox and returns what to run.
 func plan(c *BrokerConfig, name string, sb *Sandbox, argv []string, cwd string) (*Plan, error) {
 	if len(argv) == 0 {
@@ -560,8 +563,13 @@ func plan(c *BrokerConfig, name string, sb *Sandbox, argv []string, cwd string) 
 		return nil, fmt.Errorf("profile %q is not in the broker config", sb.Profile)
 	}
 	tool := argv[0]
+	if !contains(supportedTools, tool) {
+		return nil, fmt.Errorf("the broker has no support for %s: every host command needs its own rules in the broker's code, "+
+			"so adding it to a profile is not enough (supported: %s). Ask the user", tool, strings.Join(supportedTools, ", "))
+	}
 	if !contains(prof.Tools, tool) {
-		return nil, fmt.Errorf("%s is not allowed for profile %s (allowed: %s)", tool, sb.Profile, strings.Join(prof.Tools, ", "))
+		return nil, fmt.Errorf("%s is not allowed for profile %s (allowed: %s); the user can add it to the profile in the broker config",
+			tool, sb.Profile, strings.Join(prof.Tools, ", "))
 	}
 	t, ok := c.Tools[tool]
 	if !ok {

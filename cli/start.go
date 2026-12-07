@@ -80,8 +80,10 @@ Host tools (Gradle, adb, devices, nmap) run on the host through the broker:
     host device release --all
 
 You get the exit code and the last lines; the full output is in .keel/logs/ of the
-project. Run "host --help" for details. A refused command says why; do not try to
-work around a refusal, ask the user instead.
+project. Run "host --help" for details. Only gradle, adb, device and nmap are
+supported, each with its own rules in the broker's code; other commands cannot be
+enabled by configuration. A refused command says why; do not try to work around a
+refusal, ask the user instead.
 
 Your token budget is checked on every tool call. When it is used up, stop and write
 a short handoff note: what is done, what is left, and the next step.

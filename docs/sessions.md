@@ -10,6 +10,8 @@ related: [budget, sandboxes, concepts]
 
 `keel sessions` lists every Claude Code session with usage in the current window, newest first, from all configured accounts: on the host and in sandboxes. `--all` adds the ones without recent usage.
 
+`keel sessions <words>` searches all sessions, also older ones, for those whose ID, account, project folder or title contain every word, in any case: `keel sessions gboard`, `keel sessions suave translat`.
+
 For each session it shows:
 
 - the session ID, which `keel resume` and the budget commands take;

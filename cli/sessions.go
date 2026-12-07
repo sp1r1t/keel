@@ -15,10 +15,14 @@ import (
 const sessionsHelp = `keel sessions: list Claude Code sessions of the configured accounts
 
 Usage:
-  keel sessions [--all] [--ids]
+  keel sessions [--all] [--ids] [<words>...]
 
 Lists every session with usage in the usage window (default 5 hours),
 newest first. --all also lists sessions without usage in the window.
+With words, it searches all sessions, also older ones, for those whose
+ID, account, project folder or title contain every word (any case):
+  keel sessions gboard
+  keel sessions suave translat
 --ids prints only "<session>, tab, <used>, <title>" lines, for shell completion.
 
 Columns:
@@ -41,6 +45,17 @@ type sessionRow struct {
 	calibrated                  bool
 	limit                       string
 	agents                      int
+}
+
+// matches says whether every word occurs in the session's ID, account, project or title.
+func (r sessionRow) matches(words []string) bool {
+	hay := strings.ToLower(strings.Join([]string{r.id, r.account, r.project, r.title}, "\n"))
+	for _, w := range words {
+		if !strings.Contains(hay, w) {
+			return false
+		}
+	}
+	return true
 }
 
 // lastActivity returns the newest modification time of a session's transcripts.
@@ -215,15 +230,21 @@ func ago(t time.Time, now time.Time) string {
 
 func sessions(args []string) error {
 	all, ids := false, false
+	var words []string
 	for _, a := range args {
-		switch a {
-		case "--all", "-a":
+		switch {
+		case a == "--all" || a == "-a":
 			all = true
-		case "--ids":
+		case a == "--ids":
 			ids = true
-		default:
+		case strings.HasPrefix(a, "-"):
 			return fmt.Errorf("unknown option %q (see keel sessions --help)", a)
+		default:
+			words = append(words, strings.ToLower(a))
 		}
+	}
+	if len(words) > 0 {
+		all = true // a search looks at every session, not only recent ones
 	}
 	c, err := loadConfig()
 	if err != nil {
@@ -276,6 +297,19 @@ func sessions(args []string) error {
 				row.project = tilde(sessionCwd(&State{}, transcript))
 			}
 			rows = append(rows, row)
+		}
+	}
+	if len(words) > 0 {
+		kept := rows[:0]
+		for _, r := range rows {
+			if r.matches(words) {
+				kept = append(kept, r)
+			}
+		}
+		rows = kept
+		if len(rows) == 0 && !ids {
+			fmt.Printf("no session matches %q\n", strings.Join(words, " "))
+			return nil
 		}
 	}
 	if ids {

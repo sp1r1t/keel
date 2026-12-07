@@ -35,6 +35,7 @@ See [sandboxes](sandboxes.md).
 ## Sessions
 
 - `keel sessions [--all] [--ids] [<words>...]`: sessions with usage in the window, newest first. `--all` adds the others; `--ids` prints tab-separated lines for completion. With words, it searches all sessions for those whose ID, account, project or title contain every word.
+- `keel sessions prune [--older-than 30d] [--yes]`: delete Keel's budget state of sessions inactive for longer, or whose transcript is gone. Lists and asks first.
 - `keel resume [--account <a>] <session> [--yes]`: continue a sandbox session in its sandbox and folder. Asks first when the session's cache has expired; `--yes` skips that.
 - `keel resume [--account <a>] [<folder>]`: Claude's session picker in the folder's main sandbox.
 - `keel resume --ids`: list sandbox sessions, for completion.

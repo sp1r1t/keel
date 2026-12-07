@@ -136,10 +136,19 @@ _keel() {
           _arguments '--account[Claude config dir sandboxes log in with]:folder:_files -/' && ret=0
           ;;
         sessions)
-          _arguments \
-            '(- *)'{-h,--help}'[show help]' \
-            '(-a --all)'{-a,--all}'[also list sessions without recent usage]' \
-            '--ids[print only session IDs and titles]' && ret=0
+          if [[ $words[2] == prune ]]; then
+            _arguments \
+              '(- *)'{-h,--help}'[show help]' \
+              '--older-than[inactive for longer than]:age:(7d 14d 30d 90d)' \
+              '(-y --yes)'{-y,--yes}'[do not ask]' \
+              '1:subcommand:(prune)' && ret=0
+          else
+            _arguments \
+              '(- *)'{-h,--help}'[show help]' \
+              '(-a --all)'{-a,--all}'[also list sessions without recent usage]' \
+              '--ids[print only session IDs and titles]' \
+              '1:: :((prune\:"delete the budget state of old sessions"))' && ret=0
+          fi
           ;;
         completion)
           _arguments '(- *)'{-h,--help}'[show help]' '1:shell:(zsh bash)' && ret=0
@@ -256,7 +265,7 @@ _keel() {
       ;;
     resume) COMPREPLY=($(compgen -W "$(keel resume --ids 2>/dev/null | cut -f1) --yes" -- "$cur")) ;;
     start|stop|delete) COMPREPLY=($(compgen -d -W "--profile --recreate" -- "$cur")) ;;
-    sessions) COMPREPLY=($(compgen -W "--all --ids --help" -- "$cur")) ;;
+    sessions) COMPREPLY=($(compgen -W "prune --all --ids --older-than --yes --help" -- "$cur")) ;;
     broker)
       if [[ $COMP_CWORD == 2 ]]; then
         COMPREPLY=($(compgen -W "init install uninstall status serve add remove list check --help" -- "$cur"))

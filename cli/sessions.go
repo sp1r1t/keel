@@ -16,6 +16,7 @@ const sessionsHelp = `keel sessions: list Claude Code sessions of the configured
 
 Usage:
   keel sessions [--all] [--ids] [<words>...]
+  keel sessions prune [--older-than 30d] [--yes]   delete budget state of old sessions
 
 Lists every session with usage in the usage window (default 5 hours),
 newest first. --all also lists sessions without usage in the window.
@@ -229,6 +230,9 @@ func ago(t time.Time, now time.Time) string {
 }
 
 func sessions(args []string) error {
+	if len(args) > 0 && args[0] == "prune" {
+		return sessionsPrune(args[1:])
+	}
 	all, ids := false, false
 	var words []string
 	for _, a := range args {

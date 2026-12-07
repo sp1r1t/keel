@@ -37,6 +37,15 @@ Claude keeps a conversation's prompt in a cache for about an hour. A session res
 - `keel resume` checks this. If the session has been idle for more than an hour, it shows the cost first (tokens, API dollars, share of the window) and asks. `--yes` skips the question; without a terminal it never resumes on its own.
 - For long pauses, ask the agent for a short handoff note before leaving, and start a fresh session with it. That is usually far cheaper than resuming.
 
+## Cleaning up
+
+Two kinds of files belong to a session:
+
+- **Claude Code's transcript** (`<config dir>/projects/<project>/<session>.jsonl` and a folder for its subagents). Claude Code deletes these itself once they are older than `cleanupPeriodDays`, a `settings.json` setting (30 days by default).
+- **Keel's budget state** (`{{state}}/budget/<session>.json`): usage, grants and read positions. `keel sessions prune` deletes the state of sessions inactive for more than 30 days (`--older-than 7d` for another age) and of sessions whose transcript is gone. It lists them and asks first; `--yes` skips the question.
+
+Deleting the state of a session that is still running resets its usage count and grants.
+
 ## Sessions and the budget
 
 A session's budget follows it: usage older than 5 hours drops out, so a session stopped for being over budget can continue in the next window. See [budget](budget.md).

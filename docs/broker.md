@@ -8,7 +8,13 @@ related: [sandboxes, security, files]
 
 ## Why a broker
 
-Sandboxes carry no Android SDK, Gradle, JDK or `nmap`: these are large, and devices are attached to the host anyway. Instead, a sandbox asks the broker, a service on the host, to run a command for it. The broker checks the command against the sandbox's profile and the tool's rules, runs it, and returns the result.
+Some tools can't usefully run inside a sandbox:
+
+- **Android SDK, Gradle and JDKs** are several gigabytes, already installed on the host, and builds reuse the host's caches.
+- **Devices and emulators** (`adb`, `device`) are attached to the host.
+- **`nmap`** is small, but a sandbox has no direct network access: its traffic only leaves through OpenShell's proxy, and only to allowed hosts. A scan needs the host's network, and it should only reach the ranges you allow.
+
+Instead, a sandbox asks the broker, a service on the host, to run a command for it. The broker checks the command against the sandbox's profile and the tool's rules, runs it, and returns the result.
 
 Network access is a separate matter: the Claude API and other hosts are allowed or refused by OpenShell's policy, not by the broker.
 

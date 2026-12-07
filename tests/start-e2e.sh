@@ -31,7 +31,8 @@ not "change git config"                     git config core.hooksPath /tmp
 not "see the host home"                     ls '"$HOME"'/.ssh
 not "curl to example.com"                   curl -sS -m 5 https://example.com
 ok  "session account is e2e"              test "$KEEL_ACCOUNT" = e2e
-ok  "login token in the environment"      test "$CLAUDE_CODE_OAUTH_TOKEN" = sk-ant-e2e-dummy
+ok  "login is a provider placeholder"     sh -c "echo \"\$CLAUDE_CODE_OAUTH_TOKEN\" | grep -q ^openshell:resolve:"
+not "token readable in the sandbox"        grep -rq sk-ant-e2e-dummy "$CLAUDE_CONFIG_DIR" /tmp /sandbox
 ok  "claude is installed"                   claude --version
 ok  "host device status via the broker"     host device status
 not "host bash (not in profile)"            host bash -c id

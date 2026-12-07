@@ -573,28 +573,28 @@ func sessionLogin(name string) (*sessionAccount, error) {
 	return &sessionAccount{name: name, token: tok}, nil
 }
 
-// execIn replaces keel with a command in the sandbox, in the given folder, logged in with the account.
-// The token goes into a file in the sandbox's agent home, so it shows neither in the sandbox's
-// definition nor in the host's process list; a wrapper puts it into Claude's environment.
+// execIn replaces keel with a command in the sandbox, in the given folder, logged in with the
+// account. The login is the account's OpenShell provider: the sandbox only gets a placeholder,
+// which the OpenShell proxy swaps for the token on requests to Anthropic.
 func execIn(name, dir string, acct *sessionAccount, command []string) error {
 	bin, err := exec.LookPath("openshell")
 	if err != nil {
 		return err
 	}
+	// Earlier Keel versions handed the token in as a file in the agent home.
+	if old, _ := filepath.Glob(filepath.Join(homesRoot(), name, ".keel", "token-*")); len(old) > 0 {
+		for _, f := range old {
+			os.Remove(f)
+		}
+	}
 	argv := []string{"openshell", "sandbox", "exec", "--name", name, "--workdir", dir}
 	if acct != nil {
-		tokFile := filepath.Join(homesRoot(), name, ".keel", "token-"+acct.name)
-		if err := os.MkdirAll(filepath.Dir(tokFile), 0o700); err != nil {
+		if err := useAccount(name, acct); err != nil {
 			return err
 		}
-		if err := os.WriteFile(tokFile, []byte(acct.token+"\n"), 0o600); err != nil {
-			return err
-		}
-		argv = append(argv, "--env", "KEEL_ACCOUNT="+acct.name, "--", "sh", "-c",
-			`CLAUDE_CODE_OAUTH_TOKEN=$(cat "$1") && export CLAUDE_CODE_OAUTH_TOKEN && shift && exec "$@"`, "keel-login", tokFile)
-	} else {
-		argv = append(argv, "--")
+		argv = append(argv, "--env", "KEEL_ACCOUNT="+acct.name)
 	}
+	argv = append(argv, "--")
 	argv = append(argv, command...)
 	return syscall.Exec(bin, argv, os.Environ())
 }

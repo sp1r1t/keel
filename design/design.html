@@ -332,10 +332,22 @@ calibration.</li>
 <code>keel resume --account &lt;name&gt;</code>, the default otherwise.
 One sandbox can run sessions of different accounts without being
 recreated.</li>
-<li>At each start Keel writes the token to a file in the sandbox's agent
-home and a wrapper puts it into <code>CLAUDE_CODE_OAUTH_TOKEN</code>, so
-it shows neither in the sandbox definition nor in the host's process
-list. <code>KEEL_ACCOUNT</code> names the account;
+<li>Each account's login is an OpenShell provider,
+<code>keel-&lt;account&gt;</code>, of Keel's own provider profile
+<code>keel-claude</code> (imported into the gateway on first use).
+<code>keel login</code> stores the token and creates or updates the
+provider; the token goes to <code>openshell</code> through the
+environment, never on a command line.</li>
+<li><code>keel start</code> attaches the account's provider to the
+sandbox and detaches other Keel logins (switching ends the login of
+sessions still running there with the other account). The agent sees
+only a placeholder in <code>CLAUDE_CODE_OAUTH_TOKEN</code>; the
+OpenShell proxy replaces it with the token in the
+<code>Authorization</code> header of <code>/usr/bin/claude</code>'s
+requests to <code>api.anthropic.com</code>,
+<code>platform.claude.com</code> and <code>claude.ai</code>, and nowhere
+else.</li>
+<li><code>KEEL_ACCOUNT</code> names the account;
 <code>host --hook</code> sends it to the broker, which prices the
 session with that account's calibration.</li>
 <li>Every command asks for the values left out, with Tab completion of
@@ -347,12 +359,14 @@ sandbox's hook (<code>host --hook</code>) sends each event to the
 broker, which keeps the budget state on the host, out of the agent's
 reach.</li>
 </ul>
-<p>The login token is readable by the agent, and so is
-<code>KEEL_ACCOUNT</code>: an agent could name another configured
-account to the broker and be priced with that account's calibration. The
-network policy limits where it can be sent: only the agent CLI may reach
-its provider. (OpenShell providers could hide it from the agent; a later
-step.)</p>
+<p>The login token is not readable by the agent: it exists only on the
+host and in the OpenShell gateway, and the sandbox holds a placeholder
+that resolves only in Claude Code's requests to Anthropic (verified by
+<code>tests/start-e2e.sh</code>). The agent can still use the login
+through Claude Code, but not take it elsewhere.
+<code>KEEL_ACCOUNT</code> is readable and changeable: an agent could
+name another configured account to the broker and be priced with that
+account's calibration.</p>
 <p>Codex (<code>CODEX_HOME</code>) and Cursor get homes with the same
 split.</p>
 <h2 id="host-broker">Host broker</h2>

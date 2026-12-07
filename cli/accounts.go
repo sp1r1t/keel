@@ -269,6 +269,9 @@ func login(s *AccountStore, name string) error {
 	if err := os.WriteFile(tokenPath(name), []byte(tok+"\n"), 0o600); err != nil {
 		return err
 	}
+	if err := syncProvider(name, tok); err != nil {
+		return fmt.Errorf("stored the login, but %v", err)
+	}
 	fmt.Fprintf(os.Stderr, "\nstored the login of account %s; sessions use it from their next start\n", name)
 	return nil
 }
@@ -435,6 +438,7 @@ func accountRemove(args []string) error {
 	}
 	delete(s.Accounts, name)
 	os.Remove(tokenPath(name))
+	deleteProvider(name)
 	if s.Default == name {
 		s.Default = ""
 		if n := s.names(); len(n) > 0 {

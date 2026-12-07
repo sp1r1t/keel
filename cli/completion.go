@@ -81,6 +81,7 @@ _keel() {
                 'init:write the config from the tools found here'
                 'install:run the broker as a user service'
                 'uninstall:stop and remove the broker service'
+                'status:show whether the broker runs, its profiles and sandboxes'
                 'serve:run the broker in the foreground'
                 'add:register a sandbox and print its token'
                 'remove:forget a sandbox and its token'
@@ -91,6 +92,7 @@ _keel() {
               ;;
             subargs)
               case $words[1] in
+                status) _arguments '--logs[number of log lines]:lines:(0 5 20 50)' && ret=0 ;;
                 init) _arguments '--force[replace an existing config]' '--print[only print the config]' && ret=0 ;;
                 add) _arguments '1:sandbox name:' '*--profile[broker profile]:profile:' '*--mount[mounted folder, :ro for read-only]:folder:_files -/' && ret=0 ;;
                 remove) _arguments '1:sandbox:_keel_sandboxes' && ret=0 ;;
@@ -147,7 +149,7 @@ _keel() {
     sessions) COMPREPLY=($(compgen -W "--all --ids --help" -- "$cur")) ;;
     broker)
       if [[ $COMP_CWORD == 2 ]]; then
-        COMPREPLY=($(compgen -W "init install uninstall serve add remove list check --help" -- "$cur"))
+        COMPREPLY=($(compgen -W "init install uninstall status serve add remove list check --help" -- "$cur"))
       elif [[ $COMP_CWORD == 3 && ${COMP_WORDS[2]} =~ ^(remove|check)$ ]]; then
         COMPREPLY=($(compgen -W "$(keel broker list 2>/dev/null | tail -n +2 | cut -d' ' -f1)" -- "$cur"))
       fi

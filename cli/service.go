@@ -10,6 +10,7 @@ import (
 	"path/filepath"
 	"regexp"
 	"runtime"
+	"sort"
 	"strings"
 	"time"
 )
@@ -322,3 +323,197 @@ func brokerUninstall(args []string) error {
 	fmt.Printf("removed the broker service (%s); config and registry are kept\n", tilde(unit))
 	return nil
 }
+
+// ---- keel broker status ----
+
+type serviceState struct {
+	installed, enabled, running bool
+	pid                         string
+	detail                      string
+}
+
+func serviceStatus(unit string) serviceState {
+	var s serviceState
+	if _, err := os.Stat(unit); err == nil {
+		s.installed = true
+	}
+	switch runtime.GOOS {
+	case "linux":
+		out, _ := exec.Command("systemctl", "--user", "show", "keel-broker", "-p", "ActiveState,UnitFileState,MainPID,SubState").Output()
+		props := map[string]string{}
+		for _, l := range strings.Split(string(out), "\n") {
+			if k, v, ok := strings.Cut(l, "="); ok {
+				props[k] = v
+			}
+		}
+		s.enabled = props["UnitFileState"] == "enabled"
+		s.running = props["ActiveState"] == "active"
+		if props["MainPID"] != "0" {
+			s.pid = props["MainPID"]
+		}
+		s.detail = props["ActiveState"] + " (" + props["SubState"] + ")"
+	case "darwin":
+		out, err := exec.Command("launchctl", "print", fmt.Sprintf("gui/%d/%s", os.Getuid(), launchdLabel)).Output()
+		if err != nil {
+			s.detail = "not loaded"
+			return s
+		}
+		s.enabled = true // a loaded agent with RunAtLoad starts at login
+		for _, l := range strings.Split(string(out), "\n") {
+			l = strings.TrimSpace(l)
+			if v, ok := strings.CutPrefix(l, "state = "); ok && s.detail == "" {
+				s.detail, s.running = v, v == "running"
+			}
+			if v, ok := strings.CutPrefix(l, "pid = "); ok && s.pid == "" {
+				s.pid = v
+			}
+		}
+	}
+	return s
+}
+
+// processStart returns when a process started (ps works the same on Linux and macOS).
+func processStart(pid string) (time.Time, bool) {
+	out, err := exec.Command("ps", "-o", "lstart=", "-p", pid).Output()
+	if err != nil {
+		return time.Time{}, false
+	}
+	t, err := time.ParseInLocation("Mon Jan _2 15:04:05 2006", strings.Join(strings.Fields(string(out)), " "), time.Local)
+	if err != nil {
+		t, err = time.ParseInLocation("Mon Jan 2 15:04:05 2006", strings.Join(strings.Fields(string(out)), " "), time.Local)
+	}
+	return t, err == nil
+}
+
+func recentLog(lines int) []string {
+	var out []byte
+	switch runtime.GOOS {
+	case "linux":
+		out, _ = exec.Command("journalctl", "--user", "-u", "keel-broker", "--no-pager", "-o", "cat", "-n", fmt.Sprint(lines)).Output()
+	case "darwin":
+		_, logs := servicePaths()
+		out, _ = exec.Command("tail", "-n", fmt.Sprint(lines), logs).Output()
+	}
+	var res []string
+	for _, l := range strings.Split(strings.TrimSpace(string(out)), "\n") {
+		if l != "" {
+			res = append(res, l)
+		}
+	}
+	return res
+}
+
+func brokerStatus(args []string) error {
+	logLines := 5
+	for i := 0; i < len(args); i++ {
+		switch args[i] {
+		case "--logs", "-n":
+			if i+1 >= len(args) {
+				return fmt.Errorf("%s needs a number", args[i])
+			}
+			if _, err := fmt.Sscan(args[i+1], &logLines); err != nil {
+				return fmt.Errorf("%s needs a number", args[i])
+			}
+			i++
+		default:
+			return fmt.Errorf("unknown option %s (see keel broker --help)", args[i])
+		}
+	}
+	up := true
+	yes := func(b bool, y, n string) string {
+		if b {
+			return y
+		}
+		return n
+	}
+
+	c, cerr := loadBrokerConfig()
+	if cerr != nil {
+		fmt.Printf("config:     %v\n            create it with: keel broker init\n", cerr)
+		up = false
+	} else {
+		fmt.Printf("config:     %s\n", tilde(brokerConfigPath()))
+	}
+
+	unit, _ := servicePaths()
+	s := serviceStatus(unit)
+	switch {
+	case !s.installed:
+		fmt.Println("service:    not installed (keel broker install)")
+		up = false
+	default:
+		fmt.Printf("service:    %s, %s, %s\n", tilde(unit), yes(s.enabled, "starts at login", "does not start at login"), s.detail)
+		if !s.running {
+			up = false
+		}
+	}
+	if s.pid != "" {
+		line := "process:    pid " + s.pid
+		if started, ok := processStart(s.pid); ok {
+			line += ", running since " + started.Format("2006-01-02 15:04")
+			if exe, err := os.Executable(); err == nil {
+				if exe, err = filepath.EvalSymlinks(exe); err == nil {
+					if info, err := os.Stat(exe); err == nil && info.ModTime().After(started) {
+						line += "\n            keel was rebuilt since; keel broker install restarts it with the new binary"
+					}
+				}
+			}
+		}
+		fmt.Println(line)
+	}
+
+	if c != nil {
+		conn, err := net.DialTimeout("tcp", c.Listen, time.Second)
+		if err == nil {
+			conn.Close()
+		}
+		fmt.Printf("listening:  %s, %s\n", c.Listen, yes(err == nil, "answers", "no answer"))
+		if err != nil {
+			up = false
+		}
+		names := make([]string, 0, len(c.Profiles))
+		for n := range c.Profiles {
+			names = append(names, n)
+		}
+		sortStrings(names)
+		fmt.Println("profiles:")
+		for _, n := range names {
+			p := c.Profiles[n]
+			extra := ""
+			if contains(p.Tools, "nmap") {
+				extra = fmt.Sprintf(" (targets %s; scans %s)", strings.Join(p.NmapTargets, " "), strings.Join(p.NmapScans, " "))
+			}
+			fmt.Printf("  %-10s  %s%s\n", n, strings.Join(p.Tools, ", "), extra)
+		}
+	}
+
+	if reg, err := loadRegistry(); err != nil {
+		fmt.Printf("sandboxes:  %v\n", err)
+	} else {
+		names := make([]string, 0, len(reg.Sandboxes))
+		for n := range reg.Sandboxes {
+			names = append(names, n+" ("+reg.Sandboxes[n].Profile+")")
+		}
+		sortStrings(names)
+		if len(names) == 0 {
+			fmt.Println("sandboxes:  none registered (keel broker add)")
+		} else {
+			fmt.Printf("sandboxes:  %s\n", strings.Join(names, ", "))
+		}
+	}
+
+	if logLines > 0 && s.installed {
+		if l := recentLog(logLines); len(l) > 0 {
+			fmt.Println("log:")
+			for _, line := range l {
+				fmt.Println("  " + line)
+			}
+		}
+	}
+	if !up {
+		os.Exit(3)
+	}
+	return nil
+}
+
+func sortStrings(s []string) { sort.Strings(s) }

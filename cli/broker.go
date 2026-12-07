@@ -38,6 +38,9 @@ Usage:
   keel broker install                        run the broker as a user service (systemd
                                              on Linux, launchd on macOS), now and at login
   keel broker uninstall                      stop and remove the service
+  keel broker status [--logs N]              service, process, address, profiles,
+                                             sandboxes and the last N log lines (5);
+                                             exits 3 when the broker is not up
   keel broker serve                          run the broker in the foreground
   keel broker add <sandbox> --profile <p> --mount <path>[:ro] ...
                                              register a sandbox, print its token
@@ -1006,6 +1009,8 @@ func broker(args []string) error {
 		return brokerInstall(args[1:])
 	case "uninstall":
 		return brokerUninstall(args[1:])
+	case "status":
+		return brokerStatus(args[1:])
 	case "serve":
 		return serveBroker()
 	case "add":

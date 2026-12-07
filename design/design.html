@@ -328,6 +328,9 @@ for <code>nmap</code>).</p></li>
 <li><p><code>keel broker install</code> runs the broker as a user
 service, now and at login: systemd on Linux, launchd on macOS.
 <code>keel broker uninstall</code> removes it.</p></li>
+<li><p><code>keel broker status</code> shows the service, the process,
+whether the address answers, the profiles, the registered sandboxes and
+the last log lines; it exits 3 when the broker is not up.</p></li>
 <li><p>Inside the sandbox, the <code>host</code> client (a separate
 small binary) sends the command words, the working folder and the
 sandbox's token, for example

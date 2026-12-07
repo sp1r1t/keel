@@ -79,6 +79,7 @@ A small Go service on the host that runs approved host commands for sandboxes: `
 
 - `keel broker init` writes the config from the tools it finds (Java, Android SDK, `adb`, Gradle, `nmap`, the `device` script and its phone models, the local network for `nmap`).
 - `keel broker install` runs the broker as a user service, now and at login: systemd on Linux, launchd on macOS. `keel broker uninstall` removes it.
+- `keel broker status` shows the service, the process, whether the address answers, the profiles, the registered sandboxes and the last log lines; it exits 3 when the broker is not up.
 
 - Inside the sandbox, the `host` client (a separate small binary) sends the command words, the working folder and the sandbox's token, for example `host gradle :app:assembleDebug`.
 - The broker listens on the host's loopback only (`127.0.0.1:7777`); it refuses to start on any other address.

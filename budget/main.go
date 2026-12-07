@@ -472,10 +472,62 @@ func grant(session, pct string) error {
 	return nil
 }
 
+const helpText = `keel-budget: token budget for Claude Code sessions
+
+Each session may use a share of the account's 5-hour usage window,
+counted over the last 5 hours. Over its limit, every tool call of the
+session is denied and the agent is told to write a handoff note and stop.
+
+Usage:
+  keel-budget status <session>            show usage, limit, grants, agents
+  keel-budget grant <session> <percent>   add percentage points for one window
+  keel-budget hook                        run as a Claude Code hook (stdin JSON)
+  keel-budget -h | --help                 show this help
+
+<session> is the session ID: the name of the session's .jsonl file under
+<config dir>/projects/<project>/, for example
+~/.claude-7bit/projects/-home-jinn-projects-keel/0184d612-....jsonl
+
+Examples:
+  keel-budget status 0184d612-28ac-42e0-864e-8fd17c105c5e
+  keel-budget grant 0184d612-28ac-42e0-864e-8fd17c105c5e 10
+      a main session at 25% may then use 35% until the grant expires
+
+Changing limits:
+  For one session now     keel-budget grant <session> <percent>
+  For all sessions        edit "kinds" in the config file; applies at once:
+                            "main":   { "session_pct": 25, "max_agents": 4 }
+                            "worker": { "session_pct": 10, "max_agents": 2 }
+  For one new session     KEEL_BUDGET_PCT=40 claude
+                          KEEL_KIND=worker claude
+
+Environment:
+  KEEL_KIND             main or worker (default: "default_kind" in the config)
+  KEEL_BUDGET_PCT       limit in percent of the window, overrides the kind
+  KEEL_BUDGET_CONFIG    config file (default: ~/.config/keel/budget.json)
+
+Files:
+  ~/.config/keel/budget.json          window, kinds, account calibration, prices
+  ~/.local/state/keel/budget/*.json   per-session usage, grants, agents
+
+Install as hooks in <config dir>/settings.json: PreToolUse (matcher ""),
+SubagentStart and SubagentStop, each running "keel-budget hook".
+Agents cannot grant themselves more: tool calls that mention grants or
+Keel's config and state are denied.
+`
+
+func isHelp(a string) bool { return a == "-h" || a == "--help" || a == "help" }
+
 func main() {
 	if len(os.Args) < 2 {
-		fmt.Fprintln(os.Stderr, "usage: keel-budget hook | status <session> | grant <session> <percent>")
+		fmt.Fprint(os.Stderr, helpText)
 		os.Exit(2)
+	}
+	for _, a := range os.Args[1:] {
+		if isHelp(a) {
+			fmt.Print(helpText)
+			return
+		}
 	}
 	var err error
 	switch os.Args[1] {
@@ -488,18 +540,18 @@ func main() {
 		}
 	case "status":
 		if len(os.Args) != 3 {
-			err = errors.New("usage: keel-budget status <session>")
+			err = errors.New("usage: keel-budget status <session> (see keel-budget --help)")
 		} else {
 			err = status(os.Args[2])
 		}
 	case "grant":
 		if len(os.Args) != 4 {
-			err = errors.New("usage: keel-budget grant <session> <percent>")
+			err = errors.New("usage: keel-budget grant <session> <percent> (see keel-budget --help)")
 		} else {
 			err = grant(os.Args[2], os.Args[3])
 		}
 	default:
-		err = fmt.Errorf("unknown command %q", os.Args[1])
+		err = fmt.Errorf("unknown command %q (see keel-budget --help)", os.Args[1])
 	}
 	if err != nil {
 		fmt.Fprintln(os.Stderr, "keel-budget:", err)

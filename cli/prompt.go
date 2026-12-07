@@ -172,9 +172,13 @@ func completeChoices(choices []string) completer {
 
 // completeDir completes folders; ~ stands for the home folder, hidden folders need a leading dot.
 func completeDir(in string) []string {
-	expanded := expandHome(in)
-	dir, prefix := filepath.Split(expanded)
-	shownDir := in[:len(in)-len(prefix)]
+	if in == "~" {
+		return []string{"~/"}
+	}
+	// Split what was typed, then expand only the folder part: expanding first would lose
+	// a trailing slash ("~/" becomes the home folder itself).
+	shownDir, prefix := filepath.Split(in)
+	dir := expandHome(shownDir)
 	if dir == "" {
 		dir = "."
 	}

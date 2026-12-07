@@ -22,9 +22,12 @@ Usage:
   keel docs search <words>...     find topics and lines that mention all the words
   keel docs --json [<topic>]      the same as structured JSON: title, summary,
                                   commands, related topics, sections
+  keel docs ... --plain           no colours and no pager (also when the output is
+                                  not a terminal, or NO_COLOR is set)
   keel docs export <folder>       write the topics as markdown files, with this
                                   machine's paths filled in (used by make docs)
 
+In a terminal, a topic opens with colours in $PAGER (default: less -RFX).
 Topics can be shortened to any unique prefix: keel docs acc
 The same pages, as a website: make docs (see keel docs install).
 `
@@ -183,11 +186,13 @@ func docsCmd(args []string) error {
 	if err != nil {
 		return err
 	}
-	asJSON := false
+	asJSON, plain := false, false
 	var rest []string
 	for _, a := range args {
 		if a == "--json" {
 			asJSON = true
+		} else if a == "--plain" {
+			plain = true
 		} else {
 			rest = append(rest, a)
 		}
@@ -203,8 +208,13 @@ func docsCmd(args []string) error {
 		if asJSON {
 			return printJSON(topics)
 		}
+		color := colorWanted(plain)
 		for _, t := range topics {
-			fmt.Printf("%-13s %s\n%-13s %s\n", t.Name, t.Title, "", t.Summary)
+			if color {
+				fmt.Printf("%s%-13s%s %s%s%s\n%-13s %s%s%s\n", ansiMark, t.Name, ansiReset, ansiBold, t.Title, ansiReset, "", ansiDim, t.Summary, ansiReset)
+			} else {
+				fmt.Printf("%-13s %s\n%-13s %s\n", t.Name, t.Title, "", t.Summary)
+			}
 		}
 		fmt.Println("\nkeel docs <topic> prints one; keel docs search <words> searches all.")
 		return nil
@@ -219,7 +229,7 @@ func docsCmd(args []string) error {
 		if len(rest) < 2 {
 			return errors.New("usage: keel docs search <words>...")
 		}
-		return docsSearch(topics, rest[1:], asJSON)
+		return docsSearch(topics, rest[1:], asJSON, colorWanted(plain))
 
 	case rest[0] == "export":
 		if len(rest) != 2 {
@@ -235,10 +245,15 @@ func docsCmd(args []string) error {
 		if asJSON {
 			return printJSON(t)
 		}
-		fmt.Printf("# %s\n\n%s", t.Title, t.Body)
+		text := fmt.Sprintf("# %s\n\n%s", t.Title, t.Body)
 		if len(t.Related) > 0 {
-			fmt.Printf("\nRelated: keel docs %s\n", strings.Join(t.Related, ", keel docs "))
+			text += fmt.Sprintf("\nRelated: keel docs %s\n", strings.Join(t.Related, ", keel docs "))
 		}
+		if !colorWanted(plain) {
+			fmt.Print(text)
+			return nil
+		}
+		page(renderMarkdown(text))
 		return nil
 	}
 	return errors.New("usage: keel docs [<topic>] (see keel docs --help)")
@@ -250,7 +265,7 @@ type docHit struct {
 	Line    string `json:"line"`
 }
 
-func docsSearch(topics []*DocTopic, words []string, asJSON bool) error {
+func docsSearch(topics []*DocTopic, words []string, asJSON, color bool) error {
 	for i := range words {
 		words[i] = strings.ToLower(words[i])
 	}
@@ -292,11 +307,19 @@ func docsSearch(topics []*DocTopic, words []string, asJSON bool) error {
 			where += " › " + h.Section
 		}
 		if where != last {
-			fmt.Printf("%s   (keel docs %s)\n", where, h.Topic)
+			if color {
+				fmt.Printf("%s%s%s   %s(keel docs %s)%s\n", ansiH2, where, ansiReset, ansiDim, h.Topic, ansiReset)
+			} else {
+				fmt.Printf("%s   (keel docs %s)\n", where, h.Topic)
+			}
 			last = where
 		}
 		if h.Line != "" {
-			fmt.Printf("    %s\n", h.Line)
+			if color {
+				fmt.Printf("    %s\n", inline(highlightWords(h.Line, words)))
+			} else {
+				fmt.Printf("    %s\n", h.Line)
+			}
 		}
 	}
 	return nil

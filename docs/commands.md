@@ -67,7 +67,7 @@ Environment: `KEEL_BROKER_CONFIG`, `KEEL_BROKER_REGISTRY`. See [broker](broker.m
 ## Documentation
 
 - `keel docs`: the topics with a one-line summary.
-- `keel docs <topic>`: one topic; any unique prefix works.
+- `keel docs <topic>`: one topic; any unique prefix works. In a terminal it opens with colours in `$PAGER` (default `less -RFX`); `--plain`, `NO_COLOR` or piping gives plain markdown.
 - `keel docs search <words>...`: lines in all topics that contain all the words.
 - `keel docs --json [<topic>]`: the same as JSON: title, summary, commands, related topics, sections.
 - `keel docs export <folder>`: write the pages as markdown with this machine's paths, for `make docs`.

@@ -179,6 +179,7 @@ _keel() {
           _arguments -C \
             '(- *)'{-h,--help}'[show help]' \
             '--json[structured output]' \
+            '--plain[no colours, no pager]' \
             '1: :->topic' \
             '*:: :->rest' && return 0
           case $state in

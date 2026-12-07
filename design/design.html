@@ -349,13 +349,12 @@ the user's rights, and the agent can edit them. Running host builds
 inside a host-side sandbox (<code>bwrap</code> on Linux,
 <code>sandbox-exec</code> on macOS) is a later step.</p>
 <h2 id="token-budget">Token budget</h2>
-<p>The budget hook is <code>keel-budget</code>, a Go program in
-<code>budget/</code>, installed to
-<code>~/.local/bin/keel-budget</code>. It runs as a
-<code>PreToolUse</code> hook on every tool call and as a
-<code>SubagentStart</code> and <code>SubagentStop</code> hook. It
-applies to sandboxed sessions and to regular sessions on the host
-alike.</p>
+<p>The budget hook is <code>keel budget hook</code>, part of the
+<code>keel</code> command (Go, in <code>cli/</code>, installed to
+<code>~/.local/bin/keel</code>). It runs as a <code>PreToolUse</code>
+hook on every tool call and as a <code>SubagentStart</code> and
+<code>SubagentStop</code> hook. It applies to sandboxed sessions and to
+regular sessions on the host alike.</p>
 <h3 id="unit-and-window">Unit and window</h3>
 <ul>
 <li>The budget is a share of the account's 5-hour usage window, counted
@@ -382,9 +381,11 @@ the next window.</li>
 <li>Over budget, the hook denies every tool call with the instruction to
 write a short handoff note and stop.</li>
 <li>The user grants more at once with
-<code>keel-budget grant &lt;session&gt; &lt;percent&gt;</code>. A grant
-lasts for one window. <code>keel-budget status &lt;session&gt;</code>
-shows usage, limit, grants and running agents.</li>
+<code>keel budget grant &lt;session&gt; &lt;percent&gt;</code>. A grant
+lasts for one window. <code>keel budget status &lt;session&gt;</code>
+shows usage, limit, grants and running agents;
+<code>keel sessions</code> lists every session with usage in the window,
+with its title, project, usage, limit and running agents.</li>
 </ul>
 <h3 id="subagents">Subagents</h3>
 <ul>
@@ -400,7 +401,7 @@ counts as running.</li>
 </ul>
 <h3 id="protection">Protection</h3>
 <ul>
-<li>Tool calls that mention <code>keel-budget grant</code>,
+<li>Tool calls that mention <code>budget grant</code>,
 <code>~/.config/keel</code> or <code>~/.local/state/keel</code> are
 denied: budget settings and grants belong to the user.</li>
 </ul>

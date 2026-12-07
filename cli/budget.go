@@ -1,6 +1,6 @@
-// keel-budget enforces a rolling token budget per Claude Code session.
+// keel budget enforces a rolling token budget per Claude Code session.
 //
-// As a hook (`keel-budget hook`) it reads the hook input from stdin. Before
+// As a hook (`keel budget hook`) it reads the hook input from stdin. Before
 // every tool call it adds up the session's usage of the last window (main
 // transcript plus all subagent transcripts), priced at API rates, and denies
 // the call when the session is over its budget. It also caps how many
@@ -69,6 +69,11 @@ type State struct {
 	Pending []int64               `json:"pending"` // allowed Agent calls whose subagent has not started yet
 	Grants  []Grant               `json:"grants"`
 	Account string                `json:"account"`
+	// Recorded by the hook, so status and sessions show the session's own kind and limit.
+	Kind       string  `json:"kind,omitempty"`
+	LimitPct   float64 `json:"limit_pct,omitempty"`
+	Transcript string  `json:"transcript,omitempty"`
+	Cwd        string  `json:"cwd,omitempty"`
 }
 
 type HookInput struct {
@@ -371,7 +376,7 @@ func hook() error {
 	account := accountDir(in.TranscriptPath)
 	acct, ok := c.Accounts[account]
 	if !ok || acct.USDPerPct <= 0 {
-		fmt.Fprintf(os.Stderr, "keel-budget: no calibration for %q, not enforcing\n", account)
+		fmt.Fprintf(os.Stderr, "keel: no calibration for %q, not enforcing\n", account)
 		return nil
 	}
 	st.Account = account
@@ -380,13 +385,16 @@ func hook() error {
 	if !ok {
 		return fmt.Errorf("unknown kind %q", kn)
 	}
+	st.Kind = kn
+	st.LimitPct = limitPct(c, kind)
+	st.Transcript = in.TranscriptPath
 	usedPct := usage(c, st, in.TranscriptPath, in.SessionID, now) / acct.USDPerPct
-	limit := limitPct(c, kind) + st.granted(now)
+	limit := st.LimitPct + st.granted(now)
 
 	if usedPct >= limit {
 		deny(fmt.Sprintf("Token budget used up: this session used %.1f%% of the %g-hour usage window; its limit is %.1f%%. "+
 			"Do not call any more tools. Reply to the user with a short handoff note: what is done, what is left, and the next step. "+
-			"The budget frees up as usage ages out of the window, or the user can grant more with: keel-budget grant %s <percent>",
+			"The budget frees up as usage ages out of the window, or the user can grant more with: keel budget grant %s <percent>",
 			usedPct, c.WindowHours, limit, in.SessionID))
 		return nil
 	}
@@ -407,7 +415,7 @@ func hook() error {
 
 // protected reports whether a tool call touches Keel's budget grants, config or state.
 func protected(input string) bool {
-	for _, s := range []string{"keel-budget grant", ".config/keel", ".local/state/keel"} {
+	for _, s := range []string{"budget grant", ".config/keel", ".local/state/keel"} {
 		if strings.Contains(input, s) {
 			return true
 		}
@@ -441,11 +449,21 @@ func status(session string) error {
 	}
 	defer func() { unlock(st) }()
 	now := time.Now()
-	acct := c.Accounts[accountDir(transcript)]
+	account := accountDir(transcript)
+	acct := c.Accounts[account]
 	usd := usage(c, st, transcript, session, now)
-	kind := c.Kinds[kindName(c)]
-	fmt.Printf("session %s\naccount %s\nused    %.3f%% of the %g-hour window ($%.4f at API prices)\nlimit   %.1f%% (%s) + %.1f%% granted\nagents  %d running\n",
-		session, accountDir(transcript), usd/acct.USDPerPct, c.WindowHours, usd, limitPct(c, kind), kindName(c), st.granted(now), st.runningAgents(c, now))
+	fmt.Printf("session %s\ntitle   %s\naccount %s\nproject %s\n", session, sessionTitle(transcript), tilde(account), tilde(sessionCwd(st, transcript)))
+	if acct.USDPerPct > 0 {
+		fmt.Printf("used    %.3f%% of the %g-hour window ($%.4f at API prices)\n", usd/acct.USDPerPct, c.WindowHours, usd)
+	} else {
+		fmt.Printf("used    $%.4f at API prices in the last %g hours (account not calibrated)\n", usd, c.WindowHours)
+	}
+	if st.Kind != "" {
+		fmt.Printf("limit   %.1f%% (%s) + %.1f%% granted\n", st.LimitPct, st.Kind, st.granted(now))
+	} else {
+		fmt.Printf("limit   none: the budget hook has not run for this session\n")
+	}
+	fmt.Printf("agents  %d running\n", st.runningAgents(c, now))
 	return nil
 }
 
@@ -470,91 +488,4 @@ func grant(session, pct string) error {
 	unlock(st)
 	fmt.Printf("granted %.1f%% to %s until %s\n", p, session, expires.Format("15:04"))
 	return nil
-}
-
-const helpText = `keel-budget: token budget for Claude Code sessions
-
-Each session may use a share of the account's 5-hour usage window,
-counted over the last 5 hours. Over its limit, every tool call of the
-session is denied and the agent is told to write a handoff note and stop.
-
-Usage:
-  keel-budget status <session>            show usage, limit, grants, agents
-  keel-budget grant <session> <percent>   add percentage points for one window
-  keel-budget hook                        run as a Claude Code hook (stdin JSON)
-  keel-budget -h | --help                 show this help
-
-<session> is the session ID: the name of the session's .jsonl file under
-<config dir>/projects/<project>/, for example
-~/.claude-7bit/projects/-home-jinn-projects-keel/0184d612-....jsonl
-
-Examples:
-  keel-budget status 0184d612-28ac-42e0-864e-8fd17c105c5e
-  keel-budget grant 0184d612-28ac-42e0-864e-8fd17c105c5e 10
-      a main session at 25% may then use 35% until the grant expires
-
-Changing limits:
-  For one session now     keel-budget grant <session> <percent>
-  For all sessions        edit "kinds" in the config file; applies at once:
-                            "main":   { "session_pct": 25, "max_agents": 4 }
-                            "worker": { "session_pct": 10, "max_agents": 2 }
-  For one new session     KEEL_BUDGET_PCT=40 claude
-                          KEEL_KIND=worker claude
-
-Environment:
-  KEEL_KIND             main or worker (default: "default_kind" in the config)
-  KEEL_BUDGET_PCT       limit in percent of the window, overrides the kind
-  KEEL_BUDGET_CONFIG    config file (default: ~/.config/keel/budget.json)
-
-Files:
-  ~/.config/keel/budget.json          window, kinds, account calibration, prices
-  ~/.local/state/keel/budget/*.json   per-session usage, grants, agents
-
-Install as hooks in <config dir>/settings.json: PreToolUse (matcher ""),
-SubagentStart and SubagentStop, each running "keel-budget hook".
-Agents cannot grant themselves more: tool calls that mention grants or
-Keel's config and state are denied.
-`
-
-func isHelp(a string) bool { return a == "-h" || a == "--help" || a == "help" }
-
-func main() {
-	if len(os.Args) < 2 {
-		fmt.Fprint(os.Stderr, helpText)
-		os.Exit(2)
-	}
-	for _, a := range os.Args[1:] {
-		if isHelp(a) {
-			fmt.Print(helpText)
-			return
-		}
-	}
-	var err error
-	switch os.Args[1] {
-	case "hook":
-		err = hook()
-		if err != nil {
-			// Fail open: a broken budget check must not stop all work.
-			fmt.Fprintln(os.Stderr, "keel-budget:", err)
-			os.Exit(0)
-		}
-	case "status":
-		if len(os.Args) != 3 {
-			err = errors.New("usage: keel-budget status <session> (see keel-budget --help)")
-		} else {
-			err = status(os.Args[2])
-		}
-	case "grant":
-		if len(os.Args) != 4 {
-			err = errors.New("usage: keel-budget grant <session> <percent> (see keel-budget --help)")
-		} else {
-			err = grant(os.Args[2], os.Args[3])
-		}
-	default:
-		err = fmt.Errorf("unknown command %q (see keel-budget --help)", os.Args[1])
-	}
-	if err != nil {
-		fmt.Fprintln(os.Stderr, "keel-budget:", err)
-		os.Exit(1)
-	}
 }

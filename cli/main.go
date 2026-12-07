@@ -1,0 +1,127 @@
+// keel is the command line of Keel, a guarded environment for coding agents.
+package main
+
+import (
+	"errors"
+	"fmt"
+	"os"
+)
+
+const mainHelp = `keel: guardrails for coding agents
+
+Usage:
+  keel sessions [--all]                         list sessions and their budget use
+  keel budget status <session>                  show one session's usage and limit
+  keel budget grant <session> <percent>         give a session more budget
+  keel budget hook                              run as a Claude Code hook
+  keel <command> -h                             help for a command
+
+Examples:
+  keel sessions
+  keel budget grant 0184d612-28ac-42e0-864e-8fd17c105c5e 10
+`
+
+const budgetHelp = `keel budget: token budget for Claude Code sessions
+
+Each session may use a share of the account's 5-hour usage window,
+counted over the last 5 hours. Over its limit, every tool call of the
+session is denied and the agent is told to write a handoff note and stop.
+
+Usage:
+  keel budget status <session>            show usage, limit, grants, agents
+  keel budget grant <session> <percent>   add percentage points for one window
+  keel budget hook                        run as a Claude Code hook (stdin JSON)
+
+<session> is a session ID as listed by keel sessions.
+
+Examples:
+  keel budget status 0184d612-28ac-42e0-864e-8fd17c105c5e
+  keel budget grant 0184d612-28ac-42e0-864e-8fd17c105c5e 10
+      a main session at 25% may then use 35% until the grant expires
+
+Changing limits:
+  For one session now     keel budget grant <session> <percent>
+  For all sessions        edit "kinds" in the config file; applies at once:
+                            "main":   { "session_pct": 25, "max_agents": 4 }
+                            "worker": { "session_pct": 10, "max_agents": 2 }
+  For one new session     KEEL_BUDGET_PCT=40 claude
+                          KEEL_KIND=worker claude
+
+Environment:
+  KEEL_KIND             main or worker (default: "default_kind" in the config)
+  KEEL_BUDGET_PCT       limit in percent of the window, overrides the kind
+  KEEL_BUDGET_CONFIG    config file (default: ~/.config/keel/budget.json)
+
+Files:
+  ~/.config/keel/budget.json          window, kinds, account calibration, prices
+  ~/.local/state/keel/budget/*.json   per-session usage, grants, agents
+
+Install as hooks in <config dir>/settings.json: PreToolUse (matcher ""),
+SubagentStart and SubagentStop, each running "keel budget hook".
+Agents cannot grant themselves more: tool calls that mention "budget grant"
+or Keel's config and state folders are denied.
+`
+
+func isHelp(a string) bool { return a == "-h" || a == "--help" || a == "help" }
+
+func hasHelp(args []string) bool {
+	for _, a := range args {
+		if isHelp(a) {
+			return true
+		}
+	}
+	return false
+}
+
+func budget(args []string) error {
+	if len(args) == 0 || hasHelp(args) {
+		fmt.Print(budgetHelp)
+		return nil
+	}
+	switch args[0] {
+	case "hook":
+		if err := hook(); err != nil {
+			// Fail open: a broken budget check must not stop all work.
+			fmt.Fprintln(os.Stderr, "keel:", err)
+		}
+		return nil
+	case "status":
+		if len(args) != 2 {
+			return errors.New("usage: keel budget status <session> (see keel budget --help)")
+		}
+		return status(args[1])
+	case "grant":
+		if len(args) != 3 {
+			return errors.New("usage: keel budget grant <session> <percent> (see keel budget --help)")
+		}
+		return grant(args[1], args[2])
+	}
+	return fmt.Errorf("unknown budget command %q (see keel budget --help)", args[0])
+}
+
+func main() {
+	args := os.Args[1:]
+	if len(args) == 0 {
+		fmt.Fprint(os.Stderr, mainHelp)
+		os.Exit(2)
+	}
+	var err error
+	switch args[0] {
+	case "-h", "--help", "help":
+		fmt.Print(mainHelp)
+	case "budget":
+		err = budget(args[1:])
+	case "sessions":
+		if hasHelp(args[1:]) {
+			fmt.Print(sessionsHelp)
+		} else {
+			err = sessions(args[1:])
+		}
+	default:
+		err = fmt.Errorf("unknown command %q (see keel --help)", args[0])
+	}
+	if err != nil {
+		fmt.Fprintln(os.Stderr, "keel:", err)
+		os.Exit(1)
+	}
+}

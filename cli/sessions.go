@@ -1,0 +1,231 @@
+package main
+
+import (
+	"bufio"
+	"encoding/json"
+	"fmt"
+	"os"
+	"path/filepath"
+	"sort"
+	"strings"
+	"text/tabwriter"
+	"time"
+)
+
+const sessionsHelp = `keel sessions: list Claude Code sessions of the configured accounts
+
+Usage:
+  keel sessions [--all]
+
+Lists every session with usage in the usage window (default 5 hours),
+newest first. --all also lists sessions without usage in the window.
+
+Columns:
+  SESSION   session ID, for keel budget status and keel budget grant
+  ACCOUNT   Claude config dir (~/.claude-7bit, ...)
+  PROJECT   working directory of the session
+  ACTIVE    time since the last model reply (or file change, without usage)
+  USED      share of the account's window used in the last hours
+  LIMIT     limit + grants; "-" when the budget hook has not run for it
+  AGENTS    subagents running now
+  TITLE     the session's title, as Claude Code named it
+
+Accounts come from "accounts" in ~/.config/keel/budget.json.
+`
+
+type sessionRow struct {
+	id, account, project, title string
+	active                      time.Time
+	usedPct                     float64
+	calibrated                  bool
+	limit                       string
+	agents                      int
+}
+
+// lastActivity returns the newest modification time of a session's transcripts.
+func lastActivity(transcript, session string) time.Time {
+	var t time.Time
+	if info, err := os.Stat(transcript); err == nil {
+		t = info.ModTime()
+	}
+	_ = filepath.WalkDir(filepath.Join(filepath.Dir(transcript), session), func(p string, d os.DirEntry, err error) error {
+		if err == nil && !d.IsDir() && strings.HasSuffix(p, ".jsonl") {
+			if info, err := d.Info(); err == nil && info.ModTime().After(t) {
+				t = info.ModTime()
+			}
+		}
+		return nil
+	})
+	return t
+}
+
+// sessionCwd returns the session's working directory, read once from its transcript.
+func sessionCwd(st *State, transcript string) string {
+	if st.Cwd != "" {
+		return st.Cwd
+	}
+	f, err := os.Open(transcript)
+	if err != nil {
+		return ""
+	}
+	defer f.Close()
+	sc := bufio.NewScanner(f)
+	sc.Buffer(make([]byte, 1<<20), 16<<20)
+	for n := 0; n < 200 && sc.Scan(); n++ {
+		var l struct {
+			Cwd string `json:"cwd"`
+		}
+		if json.Unmarshal(sc.Bytes(), &l) == nil && l.Cwd != "" {
+			st.Cwd = l.Cwd
+			break
+		}
+	}
+	return st.Cwd
+}
+
+// lastUsage returns the time of the session's newest priced reply in the window.
+func lastUsage(st *State) time.Time {
+	var ts int64
+	for _, e := range st.Entries {
+		if e.TS > ts {
+			ts = e.TS
+		}
+	}
+	if ts == 0 {
+		return time.Time{}
+	}
+	return time.Unix(ts, 0)
+}
+
+// sessionTitle returns the newest title Claude Code wrote into the transcript, read from its end.
+func sessionTitle(transcript string) string {
+	f, err := os.Open(transcript)
+	if err != nil {
+		return ""
+	}
+	defer f.Close()
+	info, err := f.Stat()
+	if err != nil {
+		return ""
+	}
+	const tail = 512 << 10
+	off := info.Size() - tail
+	if off < 0 {
+		off = 0
+	}
+	buf := make([]byte, info.Size()-off)
+	if _, err := f.ReadAt(buf, off); err != nil {
+		return ""
+	}
+	title := ""
+	for _, raw := range strings.Split(string(buf), "\n") {
+		if !strings.Contains(raw, `"ai-title"`) {
+			continue
+		}
+		var l struct {
+			Type  string `json:"type"`
+			Title string `json:"aiTitle"`
+		}
+		if json.Unmarshal([]byte(raw), &l) == nil && l.Type == "ai-title" && l.Title != "" {
+			title = l.Title
+		}
+	}
+	return title
+}
+
+func tilde(p string) string {
+	if h := home(); h != "" && (p == h || strings.HasPrefix(p, h+string(filepath.Separator))) {
+		return "~" + p[len(h):]
+	}
+	return p
+}
+
+func ago(t time.Time, now time.Time) string {
+	d := now.Sub(t)
+	switch {
+	case d < time.Minute:
+		return "now"
+	case d < time.Hour:
+		return fmt.Sprintf("%dm", int(d.Minutes()))
+	case d < 48*time.Hour:
+		return fmt.Sprintf("%dh", int(d.Hours()))
+	default:
+		return fmt.Sprintf("%dd", int(d.Hours()/24))
+	}
+}
+
+func sessions(args []string) error {
+	all := false
+	for _, a := range args {
+		switch a {
+		case "--all", "-a":
+			all = true
+		default:
+			return fmt.Errorf("unknown option %q (see keel sessions --help)", a)
+		}
+	}
+	c, err := loadConfig()
+	if err != nil {
+		return err
+	}
+	now := time.Now()
+	window := time.Duration(c.WindowHours * float64(time.Hour))
+	var rows []sessionRow
+	for account, acct := range c.Accounts {
+		transcripts, _ := filepath.Glob(filepath.Join(account, "projects", "*", "*.jsonl"))
+		for _, transcript := range transcripts {
+			id := strings.TrimSuffix(filepath.Base(transcript), ".jsonl")
+			active := lastActivity(transcript, id)
+			recent := now.Sub(active) < window
+			if !recent && !all {
+				continue
+			}
+			row := sessionRow{id: id, account: tilde(account), active: active, limit: "-", title: sessionTitle(transcript)}
+			if recent {
+				st, unlock, err := lockState(id)
+				if err != nil {
+					return err
+				}
+				usd := usage(c, st, transcript, id, now)
+				if usd == 0 && !all {
+					unlock(st)
+					continue
+				}
+				if t := lastUsage(st); !t.IsZero() {
+					row.active = t
+				}
+				if acct.USDPerPct > 0 {
+					row.usedPct, row.calibrated = usd/acct.USDPerPct, true
+				}
+				if st.Kind != "" {
+					row.limit = fmt.Sprintf("%.0f%%", st.LimitPct+st.granted(now))
+				}
+				row.agents = st.runningAgents(c, now)
+				row.project = tilde(sessionCwd(st, transcript))
+				unlock(st)
+			} else {
+				row.project = tilde(sessionCwd(&State{}, transcript))
+			}
+			rows = append(rows, row)
+		}
+	}
+	if len(rows) == 0 {
+		fmt.Printf("no sessions with usage in the last %g hours (keel sessions --all lists all)\n", c.WindowHours)
+		return nil
+	}
+	sort.Slice(rows, func(i, j int) bool { return rows[i].active.After(rows[j].active) })
+	w := tabwriter.NewWriter(os.Stdout, 0, 0, 2, ' ', 0)
+	fmt.Fprintln(w, "SESSION\tACCOUNT\tPROJECT\tACTIVE\tUSED\tLIMIT\tAGENTS\tTITLE")
+	for _, r := range rows {
+		used := "-"
+		if r.calibrated {
+			used = fmt.Sprintf("%.1f%%", r.usedPct)
+		}
+		title := []rune(r.title)
+		if len(title) > 40 {
+			title = append(title[:39], '…')
+		}
+		fmt.Fprintf(w, "%s\t%s\t%s\t%s\t%s\t%s\t%d\t%s\n", r.id, r.account, r.project, ago(r.active, now), used, r.limit, r.agents, string(title))
+	}
+	return w.Flush()
+}

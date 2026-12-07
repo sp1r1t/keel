@@ -34,6 +34,15 @@ _keel_session_ids() {
   _describe -V -t sessions 'session' ids
 }
 
+_keel_sandbox_sessions() {
+  local -a ids
+  local line
+  for line in ${(f)"$(_call_program sessions keel resume --ids 2>/dev/null)"}; do
+    ids+=("${${line%%$'\t'*}//:/\\:}:${line#*$'\t'}")
+  done
+  _describe -V -t sessions 'sandbox session' ids
+}
+
 _keel_sandboxes() {
   local -a names
   names=(${${(f)"$(_call_program sandboxes keel broker list 2>/dev/null)"}[2,-1]%% *})
@@ -53,6 +62,7 @@ _keel() {
         'init:create the agent homes for sandboxes'
         'login:store the Claude login for sandboxes'
         'start:start a folder'"'"'s main sandbox and run claude in it'
+        'resume:continue a sandbox session'
         'stop:stop a folder'"'"'s main sandbox'
         'delete:delete a folder'"'"'s main sandbox (the agent home stays)'
         'sessions:list sessions and their budget use'
@@ -73,6 +83,16 @@ _keel() {
             '--recreate[create the sandbox again]' \
             '1:folder:_files -/' \
             '*:: :_normal' && ret=0
+          ;;
+        resume)
+          _arguments \
+            '(- *)'{-h,--help}'[show help]' \
+            '(-y --yes)'{-y,--yes}'[resume without asking about an expired cache]' \
+            '1: :->target' && ret=0
+          if [[ $state == target ]]; then
+            _keel_sandbox_sessions
+            _files -/ && ret=0
+          fi
           ;;
         stop|delete)
           _arguments '--profile[broker profile]:profile:(android recon)' '1:folder:_files -/' && ret=0
@@ -161,10 +181,11 @@ _keel() {
   local cur=${COMP_WORDS[COMP_CWORD]}
   COMPREPLY=()
   if [[ $COMP_CWORD == 1 ]]; then
-    COMPREPLY=($(compgen -W "init login start stop delete sessions budget broker completion help --help" -- "$cur"))
+    COMPREPLY=($(compgen -W "init login start resume stop delete sessions budget broker completion help --help" -- "$cur"))
     return
   fi
   case ${COMP_WORDS[1]} in
+    resume) COMPREPLY=($(compgen -W "$(keel resume --ids 2>/dev/null | cut -f1) --yes" -- "$cur")) ;;
     start|stop|delete) COMPREPLY=($(compgen -d -W "--profile --recreate" -- "$cur")) ;;
     sessions) COMPREPLY=($(compgen -W "--all --ids --help" -- "$cur")) ;;
     broker)

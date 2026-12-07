@@ -169,6 +169,8 @@ A Keel profile bundles everything one kind of work needs:
 
 Resuming a session after a long pause loads its whole context again at full price. Long-lived workers that get resumed are avoided.
 
+`keel resume <session>` continues a sandbox session in its sandbox and folder, starting the sandbox if needed; `keel resume` alone opens Claude's session picker in the current folder's sandbox. Session IDs complete in the shell. For a session idle longer than an hour, it first shows the cost of reading the conversation again (tokens, API dollars, share of the window) and asks.
+
 ## Setup repository
 
 - `make install-host`: installs OpenShell and the engine for the platform, writes the gateway configuration, installs the broker service, pulls the image and runs `make test`.

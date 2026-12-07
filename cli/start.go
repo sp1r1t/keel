@@ -486,12 +486,24 @@ func keelStart(args []string) error {
 	if err != nil {
 		return err
 	}
+	sb, err := ensureSandbox(project, profile, recreate)
+	if err != nil {
+		return err
+	}
+	if len(command) == 0 {
+		command = []string{"claude"}
+	}
+	return execIn(sb, project, command)
+}
+
+// ensureSandbox creates, starts or resumes a folder's main sandbox and waits until it is ready.
+func ensureSandbox(project, profile string, recreate bool) (string, error) {
 	bc, err := loadBrokerConfig()
 	if err != nil {
-		return fmt.Errorf("%w (run keel broker init and keel broker install first)", err)
+		return "", fmt.Errorf("%w (run keel broker init and keel broker install first)", err)
 	}
 	if _, ok := bc.Profiles[profile]; !ok {
-		return fmt.Errorf("profile %q is not in the broker config (see keel broker status)", profile)
+		return "", fmt.Errorf("profile %q is not in the broker config (see keel broker status)", profile)
 	}
 	if conn, err := net.DialTimeout("tcp", bc.Listen, time.Second); err != nil {
 		fmt.Fprintf(os.Stderr, "keel: warning: the broker does not answer on %s; host commands and budget checks will not work (keel broker status)\n", bc.Listen)
@@ -500,7 +512,7 @@ func keelStart(args []string) error {
 	}
 	s, err := describeSandbox(project, profile)
 	if err != nil {
-		return err
+		return "", err
 	}
 	reg, _ := loadRegistry()
 	phase := sandboxPhase(s.name)
@@ -509,7 +521,7 @@ func keelStart(args []string) error {
 			fmt.Fprintf(os.Stderr, "keel: %s has no broker registration; creating it again\n", s.name)
 		}
 		if err := openshellRun("sandbox", "delete", s.name); err != nil {
-			return err
+			return "", err
 		}
 		for i := 0; i < 60 && sandboxPhase(s.name) != ""; i++ {
 			time.Sleep(time.Second)
@@ -522,25 +534,24 @@ func keelStart(args []string) error {
 	switch phase {
 	case "":
 		if err := createSandbox(s, bc); err != nil {
-			return err
+			return "", err
 		}
 	case "Stopped", "Suspended":
 		verb := map[string]string{"Stopped": "start", "Suspended": "resume"}[phase]
 		if err := openshellRun("sandbox", verb, s.name); err != nil {
-			return err
+			return "", err
 		}
 	}
-	if err := waitReady(s.name, 3*time.Minute); err != nil {
-		return err
-	}
-	if len(command) == 0 {
-		command = []string{"claude"}
-	}
+	return s.name, waitReady(s.name, 3*time.Minute)
+}
+
+// execIn replaces keel with a command in the sandbox, in the given folder.
+func execIn(name, dir string, command []string) error {
 	bin, err := exec.LookPath("openshell")
 	if err != nil {
 		return err
 	}
-	argv := append([]string{"openshell", "sandbox", "exec", "--name", s.name, "--workdir", project, "--"}, command...)
+	argv := append([]string{"openshell", "sandbox", "exec", "--name", name, "--workdir", dir, "--"}, command...)
 	return syscall.Exec(bin, argv, os.Environ())
 }
 

@@ -134,6 +134,64 @@ func sessionTitle(transcript string) string {
 	return title
 }
 
+// firstPrompt returns the first typed prompt of a session, a fallback title.
+func firstPrompt(transcript string) string {
+	f, err := os.Open(transcript)
+	if err != nil {
+		return ""
+	}
+	defer f.Close()
+	sc := bufio.NewScanner(f)
+	sc.Buffer(make([]byte, 1<<20), 16<<20)
+	for n := 0; n < 500 && sc.Scan(); n++ {
+		if !strings.Contains(sc.Text(), `"type":"user"`) {
+			continue
+		}
+		var l struct {
+			Type    string `json:"type"`
+			IsMeta  bool   `json:"isMeta"`
+			Message struct {
+				Content json.RawMessage `json:"content"`
+			} `json:"message"`
+		}
+		if json.Unmarshal(sc.Bytes(), &l) != nil || l.Type != "user" || l.IsMeta {
+			continue
+		}
+		var text string
+		if json.Unmarshal(l.Message.Content, &text) != nil {
+			var parts []struct {
+				Type, Text string
+			}
+			json.Unmarshal(l.Message.Content, &parts)
+			for _, p := range parts {
+				if p.Type == "text" {
+					text = p.Text
+					break
+				}
+			}
+		}
+		text = strings.Join(strings.Fields(text), " ")
+		if text != "" && !strings.HasPrefix(text, "<") {
+			return text
+		}
+	}
+	return ""
+}
+
+// displayTitle is the session's title, or its first prompt in quotes.
+func displayTitle(transcript string) string {
+	if t := sessionTitle(transcript); t != "" {
+		return t
+	}
+	if p := []rune(firstPrompt(transcript)); len(p) > 0 {
+		if len(p) > 60 {
+			p = append(p[:59], '…')
+		}
+		return "“" + string(p) + "”"
+	}
+	return ""
+}
+
 func tilde(p string) string {
 	if h := home(); h != "" && (p == h || strings.HasPrefix(p, h+string(filepath.Separator))) {
 		return "~" + p[len(h):]
@@ -186,7 +244,7 @@ func sessions(args []string) error {
 			if !recent && !all {
 				continue
 			}
-			row := sessionRow{id: id, account: tilde(account), active: active, limit: "-", title: sessionTitle(transcript)}
+			row := sessionRow{id: id, account: tilde(account), active: active, limit: "-", title: displayTitle(transcript)}
 			if recent {
 				st, unlock, err := lockState(id)
 				if err != nil {

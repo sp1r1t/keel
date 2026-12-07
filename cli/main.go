@@ -14,6 +14,7 @@ Usage:
   keel login                                    store the Claude login for sandboxes
   keel start [<folder>] [-- <command>]          start a folder's main sandbox, run claude
   keel stop|delete [<folder>]                   stop or delete it
+  keel resume [<session>|<folder>]              continue a sandbox session
   keel sessions [--all]                         list sessions and their budget use
   keel budget status <session>                  show one session's usage and limit
   keel budget grant <session> <percent>         give a session more budget
@@ -123,6 +124,8 @@ func main() {
 		err = keelLogin(args[1:])
 	case "start":
 		err = keelStart(args[1:])
+	case "resume":
+		err = keelResume(args[1:])
 	case "stop":
 		err = keelStop(args[1:], false)
 	case "delete":

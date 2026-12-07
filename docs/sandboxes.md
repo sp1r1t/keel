@@ -1,0 +1,47 @@
+---
+title: Sandboxes
+summary: Main sandboxes per project folder - what they contain, reach and keep, and their life cycle
+order: 4
+commands: [keel start, keel stop, keel delete, keel start --recreate]
+related: [sessions, accounts, agent-homes, security]
+---
+
+## One main sandbox per folder
+
+`keel start [<folder>]` starts the main sandbox of a project folder (default: the current folder) and runs Claude in it.
+
+- The first start creates it; later starts reconnect to it, starting or resuming it if needed.
+- Its name is fixed: `k-<folder>-<hash>`, for example `k-keel-2d017d`. The folder part is shortened to 10 characters, because OpenShell allows at most 19.
+- There is one per folder and broker profile: `keel start --profile recon` in the same folder is a second sandbox.
+- `keel start -- bash` opens a shell in it instead of Claude; any other command works the same way.
+
+## What is inside
+
+- **The project folder**, read-write, at the same path as on the host. Paths in logs and messages match inside and outside.
+- **Read-only inside the project:** its `.claude`, `.codex` and `.cursor` folders, git hooks and git config. An agent cannot change its own project settings or plant a git hook that would run on the host.
+- **The agent home:** the shared part read-only at `/etc/claude-code`, and this sandbox's writable part as `CLAUDE_CONFIG_DIR`. See [agent homes](agent-homes.md).
+- **Tools from the image:** Claude Code, git, ripgrep, fd, jq, curl, python3 and the `host` client. Large toolchains (Android SDK, Gradle, JDKs) are not in the image; they run on the host through the [broker](broker.md).
+- Nothing else from the host: not your home folder, not your SSH keys, not your other projects.
+
+## What it can reach
+
+- `claude` may reach the Claude API (`api.anthropic.com`, `platform.claude.com`, `claude.ai`).
+- `host` may reach the broker, and nothing else.
+- Every other program and host is refused. OpenShell records refused requests; `openshell rule get <sandbox> --status pending` lists them, and you can approve one there.
+
+## Life cycle
+
+- `keel stop`: stops the sandbox. Its processes end; files and history stay. The next `keel start` brings it back.
+- `keel delete`: deletes the sandbox and its broker registration. The agent home (history, settings) stays, so a new sandbox for the same folder continues where this one left off.
+- `keel start --recreate`: deletes and creates it again. Needed after a new image, new mounts or a new policy, which are fixed at creation.
+- The login is not part of the sandbox: it is attached per session (see [accounts](accounts.md)), so switching accounts needs no `--recreate`.
+
+## Platforms
+
+- **Linux:** a container. It shares the host kernel; Landlock restricts file access and seccomp restricts system calls.
+- **macOS:** a small Linux VM per sandbox (OpenShell's VM driver), running only while the sandbox runs. No always-on VM and no container engine. Mounts are virtiofs: at most 32 per sandbox, folders only. An arm64 image is still needed before `keel start` works on a Mac.
+
+## Not built yet
+
+- **Worker sandboxes:** many at once, started with a brief, running `claude -p` on their own git worktree, deleted when the session ends.
+- **Idle stop:** stopping a main sandbox automatically after a period without activity. Until then, use `keel stop`.

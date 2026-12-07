@@ -1,3 +1,4 @@
 design/excalidraw/viewer/
 *.log
 image/host-linux-*
+docs/site/

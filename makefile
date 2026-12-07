@@ -12,15 +12,20 @@ test:
 	openshell sandbox exec --name isolation-test -- bash -c "$$(cat tests/inside.sh)"; rc=$$?; openshell sandbox delete isolation-test; exit $$rc
 
 # ---- Keel ----
-.PHONY: keel-image install-cli
+.PHONY: keel-image install-cli docs
 ARCH := $(shell uname -m | sed 's/x86_64/amd64/; s/aarch64/arm64/')
 export GOTMPDIR ?= $(HOME)/.cache/gotmp
 
 install-cli:
 	mkdir -p $(GOTMPDIR)
-	cd cli && go build -o $(HOME)/.local/bin/keel .
+	go build -o $(HOME)/.local/bin/keel ./cli
 
 keel-image:
 	mkdir -p $(GOTMPDIR)
-	cd cli && CGO_ENABLED=0 GOOS=linux GOARCH=$(ARCH) go build -o ../image/host-linux-$(ARCH) ./host
+	CGO_ENABLED=0 GOOS=linux GOARCH=$(ARCH) go build -o image/host-linux-$(ARCH) ./cli/host
 	docker build --pull --build-arg TARGETARCH=$(ARCH) --build-arg AGENT_UID=$$(id -u) --build-arg AGENT_GID=$$(id -g) -t keel:latest image
+
+docs:
+	mkdir -p $(GOTMPDIR)
+	go build -o $(GOTMPDIR)/keel-docs ./cli
+	docs/web/build.sh $(GOTMPDIR)/keel-docs docs/site

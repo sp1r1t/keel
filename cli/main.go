@@ -21,6 +21,7 @@ Usage:
   keel budget grant <session> <percent>         give a session more budget
   keel budget hook                              run as a Claude Code hook
   keel broker init|install|add|list|check ...   run host commands for sandboxes
+  keel docs [<topic>|search <words>]            documentation: concepts, how things work
   keel completion zsh|bash                      print a shell completion script
   keel <command> -h                             help for a command
 
@@ -137,6 +138,8 @@ func main() {
 		err = keelStop(args[1:], true)
 	case "broker":
 		err = broker(args[1:])
+	case "docs":
+		err = docsCmd(args[1:])
 	case "completion":
 		err = completion(args[1:])
 	case "sessions":

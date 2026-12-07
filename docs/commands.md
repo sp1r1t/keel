@@ -1,0 +1,85 @@
+---
+title: Command reference
+summary: Every keel command and option, and the host client inside sandboxes
+order: 12
+commands: [keel, host]
+related: [overview, install, files]
+---
+
+`keel <command> -h` prints the same help in the terminal. Session IDs, accounts, sandboxes and topics complete in the shell (see [installing](install.md)).
+
+## Setup
+
+- `keel init [--account <claude config dir>]`: create or update the shared agent home (managed settings with the budget hooks, `CLAUDE.md`). See [agent homes](agent-homes.md).
+- `keel completion zsh|bash`: print a shell completion script.
+
+## Accounts
+
+- `keel accounts`: list accounts: default, provider, config folder, login state, usage in the window. Same as `keel account list`.
+- `keel account add [<name>] [--provider anthropic] [--config-dir <dir>]`: add an account; asks for what you leave out, then offers to log in.
+- `keel account default [<name>]`: make an account the default.
+- `keel account remove [<name>] [-y]`: remove an account, its token and its OpenShell provider.
+- `keel login [<account>]`: run `claude setup-token` and store the token. See [accounts](accounts.md).
+
+## Sandboxes
+
+- `keel start [--account <a>] [--profile <p>] [--recreate] [<folder>] [-- <command>...]`: start the folder's main sandbox (default: the current folder) and run Claude, or the command after `--`, in it.
+  - `--account`: the session's login (default: the default account).
+  - `--profile`: the broker profile (default: `android`). Another profile means another sandbox.
+  - `--recreate`: delete and create the sandbox again, for a new image, mounts or policy.
+- `keel stop [--profile <p>] [<folder>]`: stop it. Files and history stay.
+- `keel delete [--profile <p>] [<folder>]`: delete it and its broker registration. The agent home stays.
+
+See [sandboxes](sandboxes.md).
+
+## Sessions
+
+- `keel sessions [--all] [--ids]`: sessions with usage in the window, newest first. `--all` adds the others; `--ids` prints tab-separated lines for completion.
+- `keel resume [--account <a>] <session> [--yes]`: continue a sandbox session in its sandbox and folder. Asks first when the session's cache has expired; `--yes` skips that.
+- `keel resume [--account <a>] [<folder>]`: Claude's session picker in the folder's main sandbox.
+- `keel resume --ids`: list sandbox sessions, for completion.
+
+See [sessions](sessions.md).
+
+## Budget
+
+- `keel budget status <session>`: usage, limit, grants and running subagents of one session.
+- `{{grant}} <session> <percent>`: give a session more percentage points for one window.
+- `keel budget hook`: the Claude Code hook; reads the event as JSON on stdin.
+
+Environment: `KEEL_KIND` (`main` or `worker`), `KEEL_BUDGET_PCT` (limit in percent, overrides the kind), `KEEL_BUDGET_CONFIG` (another config file). See [budget](budget.md).
+
+## Broker
+
+- `keel broker init [--force] [--print]`: write the broker config from the tools found on this machine.
+- `keel broker install` / `uninstall`: run the broker as a user service, or remove the service.
+- `keel broker status [--logs N]`: service, process, address, profiles, sandboxes and the last N log lines. Exits 3 when the broker is not up.
+- `keel broker serve`: run the broker in the foreground.
+- `keel broker add <sandbox> --profile <p> [--kind main|worker] --mount <path>[:ro] ...`: register a sandbox and print its token. `keel start` does this for you.
+- `keel broker remove <sandbox>`: forget a sandbox and its token.
+- `keel broker list`: the registered sandboxes.
+- `keel broker check <sandbox> [--cwd <dir>] -- <tool> <args>...`: what a command would run, or why it is refused.
+
+Environment: `KEEL_BROKER_CONFIG`, `KEEL_BROKER_REGISTRY`. See [broker](broker.md).
+
+## Documentation
+
+- `keel docs`: the topics with a one-line summary.
+- `keel docs <topic>`: one topic; any unique prefix works.
+- `keel docs search <words>...`: lines in all topics that contain all the words.
+- `keel docs --json [<topic>]`: the same as JSON: title, summary, commands, related topics, sections.
+- `keel docs export <folder>`: write the pages as markdown with this machine's paths, for `make docs`.
+
+## Inside a sandbox: `host`
+
+- `host <tool> <args>...`: run `gradle`, `adb`, `device` or `nmap` on the host through the broker.
+- `host --tail N <tool> <args>...`: show the last N lines of output instead of 40.
+- `host --hook`: the budget hook in sandboxes, set in the managed settings.
+
+Its environment, set by `keel start`: `KEEL_HOST_URL`, `KEEL_HOST_TOKEN`, `KEEL_SANDBOX`; per session `KEEL_ACCOUNT`.
+
+## Make targets
+
+- `make install-cli`: build `keel` into `~/.local/bin`.
+- `make keel-image`: build the sandbox image `keel:latest`.
+- `make docs`: these pages as HTML in `docs/site/`.

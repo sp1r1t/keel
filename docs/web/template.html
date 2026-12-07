@@ -1,0 +1,38 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>$title$ · Keel</title>
+<link rel="stylesheet" href="pico.classless.min.css">
+<style>
+  header nav ul { flex-wrap: wrap; }
+  header nav a[aria-current] { font-weight: bold; }
+  main > p.summary { color: var(--pico-muted-color); font-size: 1.1em; }
+  pre code { white-space: pre; }
+</style>
+</head>
+<body>
+<header>
+<nav>
+<ul><li><strong><a href="index.html">Keel</a></strong></li></ul>
+<ul>
+$nav$
+</ul>
+</nav>
+</header>
+<main>
+<h1>$title$</h1>
+$if(summary)$<p class="summary">$summary$</p>$endif$
+$body$
+$if(related)$
+<hr>
+<p>Related: $for(related)$<a href="$related$.html">$related$</a>$sep$ · $endfor$</p>
+$endif$
+$if(commands)$
+<p><small>Commands: $for(commands)$<code>$commands$</code>$sep$, $endfor$</small></p>
+$endif$
+</main>
+<footer><small>Also in the terminal: <code>keel docs $name$</code></small></footer>
+</body>
+</html>

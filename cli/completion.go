@@ -76,6 +76,7 @@ _keel() {
         'sessions:list sessions and their budget use'
         'budget:token budget of Claude Code sessions'
         'broker:run allowlisted host commands for sandboxes'
+        'docs:documentation by topic'
         'completion:print a shell completion script'
         'help:show help'
       )
@@ -174,6 +175,23 @@ _keel() {
               ;;
           esac
           ;;
+        docs)
+          _arguments -C \
+            '(- *)'{-h,--help}'[show help]' \
+            '--json[structured output]' \
+            '1: :->topic' \
+            '*:: :->rest' && return 0
+          case $state in
+            topic)
+              local -a topics=(${${(f)"$(_call_program topics keel docs names 2>/dev/null)"}/$'\t'/:})
+              topics+=('search:search all topics' 'export:write the pages to a folder')
+              _describe -t topics 'topic' topics && ret=0
+              ;;
+            rest)
+              [[ $words[1] == export ]] && _arguments '1:folder:_files -/' && ret=0
+              ;;
+          esac
+          ;;
         budget)
           _arguments -C \
             '(- *)'{-h,--help}'[show help]' \
@@ -215,7 +233,7 @@ _keel() {
   local cur=${COMP_WORDS[COMP_CWORD]}
   COMPREPLY=()
   if [[ $COMP_CWORD == 1 ]]; then
-    COMPREPLY=($(compgen -W "init accounts account login start resume stop delete sessions budget broker completion help --help" -- "$cur"))
+    COMPREPLY=($(compgen -W "init accounts account login start resume stop delete sessions budget broker docs completion help --help" -- "$cur"))
     return
   fi
   case ${COMP_WORDS[1]} in
@@ -239,6 +257,13 @@ _keel() {
         COMPREPLY=($(compgen -W "init install uninstall status serve add remove list check --help" -- "$cur"))
       elif [[ $COMP_CWORD == 3 && ${COMP_WORDS[2]} =~ ^(remove|check)$ ]]; then
         COMPREPLY=($(compgen -W "$(keel broker list 2>/dev/null | tail -n +2 | cut -d' ' -f1)" -- "$cur"))
+      fi
+      ;;
+    docs)
+      if [[ $COMP_CWORD == 2 ]]; then
+        COMPREPLY=($(compgen -W "$(keel docs names 2>/dev/null | cut -f1) search export --json --help" -- "$cur"))
+      elif [[ $COMP_CWORD == 3 && ${COMP_WORDS[2]} == export ]]; then
+        COMPREPLY=($(compgen -d -- "$cur"))
       fi
       ;;
     completion) [[ $COMP_CWORD == 2 ]] && COMPREPLY=($(compgen -W "zsh bash" -- "$cur")) ;;

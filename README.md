@@ -1,52 +1,49 @@
-# agent-sandbox
+# Keel
 
-Claude Code in an OpenShell sandbox: our image provides the tools, `policies/` says what is allowed, OpenShell enforces it.
+Keel runs coding agents in sandboxes and keeps them within limits you set: a token budget per session, logins the agent cannot read, only its own project folder, only the Claude API on the network, and host tools (Gradle, `adb`, `nmap`) only through a broker that checks every command. Claude Code is supported now; Codex and Cursor are planned. Keel is built on [OpenShell](https://github.com/ai-openshell/openshell).
 
-## Use
+## Quick start
 
-    ./claude-sandbox ~/path/to/project
+    make install-cli      # keel into ~/.local/bin
+    keel init
+    make keel-image
+    keel broker init && keel broker install
+    keel account add
+    cd ~/projects/some-project && keel start
 
-The folder is mounted into the sandbox at the same path as on the host, and the agent edits it directly. Nothing else of the host is there. Linked git worktrees work: the shared git data is mounted too.
+The full steps, with requirements, are in `docs/install.md`.
 
-Read-only inside the sandbox: `.claude/`, `.cursor/`, `.codex/` (created empty if absent), git hooks, git config, the git data of other worktrees and submodules, and `.git` pointer files.
+## Documentation
 
-The agent can change everything else, including build scripts such as `gradlew`, which run with your rights if you run them on the host. In a git project it can also change any branch.
+The pages in [`docs/`](docs/) are built into `keel`:
 
-The first run for a folder creates a sandbox, later runs reuse it. Log in once per sandbox with `/login`. Mounts are fixed at creation; delete the sandbox to change them.
+    keel docs                 list the topics
+    keel docs <topic>         read one (any unique prefix: keel docs acc)
+    keel docs search <words>  search all of them
 
-    openshell sandbox list
-    openshell sandbox delete <name>
-    openshell logs <name>
-    openshell rule get <name> --status pending
+`make docs` renders the same pages as a website into `docs/site/` (needs pandoc), with your machine's paths filled in.
 
-Deleting a sandbox deletes its login and Claude history. Your folder stays.
+Start with `keel docs overview`, then `keel docs concepts`. `keel docs security` describes what Keel protects against and its known gaps.
 
-## Android
+## Repository
 
-    ./claude-sandbox --android ~/path/to/android-project
+- `cli/`: the `keel` command; `cli/host/`: the `host` client used inside sandboxes.
+- `docs/`: the documentation; `docs/web/`: the website template.
+- `image/`: the sandbox image `keel:latest`.
+- `tests/`: end-to-end tests that need OpenShell; `go test ./...` for the rest.
+- `DESIGN.md`, `design/`: design notes.
 
-Uses `Dockerfile.android` (JDK 17, SDK 36, NDK 28.2, CMake 3.22.1; no emulator) and `policies/android.yaml`, which adds read-only access to the Gradle, Google and Maven download servers. Device and emulator tests stay on the host.
+## The earlier prototype
 
-The first build downloads about 2 GB into the sandbox. OpenShell allows 96 simultaneous connections per sandbox; a cold build can exceed that and fail with `Connection timed out`. Run it again, downloads are kept.
+`claude-sandbox`, `Dockerfile`, `Dockerfile.android`, `policies/` and `make image|android-image|test` are the prototype Keel grew out of: Claude Code in an OpenShell sandbox, with the Android toolchain inside the image. They still work but are superseded by `keel start` and the broker.
 
-Build output goes into the mounted folder. Do not build the same folder on the host and in the sandbox at once.
+## OpenShell on Arch Linux
 
-## Maintain
-
-    make image            rebuild the base image
-    make android-image    rebuild the Android image
-    make test     check isolation and mounting in fresh sandboxes
-
-## Set up a machine
-
-Needs Docker 28+, Linux 6.2+ with Landlock, and OpenShell with its Docker driver.
-
-Arch: install `openshell-bin` from the AUR, then put `openshell-driver-docker` from the matching GitHub release (verify its checksum) in `~/.local/libexec/openshell/`. Then:
+Install `openshell-bin` from the AUR, then put the container driver from the matching GitHub release (verify its checksum) in `~/.local/libexec/openshell/`. Then:
 
     echo OPENSHELL_TELEMETRY_ENABLED=false > ~/.config/openshell/gateway.env
     cp gateway.toml ~/.config/openshell/gateway.toml
     systemctl --user enable --now openshell-gateway
     openshell gateway add https://127.0.0.1:17670 --local --name openshell
-    make image test
 
 Debian, Ubuntu and Fedora: use the official OpenShell installer.

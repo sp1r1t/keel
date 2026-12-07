@@ -23,7 +23,7 @@ Usage:
   keel start [--account <a>] [--profile <p>] [--recreate] [<folder>] [-- <command>...]
   keel stop [--profile <p>] [<folder>]       stop it; keel start resumes it in seconds
   keel delete [--profile <p>] [<folder>]     delete it and its broker token; the agent
-                                             home (login, history) is kept
+                                             home (settings, history) is kept
 
 <folder> defaults to the current folder. The first start creates the
 sandbox, later starts reconnect to it. One main sandbox per folder and
@@ -34,7 +34,7 @@ What the sandbox gets:
     .codex and .cursor folders, git hooks and git config read-only
   - the agent home: shared read-only part at /etc/claude-code (managed
     settings with the budget hooks, CLAUDE.md) and a writable part for
-    this sandbox (login, history), both created by keel init
+    this sandbox (settings, history); the login is attached per session
   - the host client "host", registered with the broker under the profile
     (default: android)
   - network: the Claude API for claude, the broker for host; nothing else

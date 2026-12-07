@@ -5,8 +5,10 @@ import (
 	"errors"
 	"fmt"
 	"os"
+	"os/exec"
 	"path/filepath"
 	"regexp"
+	"runtime"
 	"sort"
 	"strings"
 	"text/tabwriter"
@@ -238,10 +240,25 @@ func keelLogin(args []string) error {
 
 func login(s *AccountStore, name string) error {
 	a := s.Accounts[name]
-	fmt.Fprintf(os.Stderr, "Create a token for %s in another terminal:\n  CLAUDE_CONFIG_DIR=%s claude setup-token\n", name, tilde(a.ConfigDir))
-	tok, err := ask("Paste the token", "", nil, true)
-	if err != nil {
-		return err
+	tok := ""
+	if isTerminal(os.Stdin) {
+		if _, err := exec.LookPath("claude"); err == nil {
+			fmt.Fprintf(os.Stderr, "Running claude setup-token for account %s. Log in in the browser with that account.\n\n", name)
+			t, err := runSetupToken(a.ConfigDir)
+			if err != nil {
+				fmt.Fprintf(os.Stderr, "\nkeel: %v\n", err)
+			}
+			tok = t
+		}
+	}
+	if tok == "" {
+		if isTerminal(os.Stdin) {
+			fmt.Fprintf(os.Stderr, "Paste the token from:\n  CLAUDE_CONFIG_DIR=%s claude setup-token\n", tilde(a.ConfigDir))
+		}
+		var err error
+		if tok, err = ask("Paste the token", "", nil, true); err != nil {
+			return err
+		}
 	}
 	if !strings.HasPrefix(tok, "sk-ant-") {
 		return errors.New("that does not look like a token from claude setup-token (sk-ant-...)")
@@ -252,8 +269,57 @@ func login(s *AccountStore, name string) error {
 	if err := os.WriteFile(tokenPath(name), []byte(tok+"\n"), 0o600); err != nil {
 		return err
 	}
-	fmt.Fprintf(os.Stderr, "stored; sessions with account %s use it from their next start\n", name)
+	fmt.Fprintf(os.Stderr, "\nstored the login of account %s; sessions use it from their next start\n", name)
 	return nil
+}
+
+var (
+	ansiSeq   = regexp.MustCompile(`\x1b(\[[0-9;?]*[ -/]*[@-~]|\][^\x07\x1b]*(\x07|\x1b\\)|[@-Z\\-_])`)
+	tokenText = regexp.MustCompile(`sk-ant-[a-z]+[0-9]*-[A-Za-z0-9_-]{20,}`)
+)
+
+// runSetupToken runs "claude setup-token" on the user's terminal under script(1), which records
+// the session, and returns the token it printed. The recording sits in a private temporary
+// folder and is deleted right away. The terminal is made very wide for the command, so the
+// token is not wrapped across lines.
+func runSetupToken(configDir string) (string, error) {
+	dir, err := os.MkdirTemp("", "keel-login-")
+	if err != nil {
+		return "", err
+	}
+	defer os.RemoveAll(dir)
+	rec := filepath.Join(dir, "typescript")
+	inner := "stty cols 1000 2>/dev/null; exec claude setup-token"
+	var cmd *exec.Cmd
+	if runtime.GOOS == "darwin" {
+		cmd = exec.Command("script", "-q", rec, "sh", "-c", inner)
+	} else {
+		cmd = exec.Command("script", "-q", "-e", "-c", inner, rec)
+	}
+	cmd.Stdin, cmd.Stdout, cmd.Stderr = os.Stdin, os.Stdout, os.Stderr
+	cmd.Env = append(os.Environ(), "CLAUDE_CONFIG_DIR="+configDir)
+	runErr := cmd.Run()
+	b, err := os.ReadFile(rec)
+	if err != nil {
+		return "", fmt.Errorf("could not read the setup-token output: %v", err)
+	}
+	if tok := findToken(b); tok != "" {
+		return tok, nil
+	}
+	if runErr != nil {
+		return "", fmt.Errorf("claude setup-token failed: %v", runErr)
+	}
+	return "", errors.New("found no token in the output of claude setup-token")
+}
+
+// findToken returns the last token in terminal output, ignoring escape sequences.
+func findToken(out []byte) string {
+	clean := ansiSeq.ReplaceAll(out, nil)
+	m := tokenText.FindAll(clean, -1)
+	if len(m) == 0 {
+		return ""
+	}
+	return string(m[len(m)-1])
 }
 
 func accountToken(name string) (string, error) {

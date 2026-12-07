@@ -35,3 +35,18 @@ func TestCompleteDir(t *testing.T) {
 		}
 	}
 }
+
+func TestFindToken(t *testing.T) {
+	tok := "sk-ant-oat01-AbC_d-0123456789abcdefghijKLMNOP-xyzAA"
+	cases := map[string]string{
+		"\x1b[33m" + tok + "\x1b[0m\r\n":                            tok,
+		"Your token:\r\n\x1b[2K" + tok + "\r\n\r\nStore this token": tok,
+		"no token here": "",
+		"sk-ant-short":  "",
+	}
+	for in, want := range cases {
+		if got := findToken([]byte(in)); got != want {
+			t.Errorf("%q: got %q, want %q", in, got, want)
+		}
+	}
+}

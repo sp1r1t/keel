@@ -7,6 +7,7 @@ import (
 	"bytes"
 	"encoding/json"
 	"fmt"
+	"io"
 	"net/http"
 	"os"
 	"path/filepath"
@@ -18,6 +19,7 @@ const help = `host: run a command on the host through the Keel broker
 
 Usage:
   host [--tail N] <tool> <args>...
+  host --hook          Claude Code hook: budget check on the host (stdin JSON)
 
 The broker runs the command in the current folder, on the host, if this
 sandbox's profile allows it. Full output goes to a log file in the project
@@ -70,6 +72,35 @@ func token() string {
 	return strings.TrimSpace(string(b))
 }
 
+// hook forwards a Claude Code hook event (stdin) to the broker's budget check and
+// prints its answer. Any failure allows the tool call (exit 0, message on stderr).
+func hook() {
+	data, err := io.ReadAll(os.Stdin)
+	if err != nil {
+		return
+	}
+	req, _ := http.NewRequest("POST", strings.TrimSuffix(brokerURL(), "/")+"/v1/hook", bytes.NewReader(data))
+	req.Header.Set("Authorization", "Bearer "+token())
+	resp, err := http.DefaultClient.Do(req)
+	if err != nil {
+		fmt.Fprintln(os.Stderr, "host: budget check skipped, broker unreachable:", err)
+		return
+	}
+	defer resp.Body.Close()
+	if resp.StatusCode != 200 {
+		fmt.Fprintln(os.Stderr, "host: budget check skipped, broker answered", resp.Status)
+		return
+	}
+	io.Copy(os.Stdout, resp.Body)
+}
+
+func brokerURL() string {
+	if u := os.Getenv("KEEL_HOST_URL"); u != "" {
+		return u
+	}
+	return "http://host.openshell.internal:7777"
+}
+
 func main() {
 	args, tail := os.Args[1:], 0
 	if len(args) == 0 || args[0] == "-h" || args[0] == "--help" {
@@ -77,6 +108,10 @@ func main() {
 		if len(args) == 0 {
 			os.Exit(2)
 		}
+		return
+	}
+	if args[0] == "--hook" {
+		hook()
 		return
 	}
 	if args[0] == "--tail" {
@@ -93,10 +128,7 @@ func main() {
 	if err != nil {
 		fail(125, "%v", err)
 	}
-	url := os.Getenv("KEEL_HOST_URL")
-	if url == "" {
-		url = "http://host.openshell.internal:7777"
-	}
+	url := brokerURL()
 	body, _ := json.Marshal(map[string]any{"argv": args, "cwd": cwd, "tail": tail})
 	req, _ := http.NewRequest("POST", strings.TrimSuffix(url, "/")+"/v1/run", bytes.NewReader(body))
 	req.Header.Set("Authorization", "Bearer "+token())

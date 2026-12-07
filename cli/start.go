@@ -1,0 +1,608 @@
+package main
+
+import (
+	"bufio"
+	"crypto/sha256"
+	"encoding/hex"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"net"
+	"os"
+	"os/exec"
+	"path/filepath"
+	"regexp"
+	"runtime"
+	"strings"
+	"syscall"
+	"time"
+)
+
+const startHelp = `keel start: start the main sandbox of a project folder and run Claude in it
+
+Usage:
+  keel start [--profile <p>] [--recreate] [<folder>] [-- <command>...]
+  keel stop [--profile <p>] [<folder>]       stop it; keel start resumes it in seconds
+  keel delete [--profile <p>] [<folder>]     delete it and its broker token; the agent
+                                             home (login, history) is kept
+
+<folder> defaults to the current folder. The first start creates the
+sandbox, later starts reconnect to it. One main sandbox per folder and
+profile, with a fixed name (k-<folder>-<hash>).
+
+What the sandbox gets:
+  - the folder, read-write, at the same path as on the host; its .claude,
+    .codex and .cursor folders, git hooks and git config read-only
+  - the agent home: shared read-only part at /etc/claude-code (managed
+    settings with the budget hooks, CLAUDE.md) and a writable part for
+    this sandbox (login, history), both created by keel init
+  - the host client "host", registered with the broker under the profile
+    (default: android)
+  - network: the Claude API for claude, the broker for host; nothing else
+    (OpenShell can approve more: openshell rule get <name> --status pending)
+  - the token budget of a main session, checked on the host by the broker
+
+Options:
+  --profile <p>   broker profile (see keel broker status), default android
+  --recreate      delete and create the sandbox again (picks up a new image,
+                  new mounts or a new policy); the agent home is kept
+  -- <command>    run this instead of claude, for example: -- bash
+
+Environment:
+  KEEL_IMAGE      image (Linux) or root filesystem tar (macOS) to use
+`
+
+const initHelp = `keel init: create the agent homes for sandboxes
+
+Usage:
+  keel init [--account <claude config dir>]
+
+Creates the shared, read-only part of the Claude agent home (managed
+settings with the budget hooks, a CLAUDE.md for sandboxes) and sets the
+token budget calibration for sandboxes to that of the account sandboxes
+log in with (default: $CLAUDE_CONFIG_DIR, else ~/.claude).
+
+Login: run "claude setup-token" with that account, then "keel login" and
+paste the token. Without it, log in once per sandbox with /login.
+`
+
+const sandboxClaudeMD = `# Keel sandbox
+
+You run in a Keel sandbox. Only the project folder is mounted; the host's files,
+keys and tools are not here. Network access is limited to the Claude API.
+
+Host tools (Gradle, adb, devices, nmap) run on the host through the broker:
+
+    host gradle :app:assembleDebug
+    host device claim emulator          # claims are held under this sandbox's name
+    host adb -s <serial> shell ...      # only on devices this sandbox has claimed
+    host device install <serial> <apk>
+    host device release --all
+
+You get the exit code and the last lines; the full output is in .keel/logs/ of the
+project. Run "host --help" for details. A refused command says why; do not try to
+work around a refusal, ask the user instead.
+
+Your token budget is checked on every tool call. When it is used up, stop and write
+a short handoff note: what is done, what is left, and the next step.
+`
+
+func keelDataDir() string { return filepath.Join(home(), ".local", "share", "keel") }
+func homesRoot() string   { return filepath.Join(keelDataDir(), "homes", "claude") }
+func sharedHome() string  { return filepath.Join(homesRoot(), "shared") }
+func oauthTokenPath() string {
+	return filepath.Join(filepath.Dir(configPath()), "claude-oauth-token")
+}
+
+func managedSettings() []byte {
+	h := []map[string]any{{"type": "command", "command": "/usr/local/bin/host --hook", "timeout": 15}}
+	s := map[string]any{
+		"hooks": map[string]any{
+			"PreToolUse":    []any{map[string]any{"matcher": "", "hooks": h}},
+			"SubagentStart": []any{map[string]any{"hooks": h}},
+			"SubagentStop":  []any{map[string]any{"hooks": h}},
+		},
+		"env": map[string]string{
+			"CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC": "1",
+			"DISABLE_AUTOUPDATER":                      "1",
+		},
+	}
+	b, _ := json.MarshalIndent(s, "", "  ")
+	return append(b, '\n')
+}
+
+func keelInit(args []string) error {
+	account := os.Getenv("CLAUDE_CONFIG_DIR")
+	if account == "" {
+		account = filepath.Join(home(), ".claude")
+	}
+	for i := 0; i < len(args); i++ {
+		switch {
+		case isHelp(args[i]):
+			fmt.Print(initHelp)
+			return nil
+		case args[i] == "--account" && i+1 < len(args):
+			account, _ = filepath.Abs(args[i+1])
+			i++
+		default:
+			return fmt.Errorf("unknown option %s (see keel init --help)", args[i])
+		}
+	}
+	if err := os.MkdirAll(sharedHome(), 0o755); err != nil {
+		return err
+	}
+	if err := os.WriteFile(filepath.Join(sharedHome(), "managed-settings.json"), managedSettings(), 0o644); err != nil {
+		return err
+	}
+	md := filepath.Join(sharedHome(), "CLAUDE.md")
+	if _, err := os.Stat(md); errors.Is(err, os.ErrNotExist) {
+		if err := os.WriteFile(md, []byte(sandboxClaudeMD), 0o644); err != nil {
+			return err
+		}
+	}
+	fmt.Printf("agent home, shared part (read-only in sandboxes): %s\n", tilde(sharedHome()))
+	fmt.Printf("  managed-settings.json  budget hooks; rewritten by every keel init\n")
+	fmt.Printf("  CLAUDE.md              instructions for sandboxed agents; yours to edit\n")
+
+	// Budget calibration: sandboxes count against the account they log in with.
+	raw := map[string]json.RawMessage{}
+	b, err := os.ReadFile(configPath())
+	if err != nil {
+		return fmt.Errorf("budget config: %w", err)
+	}
+	if err := json.Unmarshal(b, &raw); err != nil {
+		return err
+	}
+	accounts := map[string]json.RawMessage{}
+	json.Unmarshal(raw["accounts"], &accounts)
+	cal, ok := accounts[account]
+	if !ok {
+		fmt.Printf("note: %s has no budget calibration, so sandbox budgets are not enforced\n", tilde(account))
+	} else {
+		accounts[homesRoot()] = cal
+		raw["accounts"], _ = json.Marshal(accounts)
+		out, _ := json.MarshalIndent(raw, "", "  ")
+		if err := os.WriteFile(configPath(), append(out, '\n'), 0o644); err != nil {
+			return err
+		}
+		fmt.Printf("budget: sandboxes use the calibration of %s %s\n", tilde(account), cal)
+	}
+	if _, err := os.Stat(oauthTokenPath()); err != nil {
+		fmt.Printf("login: run CLAUDE_CONFIG_DIR=%s claude setup-token, then keel login\n", tilde(account))
+	}
+	return nil
+}
+
+func keelLogin(args []string) error {
+	if len(args) > 0 {
+		fmt.Println("keel login: paste the token from claude setup-token; it is stored for all sandboxes")
+		return nil
+	}
+	fmt.Fprint(os.Stderr, "token from claude setup-token: ")
+	line, err := bufio.NewReader(os.Stdin).ReadString('\n')
+	if err != nil && line == "" {
+		return err
+	}
+	tok := strings.TrimSpace(line)
+	if !strings.HasPrefix(tok, "sk-ant-") {
+		return errors.New("that does not look like a token from claude setup-token (sk-ant-...)")
+	}
+	if err := os.MkdirAll(filepath.Dir(oauthTokenPath()), 0o755); err != nil {
+		return err
+	}
+	if err := os.WriteFile(oauthTokenPath(), []byte(tok+"\n"), 0o600); err != nil {
+		return err
+	}
+	fmt.Fprintf(os.Stderr, "stored; new sandboxes log in with it (existing ones: keel start --recreate)\n")
+	return nil
+}
+
+// ---- sandbox description ----
+
+type mountSpec struct {
+	Source, Target string
+	RO             bool
+}
+
+type sandboxSpec struct {
+	name, project, profile, driver, image string
+	mounts                                []mountSpec
+	writable                              []string
+	warnings                              []string
+}
+
+func gatewayDriver() string {
+	if runtime.GOOS == "darwin" {
+		return "vm"
+	}
+	b, _ := os.ReadFile(filepath.Join(home(), ".config", "openshell", "gateway.toml"))
+	if m := regexp.MustCompile(`compute_driver\s*=\s*"(\w+)"`).FindSubmatch(b); m != nil {
+		return string(m[1])
+	}
+	for _, d := range []string{"podman", "docker"} {
+		if strings.Contains(string(b), "drivers."+d) {
+			return d
+		}
+	}
+	return "podman"
+}
+
+func defaultImage() string {
+	if img := os.Getenv("KEEL_IMAGE"); img != "" {
+		return img
+	}
+	if runtime.GOOS == "darwin" {
+		return filepath.Join(keelDataDir(), "keel-rootfs.tar")
+	}
+	return "keel:latest"
+}
+
+func checkMountable(p string) error {
+	h := home()
+	switch {
+	case p == "/" || inside(h, p):
+		return fmt.Errorf("refusing %s: it contains your home folder", p)
+	case strings.HasPrefix(p, h+"/."):
+		return fmt.Errorf("refusing %s: hidden folders in your home folder hold settings and keys", p)
+	case inside(p, "/usr") || inside(p, "/etc") || inside(p, "/sandbox") || inside(p, "/run") || inside(p, "/opt/openshell"):
+		return fmt.Errorf("refusing system path %s", p)
+	case strings.ContainsAny(p, "\"'\\\n"):
+		return fmt.Errorf("unsupported character in path %s", p)
+	}
+	return nil
+}
+
+func gitOut(dir string, args ...string) string {
+	out, err := exec.Command("git", append([]string{"-C", dir}, args...)...).Output()
+	if err != nil {
+		return ""
+	}
+	return strings.TrimSpace(string(out))
+}
+
+func describeSandbox(project, profile string) (*sandboxSpec, error) {
+	s := &sandboxSpec{project: project, profile: profile, driver: gatewayDriver(), image: defaultImage()}
+	s.name = sandboxName(project, profile)
+
+	files := s.driver != "vm" // the VM driver mounts folders only
+	rw := func(p string) {
+		s.mounts = append(s.mounts, mountSpec{Source: p, Target: p})
+		s.writable = append(s.writable, p)
+	}
+	ro := func(p string) {
+		info, err := os.Stat(p)
+		if err != nil {
+			return
+		}
+		if !info.IsDir() && !files {
+			s.warnings = append(s.warnings, "not protected (the VM driver cannot mount single files): "+tilde(p))
+			return
+		}
+		s.mounts = append(s.mounts, mountSpec{Source: p, Target: p, RO: true})
+	}
+
+	if err := checkMountable(project); err != nil {
+		return nil, err
+	}
+	rw(project)
+	for _, d := range []string{".claude", ".cursor", ".codex"} {
+		os.MkdirAll(filepath.Join(project, d), 0o755)
+		ro(filepath.Join(project, d))
+	}
+	if _, err := os.Stat(filepath.Join(project, ".git")); err == nil {
+		gitdir := gitOut(project, "rev-parse", "--path-format=absolute", "--git-dir")
+		common := gitOut(project, "rev-parse", "--path-format=absolute", "--git-common-dir")
+		if gitOut(project, "config", "--get", "core.hooksPath") != "" {
+			s.warnings = append(s.warnings, "core.hooksPath is set; those hooks are writable by the agent unless they are in .git/hooks")
+		}
+		if common != "" && !inside(common, project) {
+			if err := checkMountable(common); err != nil {
+				return nil, err
+			}
+			rw(common)
+			ro(filepath.Join(project, ".git"))
+		}
+		for _, d := range []string{"hooks", "modules", "worktrees"} {
+			os.MkdirAll(filepath.Join(common, d), 0o755)
+			ro(filepath.Join(common, d))
+		}
+		ro(filepath.Join(common, "config"))
+		if gitdir != "" && gitdir != common {
+			s.mounts = append(s.mounts, mountSpec{Source: gitdir, Target: gitdir})
+			for _, f := range []string{"commondir", "gitdir", "config.worktree", "modules"} {
+				ro(filepath.Join(gitdir, f))
+			}
+		}
+		if b, err := exec.Command("git", "config", "-f", filepath.Join(project, ".gitmodules"), "--get-regexp", `\.path$`).Output(); err == nil {
+			for _, l := range strings.Split(strings.TrimSpace(string(b)), "\n") {
+				if f := strings.Fields(l); len(f) == 2 {
+					ro(filepath.Join(project, f[1], ".git"))
+				}
+			}
+		}
+	} else if gitOut(project, "rev-parse", "--is-inside-work-tree") == "true" {
+		s.warnings = append(s.warnings, "the folder is inside a git repository but not its top folder, so git will not work in the sandbox")
+	}
+
+	agentHome := filepath.Join(homesRoot(), s.name)
+	if err := os.MkdirAll(agentHome, 0o700); err != nil {
+		return nil, err
+	}
+	rw(agentHome)
+	if _, err := os.Stat(filepath.Join(sharedHome(), "managed-settings.json")); err != nil {
+		return nil, errors.New("no agent home yet: run keel init first")
+	}
+	s.mounts = append(s.mounts, mountSpec{Source: sharedHome(), Target: "/etc/claude-code", RO: true})
+	return s, nil
+}
+
+// sandboxName is the fixed name of a folder's main sandbox for a profile.
+func sandboxName(project, profile string) string {
+	slug := regexp.MustCompile(`[^a-z0-9]+`).ReplaceAllString(strings.ToLower(filepath.Base(project)), "-")
+	slug = strings.Trim(slug, "-")
+	if len(slug) > 10 { // OpenShell names have at most 19 characters
+		slug = strings.TrimRight(slug[:10], "-")
+	}
+	sum := sha256.Sum256([]byte(profile + ":" + project))
+	return "k-" + slug + "-" + hex.EncodeToString(sum[:])[:6]
+}
+
+func (s *sandboxSpec) agentHome() string { return filepath.Join(homesRoot(), s.name) }
+
+func yamlList(items []string) string {
+	q := make([]string, len(items))
+	for i, it := range items {
+		b, _ := json.Marshal(it)
+		q[i] = string(b)
+	}
+	return "[" + strings.Join(q, ", ") + "]"
+}
+
+func (s *sandboxSpec) policy(brokerPort string) string {
+	ro := []string{"/usr", "/lib", "/lib64", "/bin", "/etc", "/proc", "/dev/urandom", "/var/log"}
+	rw := append([]string{"/sandbox", "/tmp", "/dev/null"}, s.writable...)
+	return fmt.Sprintf(`version: 1
+filesystem_policy:
+  include_workdir: false
+  read_only: %s
+  read_write: %s
+landlock:
+  compatibility: hard_requirement
+network_policies:
+  claude:
+    endpoints:
+      - { host: api.anthropic.com, port: 443, protocol: rest, access: read-write, enforcement: enforce }
+      - { host: platform.claude.com, port: 443, protocol: rest, access: read-write, enforcement: enforce }
+      - { host: claude.ai, port: 443, protocol: rest, access: read-write, enforcement: enforce }
+    binaries:
+      - { path: /usr/bin/claude }
+  broker:
+    endpoints:
+      - { host: host.openshell.internal, port: %s }
+    binaries:
+      - { path: /usr/local/bin/host }
+`, yamlList(ro), yamlList(rw), brokerPort)
+}
+
+func (s *sandboxSpec) driverConfig() string {
+	var ms []map[string]any
+	for _, m := range s.mounts {
+		ms = append(ms, map[string]any{"type": "bind", "source": m.Source, "target": m.Target, "read_only": m.RO})
+	}
+	b, _ := json.Marshal(map[string]any{s.driver: map[string]any{"mounts": ms}})
+	return string(b)
+}
+
+// brokerMounts are the mounts at the same path inside and outside, for the broker's path checks.
+func (s *sandboxSpec) brokerMounts() []Mount {
+	var out []Mount
+	for _, m := range s.mounts {
+		if m.Source == m.Target {
+			out = append(out, Mount{Path: m.Source, RW: !m.RO})
+		}
+	}
+	return out
+}
+
+// ---- openshell ----
+
+func sandboxPhase(name string) string {
+	out, err := exec.Command("openshell", "sandbox", "get", name).CombinedOutput()
+	if err != nil {
+		return ""
+	}
+	if m := regexp.MustCompile(`(?m)^\s*Phase:\s*(\S+)`).FindSubmatch(out); m != nil {
+		return string(m[1])
+	}
+	return "Unknown"
+}
+
+func openshellRun(args ...string) error {
+	cmd := exec.Command("openshell", args...)
+	cmd.Stdout, cmd.Stderr = os.Stderr, os.Stderr
+	return cmd.Run()
+}
+
+func waitReady(name string, timeout time.Duration) error {
+	deadline := time.Now().Add(timeout)
+	for time.Now().Before(deadline) {
+		switch ph := sandboxPhase(name); ph {
+		case "Ready":
+			return nil
+		case "Error", "":
+			return fmt.Errorf("sandbox %s is in phase %q (see: openshell sandbox get %s; keel start --recreate)", name, ph, name)
+		}
+		time.Sleep(time.Second)
+	}
+	return fmt.Errorf("sandbox %s is not ready after %s", name, timeout)
+}
+
+func parseStartArgs(args []string, allowCommand bool) (project, profile string, recreate bool, command []string, err error) {
+	profile = "android"
+	for i := 0; i < len(args); i++ {
+		a := args[i]
+		switch {
+		case a == "--":
+			if !allowCommand {
+				return "", "", false, nil, errors.New("no command allowed here")
+			}
+			command = args[i+1:]
+			i = len(args)
+		case a == "--profile" && i+1 < len(args):
+			profile = args[i+1]
+			i++
+		case a == "--recreate" && allowCommand:
+			recreate = true
+		case strings.HasPrefix(a, "-"):
+			return "", "", false, nil, fmt.Errorf("unknown option %s (see keel start --help)", a)
+		case project == "":
+			project = a
+		default:
+			return "", "", false, nil, fmt.Errorf("one folder only, got %s and %s", project, a)
+		}
+	}
+	if project == "" {
+		project = "."
+	}
+	if project, err = filepath.Abs(project); err == nil {
+		project, err = filepath.EvalSymlinks(project)
+	}
+	if err == nil {
+		if info, e := os.Stat(project); e != nil || !info.IsDir() {
+			err = fmt.Errorf("%s is not a folder", project)
+		}
+	}
+	return
+}
+
+func keelStart(args []string) error {
+	if hasHelp(args) {
+		fmt.Print(startHelp)
+		return nil
+	}
+	project, profile, recreate, command, err := parseStartArgs(args, true)
+	if err != nil {
+		return err
+	}
+	bc, err := loadBrokerConfig()
+	if err != nil {
+		return fmt.Errorf("%w (run keel broker init and keel broker install first)", err)
+	}
+	if _, ok := bc.Profiles[profile]; !ok {
+		return fmt.Errorf("profile %q is not in the broker config (see keel broker status)", profile)
+	}
+	if conn, err := net.DialTimeout("tcp", bc.Listen, time.Second); err != nil {
+		fmt.Fprintf(os.Stderr, "keel: warning: the broker does not answer on %s; host commands and budget checks will not work (keel broker status)\n", bc.Listen)
+	} else {
+		conn.Close()
+	}
+	s, err := describeSandbox(project, profile)
+	if err != nil {
+		return err
+	}
+	reg, _ := loadRegistry()
+	phase := sandboxPhase(s.name)
+	if phase != "" && (recreate || reg == nil || reg.Sandboxes[s.name] == nil) {
+		if !recreate {
+			fmt.Fprintf(os.Stderr, "keel: %s has no broker registration; creating it again\n", s.name)
+		}
+		if err := openshellRun("sandbox", "delete", s.name); err != nil {
+			return err
+		}
+		for i := 0; i < 60 && sandboxPhase(s.name) != ""; i++ {
+			time.Sleep(time.Second)
+		}
+		phase = ""
+	}
+	for _, w := range s.warnings {
+		fmt.Fprintln(os.Stderr, "keel: warning:", w)
+	}
+	switch phase {
+	case "":
+		if err := createSandbox(s, bc); err != nil {
+			return err
+		}
+	case "Stopped", "Suspended":
+		verb := map[string]string{"Stopped": "start", "Suspended": "resume"}[phase]
+		if err := openshellRun("sandbox", verb, s.name); err != nil {
+			return err
+		}
+	}
+	if err := waitReady(s.name, 3*time.Minute); err != nil {
+		return err
+	}
+	if len(command) == 0 {
+		command = []string{"claude"}
+	}
+	bin, err := exec.LookPath("openshell")
+	if err != nil {
+		return err
+	}
+	argv := append([]string{"openshell", "sandbox", "exec", "--name", s.name, "--workdir", project, "--"}, command...)
+	return syscall.Exec(bin, argv, os.Environ())
+}
+
+func createSandbox(s *sandboxSpec, bc *BrokerConfig) error {
+	_, port, _ := net.SplitHostPort(bc.Listen)
+	tmp, err := os.CreateTemp("", "keel-policy-*.yaml")
+	if err != nil {
+		return err
+	}
+	defer os.Remove(tmp.Name())
+	tmp.WriteString(s.policy(port))
+	tmp.Close()
+
+	token, err := registerSandbox(s.name, s.profile, "main", s.brokerMounts())
+	if err != nil {
+		return err
+	}
+	env := []string{
+		"KEEL_HOST_TOKEN=" + token,
+		"KEEL_HOST_URL=http://host.openshell.internal:" + port,
+		"KEEL_SANDBOX=" + s.name,
+		"CLAUDE_CONFIG_DIR=" + s.agentHome(),
+		"CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC=1",
+		"DISABLE_AUTOUPDATER=1",
+	}
+	if b, err := os.ReadFile(oauthTokenPath()); err == nil {
+		env = append(env, "CLAUDE_CODE_OAUTH_TOKEN="+strings.TrimSpace(string(b)))
+	}
+	args := []string{"sandbox", "create", "--name", s.name, "--from", s.image, "--policy", tmp.Name(),
+		"--driver-config-json", s.driverConfig(), "--no-auto-providers", "--detach"}
+	for _, e := range env {
+		args = append(args, "--env", e)
+	}
+	args = append(args, "--", "sleep", "infinity")
+	fmt.Fprintf(os.Stderr, "keel: creating %s (%s driver, profile %s)\n", s.name, s.driver, s.profile)
+	if err := openshellRun(args...); err != nil {
+		brokerRemove([]string{s.name})
+		return err
+	}
+	return nil
+}
+
+func keelStop(args []string, del bool) error {
+	if hasHelp(args) {
+		fmt.Print(startHelp)
+		return nil
+	}
+	project, profile, _, _, err := parseStartArgs(args, false)
+	if err != nil {
+		return err
+	}
+	name := sandboxName(project, profile)
+	if sandboxPhase(name) == "" {
+		return fmt.Errorf("no sandbox %s for %s (profile %s)", name, project, profile)
+	}
+	if !del {
+		return openshellRun("sandbox", "stop", name)
+	}
+	if err := openshellRun("sandbox", "delete", name); err != nil {
+		return err
+	}
+	if reg, err := loadRegistry(); err == nil && reg.Sandboxes[name] != nil {
+		brokerRemove([]string{name})
+	}
+	fmt.Fprintf(os.Stderr, "keel: deleted %s; the agent home stays in %s\n", name, tilde(filepath.Join(homesRoot(), name)))
+	return nil
+}

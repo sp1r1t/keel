@@ -176,6 +176,9 @@ func sessions(args []string) error {
 	var rows []sessionRow
 	for account, acct := range c.Accounts {
 		transcripts, _ := filepath.Glob(filepath.Join(account, "projects", "*", "*.jsonl"))
+		// Keel agent homes: one config dir per sandbox below the account folder.
+		nested, _ := filepath.Glob(filepath.Join(account, "*", "projects", "*", "*.jsonl"))
+		transcripts = append(transcripts, nested...)
 		for _, transcript := range transcripts {
 			id := strings.TrimSuffix(filepath.Base(transcript), ".jsonl")
 			active := lastActivity(transcript, id)

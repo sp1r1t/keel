@@ -139,6 +139,26 @@ func (c *Config) price(model string) (Price, bool) {
 }
 
 // accountDir returns the Claude config dir a transcript belongs to.
+// account returns the calibrated account of a transcript: the config dir before
+// /projects/, or else the longest configured folder that contains the transcript
+// (for example the root of all Keel agent homes).
+func (c *Config) account(transcript string) (string, Account, bool) {
+	dir := accountDir(transcript)
+	if a, ok := c.Accounts[dir]; ok {
+		return dir, a, true
+	}
+	best := ""
+	for k := range c.Accounts {
+		if inside(transcript, k) && len(k) > len(best) {
+			best = k
+		}
+	}
+	if best == "" {
+		return dir, Account{}, false
+	}
+	return best, c.Accounts[best], true
+}
+
 func accountDir(transcript string) string {
 	if i := strings.Index(transcript, string(filepath.Separator)+"projects"+string(filepath.Separator)); i > 0 {
 		return transcript[:i]
@@ -308,7 +328,10 @@ func (st *State) runningAgents(c *Config, now time.Time) int {
 	return len(st.Agents) + len(st.Pending)
 }
 
-func kindName(c *Config) string {
+func kindName(c *Config, override string) string {
+	if override != "" {
+		return override
+	}
 	if k := os.Getenv("KEEL_KIND"); k != "" {
 		return k
 	}
@@ -324,18 +347,27 @@ func limitPct(c *Config, kind Kind) float64 {
 	return kind.SessionPct
 }
 
-func deny(reason string) {
+func deny(w io.Writer, reason string) {
 	out := map[string]any{"hookSpecificOutput": map[string]any{
 		"hookEventName":            "PreToolUse",
 		"permissionDecision":       "deny",
 		"permissionDecisionReason": reason,
 	}}
-	_ = json.NewEncoder(os.Stdout).Encode(out)
+	_ = json.NewEncoder(w).Encode(out)
 }
 
 func hook() error {
+	b, err := io.ReadAll(os.Stdin)
+	if err != nil {
+		return err
+	}
+	return runHook(b, os.Stdout, "")
+}
+
+// runHook handles one hook event. kind overrides KEEL_KIND (the broker passes the sandbox's kind).
+func runHook(data []byte, w io.Writer, kind string) error {
 	var in HookInput
-	if err := json.NewDecoder(os.Stdin).Decode(&in); err != nil {
+	if err := json.Unmarshal(data, &in); err != nil {
 		return err
 	}
 	if in.SessionID == "" || in.TranscriptPath == "" {
@@ -369,43 +401,42 @@ func hook() error {
 	}
 
 	if protected(string(in.ToolInput)) {
-		deny("Keel budget settings and grants are managed by the user only. Do not change them; ask the user instead.")
+		deny(w, "Keel budget settings and grants are managed by the user only. Do not change them; ask the user instead.")
 		return nil
 	}
 
-	account := accountDir(in.TranscriptPath)
-	acct, ok := c.Accounts[account]
+	account, acct, ok := c.account(in.TranscriptPath)
 	if !ok || acct.USDPerPct <= 0 {
 		fmt.Fprintf(os.Stderr, "keel: no calibration for %q, not enforcing\n", account)
 		return nil
 	}
 	st.Account = account
-	kn := kindName(c)
-	kind, ok := c.Kinds[kn]
+	kn := kindName(c, kind)
+	k, ok := c.Kinds[kn]
 	if !ok {
 		return fmt.Errorf("unknown kind %q", kn)
 	}
 	st.Kind = kn
-	st.LimitPct = limitPct(c, kind)
+	st.LimitPct = limitPct(c, k)
 	st.Transcript = in.TranscriptPath
 	usedPct := usage(c, st, in.TranscriptPath, in.SessionID, now) / acct.USDPerPct
 	limit := st.LimitPct + st.granted(now)
 
 	if usedPct >= limit {
-		deny(fmt.Sprintf("Token budget used up: this session used %.1f%% of the %g-hour usage window; its limit is %.1f%%. "+
+		deny(w, fmt.Sprintf("Token budget used up: this session used %.1f%% of the %g-hour usage window; its limit is %.1f%%. "+
 			"Do not call any more tools. Reply to the user with a short handoff note: what is done, what is left, and the next step. "+
 			"The budget frees up as usage ages out of the window, or the user can grant more with: keel budget grant %s <percent>",
 			usedPct, c.WindowHours, limit, in.SessionID))
 		return nil
 	}
 	if in.ToolName == "Agent" || in.ToolName == "Task" {
-		if n := st.runningAgents(c, now); kind.MaxAgents > 0 && n >= kind.MaxAgents {
-			deny(fmt.Sprintf("Agent limit reached: %d subagents are running and this session allows %d at once. "+
-				"Wait for one to finish, or do the work without a new subagent.", n, kind.MaxAgents))
+		if n := st.runningAgents(c, now); k.MaxAgents > 0 && n >= k.MaxAgents {
+			deny(w, fmt.Sprintf("Agent limit reached: %d subagents are running and this session allows %d at once. "+
+				"Wait for one to finish, or do the work without a new subagent.", n, k.MaxAgents))
 			return nil
 		}
 		if usedPct >= limit*c.AgentGuardPct/100 {
-			deny(fmt.Sprintf("Budget nearly used up (%.1f%% of %.1f%%): no new subagents. Finish the work yourself or write a handoff note.", usedPct, limit))
+			deny(w, fmt.Sprintf("Budget nearly used up (%.1f%% of %.1f%%): no new subagents. Finish the work yourself or write a handoff note.", usedPct, limit))
 			return nil
 		}
 		st.Pending = append(st.Pending, now.Unix())
@@ -449,8 +480,7 @@ func status(session string) error {
 	}
 	defer func() { unlock(st) }()
 	now := time.Now()
-	account := accountDir(transcript)
-	acct := c.Accounts[account]
+	account, acct, _ := c.account(transcript)
 	usd := usage(c, st, transcript, session, now)
 	fmt.Printf("session %s\ntitle   %s\naccount %s\nproject %s\n", session, sessionTitle(transcript), tilde(account), tilde(sessionCwd(st, transcript)))
 	if acct.USDPerPct > 0 {

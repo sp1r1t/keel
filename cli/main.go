@@ -10,6 +10,10 @@ import (
 const mainHelp = `keel: guardrails for coding agents
 
 Usage:
+  keel init [--account <dir>]                   create the agent homes for sandboxes
+  keel login                                    store the Claude login for sandboxes
+  keel start [<folder>] [-- <command>]          start a folder's main sandbox, run claude
+  keel stop|delete [<folder>]                   stop or delete it
   keel sessions [--all]                         list sessions and their budget use
   keel budget status <session>                  show one session's usage and limit
   keel budget grant <session> <percent>         give a session more budget
@@ -113,6 +117,16 @@ func main() {
 		fmt.Print(mainHelp)
 	case "budget":
 		err = budget(args[1:])
+	case "init":
+		err = keelInit(args[1:])
+	case "login":
+		err = keelLogin(args[1:])
+	case "start":
+		err = keelStart(args[1:])
+	case "stop":
+		err = keelStop(args[1:], false)
+	case "delete":
+		err = keelStop(args[1:], true)
 	case "broker":
 		err = broker(args[1:])
 	case "completion":

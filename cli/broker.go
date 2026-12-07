@@ -42,7 +42,7 @@ Usage:
                                              sandboxes and the last N log lines (5);
                                              exits 3 when the broker is not up
   keel broker serve                          run the broker in the foreground
-  keel broker add <sandbox> --profile <p> --mount <path>[:ro] ...
+  keel broker add <sandbox> --profile <p> [--kind main|worker] --mount <path>[:ro] ...
                                              register a sandbox, print its token
   keel broker remove <sandbox>               forget a sandbox and its token
   keel broker list                           list registered sandboxes
@@ -118,6 +118,7 @@ type Mount struct {
 
 type Sandbox struct {
 	Profile     string    `json:"profile"`
+	Kind        string    `json:"kind,omitempty"` // budget kind: main or worker
 	TokenSHA256 string    `json:"token_sha256"`
 	Mounts      []Mount   `json:"mounts"`
 	Added       time.Time `json:"added"`
@@ -790,6 +791,7 @@ func serveBroker() error {
 	}
 	mux := http.NewServeMux()
 	mux.HandleFunc("POST /v1/run", handleRun)
+	mux.HandleFunc("POST /v1/hook", handleHook)
 	srv := &http.Server{Addr: c.Listen, Handler: mux, ReadHeaderTimeout: 10 * time.Second}
 	fmt.Fprintf(os.Stderr, "keel broker: listening on %s\n", c.Listen)
 	return srv.ListenAndServe()
@@ -801,17 +803,11 @@ func refuse(w http.ResponseWriter, status int, msg string) {
 	json.NewEncoder(w).Encode(event{Event: "refused", Code: 126, Message: msg})
 }
 
-func handleRun(w http.ResponseWriter, req *http.Request) {
-	// Config and registry are read per request, so changes apply without a restart.
-	c, err := loadBrokerConfig()
-	if err != nil {
-		refuse(w, 500, err.Error())
-		return
-	}
+// caller returns the registered sandbox whose token the request carries.
+func caller(req *http.Request) (string, *Sandbox, error) {
 	reg, err := loadRegistry()
 	if err != nil {
-		refuse(w, 500, err.Error())
-		return
+		return "", nil, err
 	}
 	token, _ := strings.CutPrefix(req.Header.Get("Authorization"), "Bearer ")
 	h := tokenHash(token)
@@ -822,7 +818,59 @@ func handleRun(w http.ResponseWriter, req *http.Request) {
 		}
 	}
 	if sb == nil || token == "" {
-		refuse(w, 401, "unknown sandbox token")
+		return "", nil, errors.New("unknown sandbox token")
+	}
+	return name, sb, nil
+}
+
+// handleHook runs the token budget hook for a Claude Code session inside a sandbox.
+// The budget state lives on the host, out of the agent's reach. The answer is the
+// hook's own output (empty = allow); errors allow the call (fail open), like the host hook.
+func handleHook(w http.ResponseWriter, req *http.Request) {
+	name, sb, err := caller(req)
+	if err != nil {
+		w.WriteHeader(401)
+		return
+	}
+	data, err := io.ReadAll(io.LimitReader(req.Body, 1<<20))
+	if err != nil {
+		return
+	}
+	var in HookInput
+	if json.Unmarshal(data, &in) != nil || in.TranscriptPath == "" {
+		return
+	}
+	// The transcript must be one of this sandbox's own: inside its mounts.
+	if sb.mountOf(realPath(in.TranscriptPath, "/"), true) == nil {
+		logRequest(name, []string{"hook", in.HookEventName}, "ignored: transcript outside the sandbox's mounts")
+		return
+	}
+	kind := sb.Kind
+	if kind == "" {
+		kind = "main"
+	}
+	var out strings.Builder
+	if err := runHook(data, &out, kind); err != nil {
+		logRequest(name, []string{"hook", in.HookEventName}, "error: "+err.Error())
+		return
+	}
+	if out.Len() > 0 {
+		logRequest(name, []string{"hook", in.HookEventName, in.ToolName}, "denied")
+	}
+	w.Header().Set("Content-Type", "application/json")
+	io.WriteString(w, out.String())
+}
+
+func handleRun(w http.ResponseWriter, req *http.Request) {
+	// Config and registry are read per request, so changes apply without a restart.
+	c, err := loadBrokerConfig()
+	if err != nil {
+		refuse(w, 500, err.Error())
+		return
+	}
+	name, sb, err := caller(req)
+	if err != nil {
+		refuse(w, 401, err.Error())
 		return
 	}
 	var r runRequest
@@ -875,6 +923,8 @@ func brokerAdd(args []string) error {
 		switch args[i] {
 		case "--profile":
 			sb.Profile = args[i+1]
+		case "--kind":
+			sb.Kind = args[i+1]
 		case "--mount":
 			path, rw := args[i+1], true
 			if p, ok := strings.CutSuffix(path, ":ro"); ok {
@@ -917,6 +967,21 @@ func brokerAdd(args []string) error {
 	}
 	fmt.Println(token)
 	return nil
+}
+
+// registerSandbox registers (or re-registers) a sandbox and returns its new token.
+func registerSandbox(name, profile, kind string, mounts []Mount) (string, error) {
+	reg, err := loadRegistry()
+	if err != nil {
+		return "", err
+	}
+	b := make([]byte, 32)
+	if _, err := rand.Read(b); err != nil {
+		return "", err
+	}
+	token := hex.EncodeToString(b)
+	reg.Sandboxes[name] = &Sandbox{Profile: profile, Kind: kind, Mounts: mounts, Added: time.Now(), TokenSHA256: tokenHash(token)}
+	return token, saveRegistry(reg)
 }
 
 func brokerRemove(args []string) error {

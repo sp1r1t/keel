@@ -50,6 +50,11 @@ _keel() {
   case $state in
     cmd)
       local -a cmds=(
+        'init:create the agent homes for sandboxes'
+        'login:store the Claude login for sandboxes'
+        'start:start a folder'"'"'s main sandbox and run claude in it'
+        'stop:stop a folder'"'"'s main sandbox'
+        'delete:delete a folder'"'"'s main sandbox (the agent home stays)'
         'sessions:list sessions and their budget use'
         'budget:token budget of Claude Code sessions'
         'broker:run allowlisted host commands for sandboxes'
@@ -61,6 +66,20 @@ _keel() {
     args)
       curcontext=${curcontext%:*:*}:keel-$words[1]:
       case $words[1] in
+        start)
+          _arguments \
+            '(- *)'{-h,--help}'[show help]' \
+            '--profile[broker profile]:profile:(android recon)' \
+            '--recreate[create the sandbox again]' \
+            '1:folder:_files -/' \
+            '*:: :_normal' && ret=0
+          ;;
+        stop|delete)
+          _arguments '--profile[broker profile]:profile:(android recon)' '1:folder:_files -/' && ret=0
+          ;;
+        init)
+          _arguments '--account[Claude config dir sandboxes log in with]:folder:_files -/' && ret=0
+          ;;
         sessions)
           _arguments \
             '(- *)'{-h,--help}'[show help]' \
@@ -142,10 +161,11 @@ _keel() {
   local cur=${COMP_WORDS[COMP_CWORD]}
   COMPREPLY=()
   if [[ $COMP_CWORD == 1 ]]; then
-    COMPREPLY=($(compgen -W "sessions budget broker completion help --help" -- "$cur"))
+    COMPREPLY=($(compgen -W "init login start stop delete sessions budget broker completion help --help" -- "$cur"))
     return
   fi
   case ${COMP_WORDS[1]} in
+    start|stop|delete) COMPREPLY=($(compgen -d -W "--profile --recreate" -- "$cur")) ;;
     sessions) COMPREPLY=($(compgen -W "--all --ids --help" -- "$cur")) ;;
     broker)
       if [[ $COMP_CWORD == 2 ]]; then

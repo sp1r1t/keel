@@ -64,12 +64,14 @@ Measured on a Mac (Apple Silicon, macOS 15.5) with the VM driver:
 
 ## Agent homes
 
-Each agent CLI gets a home folder created by the setup's init, separate from the host's own agent configuration, and mounted into the sandbox:
+Each agent CLI gets a home folder created by `keel init`, separate from the host's own agent configuration, and mounted into the sandbox:
 
-- **Shared read-only part:** `CLAUDE.md`, settings with hooks, skills, agent definitions. Read-only so an agent cannot remove its own hooks.
-- **Writable part per project:** transcripts, session state, to-dos. Agents of one project do not see the history of other projects.
+- **Shared read-only part** (`~/.local/share/keel/homes/claude/shared`, mounted at `/etc/claude-code`): Claude Code's managed settings, which hold the budget hooks, and a `CLAUDE.md` for sandboxed agents. Managed settings take precedence over every other settings file, and the mount is read-only, so an agent cannot remove its own hooks.
+- **Writable part per sandbox** (`~/.local/share/keel/homes/claude/<sandbox>`, at the same path, as `CLAUDE_CONFIG_DIR`): transcripts, session state, to-dos. Agents of one project do not see the history of other projects. Deleting a sandbox keeps it.
+- **Login:** one long-lived token from `claude setup-token`, stored with `keel login` and passed to new sandboxes as `CLAUDE_CODE_OAUTH_TOKEN`. Without it, each sandbox logs in once with `/login`.
+- **Budget:** `keel init` gives the homes folder the budget calibration of the account sandboxes log in with. The sandbox's hook (`host --hook`) sends each event to the broker, which keeps the budget state on the host, out of the agent's reach.
 
-The login token lives in the home and is readable by the agent. The network policy limits where it can be sent: only the agent CLI may reach its provider.
+The login token is readable by the agent. The network policy limits where it can be sent: only the agent CLI may reach its provider. (OpenShell providers could hide it from the agent; a later step.)
 
 Codex (`CODEX_HOME`) and Cursor get homes with the same split.
 
@@ -162,7 +164,7 @@ A Keel profile bundles everything one kind of work needs:
 
 ## Sandbox kinds
 
-- **Main sandbox** (`kind: main`): one per profile, with a fixed name, so the user reconnects to the same sandbox. Interactive. Holds the main agent across many sessions. Keel stops it after the profile's `idle_stop` time without activity (OpenShell has no idle stop of its own); it restarts in seconds. Its history lives in the mounted home, so it survives a rebuilt sandbox.
+- **Main sandbox** (`kind: main`), started with `keel start [<folder>]`: one per folder and profile, with a fixed name, so the user reconnects to the same sandbox. Interactive. Holds the main agent across many sessions. Keel stops it after the profile's `idle_stop` time without activity (OpenShell has no idle stop of its own); it restarts in seconds. Its history lives in the mounted home, so it survives a rebuilt sandbox.
 - **Worker sandbox** (`kind: worker`): many can exist at once, with generated names. Started with a brief and runs on its own (`claude -p`). Created with OpenShell's `--no-keep`, so it is deleted when its session ends. Usually mounts only its own git worktree.
 
 Resuming a session after a long pause loads its whole context again at full price. Long-lived workers that get resumed are avoided.
@@ -187,5 +189,6 @@ Resuming a session after a long pause loads its whole context again at full pric
 1. Token budget hook for Claude (built; active for `~/.claude-7bit` and `~/.claude-work`; `keel` CLI with zsh and bash completion).
 2. Host reachability test (done: `tests/host-reach.sh` passes on macOS with the VM driver and on Linux).
 3. Host broker with `gradle`, `adb`, `device` and `nmap` (built and tested on both platforms; running as a service on the Linux host).
-4. Setup repository: Debian slim image in a registry, Podman on Linux, VM driver on macOS, `make install-host`, `make init`, profiles.
-5. Codex, then Cursor.
+4. Main sandbox: `keel init`, `keel login`, `keel start|stop|delete` with the Debian slim image (`image/Dockerfile`, `make keel-image`), agent homes and budget through the broker (done on Linux; `tests/start-e2e.sh`). Not yet: `idle_stop`, macOS (needs an arm64 image), Keel profiles beyond the broker profile.
+5. Setup repository: Debian slim image in a registry, Podman on Linux, VM driver on macOS, `make install-host`, `make init`, profiles.
+6. Codex, then Cursor.

@@ -299,20 +299,35 @@ worktrees) are protected through the policy instead of separate
 mounts.</li>
 </ul>
 <h2 id="agent-homes">Agent homes</h2>
-<p>Each agent CLI gets a home folder created by the setup's init,
+<p>Each agent CLI gets a home folder created by <code>keel init</code>,
 separate from the host's own agent configuration, and mounted into the
 sandbox:</p>
 <ul>
-<li><strong>Shared read-only part:</strong> <code>CLAUDE.md</code>,
-settings with hooks, skills, agent definitions. Read-only so an agent
-cannot remove its own hooks.</li>
-<li><strong>Writable part per project:</strong> transcripts, session
+<li><strong>Shared read-only part</strong>
+(<code>~/.local/share/keel/homes/claude/shared</code>, mounted at
+<code>/etc/claude-code</code>): Claude Code's managed settings, which
+hold the budget hooks, and a <code>CLAUDE.md</code> for sandboxed
+agents. Managed settings take precedence over every other settings file,
+and the mount is read-only, so an agent cannot remove its own
+hooks.</li>
+<li><strong>Writable part per sandbox</strong>
+(<code>~/.local/share/keel/homes/claude/&lt;sandbox&gt;</code>, at the
+same path, as <code>CLAUDE_CONFIG_DIR</code>): transcripts, session
 state, to-dos. Agents of one project do not see the history of other
-projects.</li>
+projects. Deleting a sandbox keeps it.</li>
+<li><strong>Login:</strong> one long-lived token from
+<code>claude setup-token</code>, stored with <code>keel login</code> and
+passed to new sandboxes as <code>CLAUDE_CODE_OAUTH_TOKEN</code>. Without
+it, each sandbox logs in once with <code>/login</code>.</li>
+<li><strong>Budget:</strong> <code>keel init</code> gives the homes
+folder the budget calibration of the account sandboxes log in with. The
+sandbox's hook (<code>host --hook</code>) sends each event to the
+broker, which keeps the budget state on the host, out of the agent's
+reach.</li>
 </ul>
-<p>The login token lives in the home and is readable by the agent. The
-network policy limits where it can be sent: only the agent CLI may reach
-its provider.</p>
+<p>The login token is readable by the agent. The network policy limits
+where it can be sent: only the agent CLI may reach its provider.
+(OpenShell providers could hide it from the agent; a later step.)</p>
 <p>Codex (<code>CODEX_HOME</code>) and Cursor get homes with the same
 split.</p>
 <h2 id="host-broker">Host broker</h2>
@@ -491,7 +506,8 @@ once;</p></li>
 </ul>
 <h2 id="sandbox-kinds">Sandbox kinds</h2>
 <ul>
-<li><strong>Main sandbox</strong> (<code>kind: main</code>): one per
+<li><strong>Main sandbox</strong> (<code>kind: main</code>), started
+with <code>keel start [&lt;folder&gt;]</code>: one per folder and
 profile, with a fixed name, so the user reconnects to the same sandbox.
 Interactive. Holds the main agent across many sessions. Keel stops it
 after the profile's <code>idle_stop</code> time without activity
@@ -541,6 +557,12 @@ passes on macOS with the VM driver and on Linux).</li>
 <li>Host broker with <code>gradle</code>, <code>adb</code>,
 <code>device</code> and <code>nmap</code> (built and tested on both
 platforms; running as a service on the Linux host).</li>
+<li>Main sandbox: <code>keel init</code>, <code>keel login</code>,
+<code>keel start|stop|delete</code> with the Debian slim image
+(<code>image/Dockerfile</code>, <code>make keel-image</code>), agent
+homes and budget through the broker (done on Linux;
+<code>tests/start-e2e.sh</code>). Not yet: <code>idle_stop</code>, macOS
+(needs an arm64 image), Keel profiles beyond the broker profile.</li>
 <li>Setup repository: Debian slim image in a registry, Podman on Linux,
 VM driver on macOS, <code>make install-host</code>,
 <code>make init</code>, profiles.</li>

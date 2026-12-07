@@ -202,6 +202,8 @@ _keel() {
               local -a subs=(
                 'status:show usage, limit, grants and agents of a session'
                 'grant:give a session more percentage points for one window'
+                'set:fix a session'"'"'s limit at a value until revoked'
+                'revoke:remove a session'"'"'s grants and fixed limit'
                 'hook:run as a Claude Code hook (reads JSON on stdin)'
               )
               _describe -t commands 'budget command' subs && ret=0
@@ -210,6 +212,8 @@ _keel() {
               case $words[1] in
                 status) _arguments '1:session:_keel_session_ids' && ret=0 ;;
                 grant) _arguments '1:session:_keel_session_ids' '2:percentage points:(5 10 15 25)' && ret=0 ;;
+                set) _arguments '1:session:_keel_session_ids' '2:limit in percent:(0 10 25 40 50)' && ret=0 ;;
+                revoke) _arguments '1:session:_keel_session_ids' && ret=0 ;;
               esac
               ;;
           esac
@@ -269,8 +273,8 @@ _keel() {
     completion) [[ $COMP_CWORD == 2 ]] && COMPREPLY=($(compgen -W "zsh bash" -- "$cur")) ;;
     budget)
       if [[ $COMP_CWORD == 2 ]]; then
-        COMPREPLY=($(compgen -W "status grant hook --help" -- "$cur"))
-      elif [[ $COMP_CWORD == 3 && ${COMP_WORDS[2]} =~ ^(status|grant)$ ]]; then
+        COMPREPLY=($(compgen -W "status grant set revoke hook --help" -- "$cur"))
+      elif [[ $COMP_CWORD == 3 && ${COMP_WORDS[2]} =~ ^(status|grant|set|revoke)$ ]]; then
         COMPREPLY=($(compgen -W "$(keel sessions --ids 2>/dev/null | cut -f1)" -- "$cur"))
       fi
       ;;

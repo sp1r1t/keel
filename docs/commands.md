@@ -45,6 +45,8 @@ See [sessions](sessions.md).
 
 - `keel budget status <session>`: usage, limit, grants and running subagents of one session.
 - `{{grant}} <session> <percent>`: give a session more percentage points for one window.
+- `{{set}} <session> <percent>`: fix a session's limit at exactly that value, replacing its kind's limit and grants, until revoked. `0` stops the session at its next tool call.
+- `{{revoke}} <session>`: remove a session's grants and fixed limit; its kind's limit applies again.
 - `keel budget hook`: the Claude Code hook; reads the event as JSON on stdin.
 
 Environment: `KEEL_KIND` (`main` or `worker`), `KEEL_BUDGET_PCT` (limit in percent, overrides the kind), `KEEL_BUDGET_CONFIG` (another config file). See [budget](budget.md).

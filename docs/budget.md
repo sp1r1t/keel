@@ -30,11 +30,13 @@ It applies wherever the hook is installed: in every Keel sandbox, and in host se
 ## Changing limits
 
 - **One session, now:** `{{grant}} <session> <percent>` adds percentage points for one window. A main session at 25% with a grant of 10 may use 35% until the grant expires.
+- **One session, exactly:** `{{set}} <session> <percent>` fixes its limit at that value. It replaces the kind's limit and any grants, and lasts until you revoke it, also across windows. `{{set}} <session> 0` stops a session at its next tool call.
+- **Undo:** `{{revoke}} <session>` removes a session's grants and fixed limit, so its kind's limit applies again.
 - **All sessions:** edit `kinds` in `{{config}}/budget.json`. The hook reads the file on every call, so changes apply at once, also to running sessions.
 - **One new host session:** `KEEL_BUDGET_PCT=40 claude` sets its limit; `KEEL_KIND=worker claude` makes it a worker.
 - `keel budget status <session>` shows usage, limit, grants and running subagents.
 
-Agents cannot raise their own budget: tool calls that mention the grant command or Keel's config or state folders are refused. Grants and limits are yours.
+Agents cannot change their own budget: tool calls that mention the grant, set or revoke commands, or Keel's config or state folders, are refused. Grants and limits are yours.
 
 ## The configuration file
 

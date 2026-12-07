@@ -70,10 +70,12 @@ type State struct {
 	Grants  []Grant               `json:"grants"`
 	Account string                `json:"account"`
 	// Recorded by the hook, so status and sessions show the session's own kind and limit.
-	Kind       string  `json:"kind,omitempty"`
-	LimitPct   float64 `json:"limit_pct,omitempty"`
-	Transcript string  `json:"transcript,omitempty"`
-	Cwd        string  `json:"cwd,omitempty"`
+	Kind     string  `json:"kind,omitempty"`
+	LimitPct float64 `json:"limit_pct,omitempty"`
+	// A fixed limit set by the user, replacing the kind's limit until revoked.
+	SetPct     *float64 `json:"set_pct,omitempty"`
+	Transcript string   `json:"transcript,omitempty"`
+	Cwd        string   `json:"cwd,omitempty"`
 }
 
 type HookInput struct {
@@ -422,6 +424,9 @@ func runHook(data []byte, w io.Writer, kind, accountDir string) error {
 	}
 	st.Kind = kn
 	st.LimitPct = limitPct(c, k)
+	if st.SetPct != nil {
+		st.LimitPct = *st.SetPct
+	}
 	st.Transcript = in.TranscriptPath
 	usedPct := usage(c, st, in.TranscriptPath, in.SessionID, now) / acct.USDPerPct
 	limit := st.LimitPct + st.granted(now)
@@ -450,7 +455,7 @@ func runHook(data []byte, w io.Writer, kind, accountDir string) error {
 
 // protected reports whether a tool call touches Keel's budget grants, config or state.
 func protected(input string) bool {
-	for _, s := range []string{"budget grant", ".config/keel", ".local/state/keel"} {
+	for _, s := range []string{cmdGrant, cmdSet + " ", cmdRevoke, ".config/keel", ".local/state/keel"} {
 		if strings.Contains(input, s) {
 			return true
 		}
@@ -493,7 +498,11 @@ func status(session string) error {
 		fmt.Printf("used    $%.4f at API prices in the last %g hours (account not calibrated)\n", usd, c.WindowHours)
 	}
 	if st.Kind != "" {
-		fmt.Printf("limit   %.1f%% (%s) + %.1f%% granted\n", st.LimitPct, st.Kind, st.granted(now))
+		if st.SetPct != nil {
+			fmt.Printf("limit   %.1f%% (set by you; keel %s %s undoes it)\n", st.LimitPct, cmdRevoke, session)
+		} else {
+			fmt.Printf("limit   %.1f%% (%s) + %.1f%% granted\n", st.LimitPct, st.Kind, st.granted(now))
+		}
 	} else {
 		fmt.Printf("limit   none: the budget hook has not run for this session\n")
 	}

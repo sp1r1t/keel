@@ -5,6 +5,7 @@ import (
 	"errors"
 	"fmt"
 	"os"
+	"strings"
 )
 
 const mainHelp = `keel: guardrails for coding agents
@@ -19,6 +20,7 @@ Usage:
   keel sessions [--all]                         list sessions and their budget use
   keel budget status <session>                  show one session's usage and limit
   keel budget grant <session> <percent>         give a session more budget
+  keel {{b}} set|revoke <session> ...          fix a session's limit, or undo grants
   keel budget hook                              run as a Claude Code hook
   keel broker init|install|add|list|check ...   run host commands for sandboxes
   keel docs [<topic>|search <words>]            documentation: concepts, how things work
@@ -39,6 +41,9 @@ session is denied and the agent is told to write a handoff note and stop.
 Usage:
   keel budget status <session>            show usage, limit, grants, agents
   keel budget grant <session> <percent>   add percentage points for one window
+  keel {{b}} set <session> <percent>     fix the limit at that value (replaces kind
+                                          and grants) until revoked; 0 stops it
+  keel {{b}} revoke <session>            remove grants and a fixed limit
   keel budget hook                        run as a Claude Code hook (stdin JSON)
 
 <session> is a session ID as listed by keel sessions.
@@ -50,6 +55,8 @@ Examples:
 
 Changing limits:
   For one session now     keel budget grant <session> <percent>
+                          keel {{b}} set <session> <percent>   (exactly)
+                          keel {{b}} revoke <session>          (back to default)
   For all sessions        edit "kinds" in the config file; applies at once:
                             "main":   { "session_pct": 25, "max_agents": 4 }
                             "worker": { "session_pct": 10, "max_agents": 2 }
@@ -84,7 +91,7 @@ func hasHelp(args []string) bool {
 
 func budget(args []string) error {
 	if len(args) == 0 || hasHelp(args) {
-		fmt.Print(budgetHelp)
+		fmt.Print(strings.ReplaceAll(budgetHelp, "{{b}}", "budget"))
 		return nil
 	}
 	switch args[0] {
@@ -104,6 +111,16 @@ func budget(args []string) error {
 			return errors.New("usage: keel budget grant <session> <percent> (see keel budget --help)")
 		}
 		return grant(args[1], args[2])
+	case "set":
+		if len(args) != 3 {
+			return fmt.Errorf("usage: keel %s <session> <percent> (see keel budget --help)", cmdSet)
+		}
+		return setLimit(args[1], args[2])
+	case "revoke":
+		if len(args) != 2 {
+			return fmt.Errorf("usage: keel %s <session> (see keel budget --help)", cmdRevoke)
+		}
+		return revokeLimits(args[1])
 	}
 	return fmt.Errorf("unknown budget command %q (see keel budget --help)", args[0])
 }
@@ -111,13 +128,13 @@ func budget(args []string) error {
 func main() {
 	args := os.Args[1:]
 	if len(args) == 0 {
-		fmt.Fprint(os.Stderr, mainHelp)
+		fmt.Fprint(os.Stderr, strings.ReplaceAll(mainHelp, "{{b}}", "budget"))
 		os.Exit(2)
 	}
 	var err error
 	switch args[0] {
 	case "-h", "--help", "help":
-		fmt.Print(mainHelp)
+		fmt.Print(strings.ReplaceAll(mainHelp, "{{b}}", "budget"))
 	case "budget":
 		err = budget(args[1:])
 	case "init":

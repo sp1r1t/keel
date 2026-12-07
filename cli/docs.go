@@ -54,7 +54,9 @@ func docPlaceholders() *strings.Replacer {
 		"{{config}}", tilde(filepath.Dir(configPath())),
 		"{{state}}", tilde(filepath.Dir(stateDir())),
 		"{{data}}", tilde(keelDataDir()),
-		"{{grant}}", "keel budget "+"grant",
+		"{{grant}}", "keel "+cmdGrant,
+		"{{set}}", "keel "+cmdSet,
+		"{{revoke}}", "keel "+cmdRevoke,
 	)
 }
 
@@ -307,7 +309,7 @@ func docsExport(topics []*DocTopic, dir string) error {
 	}
 	var nav []string
 	for _, t := range topics {
-		nav = append(nav, t.Name+"\t"+t.Title)
+		nav = append(nav, t.Name+"\t"+t.Title+"\t"+t.Summary)
 		page := "---\n" + t.Front + "\n---\n\n" + t.Body
 		if err := os.WriteFile(filepath.Join(dir, t.Name+".md"), []byte(page), 0o644); err != nil {
 			return err

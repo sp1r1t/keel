@@ -1,0 +1,9 @@
+#!/bin/sh
+set -eu
+store=/sandbox/.java-cacerts
+unset JAVA_TOOL_OPTIONS
+cp "$JAVA_HOME/lib/security/cacerts" "$store"
+chmod u+w "$store"
+keytool -importcert -noprompt -alias openshell -file /run/openshell-supervisor-ca/material/ca.crt -keystore "$store" -storepass changeit >/dev/null 2>&1
+mkdir -p /sandbox/.gradle
+grep -qs '^org.gradle.workers.max=' /sandbox/.gradle/gradle.properties || echo 'org.gradle.workers.max=4' >> /sandbox/.gradle/gradle.properties

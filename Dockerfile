@@ -19,8 +19,5 @@ RUN userdel --remove ubuntu \
 
 RUN git config --system user.name agent && git config --system user.email agent@localhost
 
-ENV CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC=1 \
-	DISABLE_AUTOUPDATER=1
-
 WORKDIR /sandbox
 USER ${AGENT_UID}:${AGENT_GID}

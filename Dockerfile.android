@@ -1,0 +1,35 @@
+FROM agent-sandbox:latest
+
+ARG HOST_SDK_DIR=/sandbox/Android/Sdk
+
+ARG AGENT_UID=1000
+ARG AGENT_GID=1000
+
+USER root
+
+ENV ANDROID_HOME=/opt/android-sdk \
+	ANDROID_SDK_ROOT=/opt/android-sdk \
+	JAVA_HOME=/usr/lib/jvm/java-17-openjdk-amd64 \
+	JAVA_TOOL_OPTIONS="-Djavax.net.ssl.trustStore=/sandbox/.java-cacerts -Djavax.net.ssl.trustStorePassword=changeit"
+
+RUN apt-get update \
+	&& apt-get install -y --no-install-recommends openjdk-17-jdk-headless unzip file python3 \
+	&& rm -rf /var/lib/apt/lists/*
+
+RUN unset JAVA_TOOL_OPTIONS \
+	&& curl -fsSL -o /tmp/tools.zip https://dl.google.com/android/repository/commandlinetools-linux-17093898_latest.zip \
+	&& echo "004febf4fc1c08a429c3a8bb9811ce5b48c69652  /tmp/tools.zip" | sha1sum -c - \
+	&& mkdir -p $ANDROID_HOME/cmdline-tools $ANDROID_HOME/licenses \
+	&& unzip -q /tmp/tools.zip -d $ANDROID_HOME/cmdline-tools \
+	&& mv $ANDROID_HOME/cmdline-tools/cmdline-tools $ANDROID_HOME/cmdline-tools/latest \
+	&& rm /tmp/tools.zip \
+	&& printf '\n%s\n' 24333f8a63b6825ea9c5514f83c2829b004d1fee > $ANDROID_HOME/licenses/android-sdk-license \
+	&& $ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager "platform-tools" "platforms;android-36" "build-tools;36.0.0" "ndk;28.2.13676358" "cmake;3.22.1" > /tmp/sdk.log \
+	&& chmod -R a+rX $ANDROID_HOME \
+	&& rm -rf /tmp/sdk.log /root/.android
+
+RUN mkdir -p "$(dirname "$HOST_SDK_DIR")" && ln -s /opt/android-sdk "$HOST_SDK_DIR"
+
+COPY android-setup /usr/local/bin/android-setup
+
+USER ${AGENT_UID}:${AGENT_GID}

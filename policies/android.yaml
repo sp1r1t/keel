@@ -1,0 +1,39 @@
+version: 1
+
+filesystem_policy:
+  include_workdir: true
+  read_only: [/opt/android-sdk, /usr, /lib, /lib64, /bin, /etc, /proc, /dev/urandom, /var/log]
+  read_write: [/sandbox, /tmp, /dev/null]
+
+landlock:
+  compatibility: hard_requirement
+
+network_policies:
+  claude:
+    endpoints:
+      - { host: api.anthropic.com, port: 443, protocol: rest, access: read-write, enforcement: enforce }
+      - { host: platform.claude.com, port: 443, protocol: rest, access: read-write, enforcement: enforce }
+      - { host: claude.ai, port: 443, protocol: rest, access: read-write, enforcement: enforce }
+    binaries:
+      - { path: /usr/bin/claude }
+  android_downloads:
+    endpoints:
+      - { host: dl.google.com, port: 443, protocol: rest, access: read-only, enforcement: enforce }
+      - { host: maven.google.com, port: 443, protocol: rest, access: read-only, enforcement: enforce }
+      - { host: repo.maven.apache.org, port: 443, protocol: rest, access: read-only, enforcement: enforce }
+      - { host: repo1.maven.org, port: 443, protocol: rest, access: read-only, enforcement: enforce }
+      - { host: plugins.gradle.org, port: 443, protocol: rest, access: read-only, enforcement: enforce }
+      - { host: plugins-artifacts.gradle.org, port: 443, protocol: rest, access: read-only, enforcement: enforce }
+      - { host: jitpack.io, port: 443, protocol: rest, access: read-only, enforcement: enforce }
+      - { host: services.gradle.org, port: 443, protocol: rest, access: read-only, enforcement: enforce }
+      - { host: downloads.gradle.org, port: 443, protocol: rest, access: read-only, enforcement: enforce }
+      - { host: release-assets.githubusercontent.com, port: 443, protocol: rest, access: read-only, enforcement: enforce }
+      - host: github.com
+        port: 443
+        protocol: rest
+        enforcement: enforce
+        rules:
+          - allow: { method: GET, path: "/gradle/gradle-distributions/**" }
+          - allow: { method: HEAD, path: "/gradle/gradle-distributions/**" }
+    binaries:
+      - { path: /usr/lib/jvm/java-17-openjdk-amd64/bin/java }

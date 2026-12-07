@@ -1,6 +1,24 @@
 #!/usr/bin/env bash
 set -euo pipefail
 here=$(dirname "$(readlink -f "$0")")
+image=agent-sandbox:latest
+policy_file=claude.yaml
+flavor=
+if [[ ${1:-} == --android ]]; then
+	image=agent-sandbox-android:latest
+	policy_file=android.yaml
+	flavor=android:
+	shift
+fi
+environment=(--env CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC=1 --env DISABLE_AUTOUPDATER=1)
+if [[ -n $flavor ]]; then
+	environment+=(
+		--env ANDROID_HOME=/opt/android-sdk
+		--env ANDROID_SDK_ROOT=/opt/android-sdk
+		--env JAVA_HOME=/usr/lib/jvm/java-17-openjdk-amd64
+		--env "JAVA_TOOL_OPTIONS=-Djava.net.preferIPv4Stack=true -Djavax.net.ssl.trustStore=/sandbox/.java-cacerts -Djavax.net.ssl.trustStorePassword=changeit"
+	)
+fi
 project=$(realpath -e "${1:-.}")
 
 die() { echo "claude-sandbox: $*" >&2; exit 1; }
@@ -59,18 +77,22 @@ fi
 
 slug=$(basename "$project" | tr '[:upper:]' '[:lower:]' | tr -c 'a-z0-9\n' '-' | cut -c1-12)
 slug=${slug%%-}
-name="$slug-$(printf '%s' "$project" | sha256sum | cut -c1-6)"
+name="$slug-$(printf '%s' "$flavor$project" | sha256sum | cut -c1-6)"
+
+deleting() { openshell sandbox list 2>/dev/null | grep -E "^$name .*Deleting" >/dev/null; }
+for (( i = 0; i < 60; i++ )); do deleting || break; read -r -t 1 <> <(:) || true; done
 
 if ! openshell sandbox get "$name" >/dev/null 2>&1; then
 	driver=$(printf '%s\t%s\n' "${mounts[@]}" | jq -Rsc '{docker: {mounts: [split("\n")[] | select(length > 0) | split("\t") | {type: "bind", source: .[0], target: .[0], read_only: (.[1] == "true")}]}}')
 	policy=$(mktemp --suffix=.yaml)
 	trap 'rm -f "$policy"' EXIT
 	list=$(printf '"%s", ' "${writable[@]}")
-	awk -v list="$list" '{ sub(/read_write: \[/, "read_write: [" list) } 1' "$here/policies/claude.yaml" > "$policy"
-	openshell sandbox create --name "$name" --from agent-sandbox:latest --policy "$policy" \
-		--driver-config-json "$driver" --no-auto-providers --detach -- sleep infinity
+	awk -v list="$list" '{ sub(/read_write: \[/, "read_write: [" list) } 1' "$here/policies/$policy_file" > "$policy"
+	openshell sandbox create --name "$name" --from "$image" --policy "$policy" \
+		--driver-config-json "$driver" "${environment[@]}" --no-auto-providers --detach -- sleep infinity
 	rm -f "$policy"
 	trap - EXIT
+	[[ -z $flavor ]] || openshell sandbox exec --name "$name" -- android-setup
 fi
 
 if (( $# > 1 )); then command=("${@:2}"); else command=(claude); fi

@@ -21,9 +21,20 @@ The first run for a folder creates a sandbox, later runs reuse it. Log in once p
 
 Deleting a sandbox deletes its login and Claude history. Your folder stays.
 
+## Android
+
+    ./claude-sandbox --android ~/path/to/android-project
+
+Uses `Dockerfile.android` (JDK 17, SDK 36, NDK 28.2, CMake 3.22.1; no emulator) and `policies/android.yaml`, which adds read-only access to the Gradle, Google and Maven download servers. Device and emulator tests stay on the host.
+
+The first build downloads about 2 GB into the sandbox. OpenShell allows 96 simultaneous connections per sandbox; a cold build can exceed that and fail with `Connection timed out`. Run it again, downloads are kept.
+
+Build output goes into the mounted folder. Do not build the same folder on the host and in the sandbox at once.
+
 ## Maintain
 
-    make image    rebuild the image
+    make image            rebuild the base image
+    make android-image    rebuild the Android image
     make test     check isolation and mounting in fresh sandboxes
 
 ## Set up a machine

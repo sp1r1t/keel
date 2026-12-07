@@ -14,6 +14,7 @@ Usage:
   keel budget status <session>                  show one session's usage and limit
   keel budget grant <session> <percent>         give a session more budget
   keel budget hook                              run as a Claude Code hook
+  keel completion zsh|bash                      print a shell completion script
   keel <command> -h                             help for a command
 
 Examples:
@@ -111,6 +112,8 @@ func main() {
 		fmt.Print(mainHelp)
 	case "budget":
 		err = budget(args[1:])
+	case "completion":
+		err = completion(args[1:])
 	case "sessions":
 		if hasHelp(args[1:]) {
 			fmt.Print(sessionsHelp)

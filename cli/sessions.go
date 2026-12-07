@@ -15,10 +15,11 @@ import (
 const sessionsHelp = `keel sessions: list Claude Code sessions of the configured accounts
 
 Usage:
-  keel sessions [--all]
+  keel sessions [--all] [--ids]
 
 Lists every session with usage in the usage window (default 5 hours),
 newest first. --all also lists sessions without usage in the window.
+--ids prints only "<session>, tab, <used>, <title>" lines, for shell completion.
 
 Columns:
   SESSION   session ID, for keel budget status and keel budget grant
@@ -155,11 +156,13 @@ func ago(t time.Time, now time.Time) string {
 }
 
 func sessions(args []string) error {
-	all := false
+	all, ids := false, false
 	for _, a := range args {
 		switch a {
 		case "--all", "-a":
 			all = true
+		case "--ids":
+			ids = true
 		default:
 			return fmt.Errorf("unknown option %q (see keel sessions --help)", a)
 		}
@@ -208,6 +211,17 @@ func sessions(args []string) error {
 			}
 			rows = append(rows, row)
 		}
+	}
+	if ids {
+		sort.Slice(rows, func(i, j int) bool { return rows[i].active.After(rows[j].active) })
+		for _, r := range rows {
+			used := ""
+			if r.calibrated {
+				used = fmt.Sprintf("%.1f%%, ", r.usedPct)
+			}
+			fmt.Printf("%s\t%s%s, %s\n", r.id, used, ago(r.active, now), r.title)
+		}
+		return nil
 	}
 	if len(rows) == 0 {
 		fmt.Printf("no sessions with usage in the last %g hours (keel sessions --all lists all)\n", c.WindowHours)

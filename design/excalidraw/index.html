@@ -1,0 +1,83 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<title>Agent sandbox: Excalidraw diagrams</title>
+<link rel="stylesheet" href="viewer/excalidraw.css">
+<script>window.EXCALIDRAW_ASSET_PATH = new URL("viewer/", location.href).href;</script>
+<script src="viewer/viewer.js"></script>
+<style>
+  html, body { margin: 0; height: 100%; font-family: system-ui, sans-serif; }
+  body { display: flex; flex-direction: column; }
+  nav { display: flex; flex-wrap: wrap; gap: 6px; padding: 8px; background: #f4f4f6; border-bottom: 1px solid #ddd; align-items: center; }
+  nav button { font: inherit; padding: 6px 10px; border: 1px solid #bbb; border-radius: 6px; background: #fff; cursor: pointer; }
+  nav button[aria-pressed="true"] { background: #6965db; color: #fff; border-color: #6965db; }
+  nav .files { margin-left: auto; font-size: 0.85em; }
+  nav .files a { margin-left: 8px; color: #444; }
+  #app { flex: 1; min-height: 0; }
+</style>
+</head>
+<body>
+<nav id="nav"></nav>
+<div id="app"></div>
+<script type="module">
+const { React, createRoot, Excalidraw } = window.ExcalidrawViewer;
+
+const DIAGRAMS = [
+  ["1-components", "1. Components"],
+  ["2-tool-call", "2. One tool call"],
+  ["3-protection-layers", "3. Protection layers"],
+  ["4-host-setup", "4. Host setup"],
+];
+const edited = new Map();  // edits survive switching between diagrams in this tab
+const nav = document.getElementById("nav");
+const root = createRoot(document.getElementById("app"));
+let current = null;
+
+function renderNav() {
+  nav.innerHTML = "";
+  for (const [id, label] of DIAGRAMS) {
+    const b = document.createElement("button");
+    b.textContent = label;
+    b.setAttribute("aria-pressed", String(id === current));
+    b.onclick = () => { location.hash = id; };
+    nav.append(b);
+  }
+  const files = document.createElement("span");
+  files.className = "files";
+  files.innerHTML = `<a href="${current}.excalidraw" download>.excalidraw</a><a href="${current}.svg">SVG</a><a href="${current}.png">PNG</a>`;
+  nav.append(files);
+}
+
+async function show(id) {
+  current = id;
+  renderNav();
+  let scene = edited.get(id);
+  if (!scene) {
+    const res = await fetch(`${id}.excalidraw`, { cache: "no-store" });
+    const data = await res.json();
+    scene = { elements: data.elements, appState: { ...(data.appState || {}), collaborators: new Map() }, files: data.files || {} };
+  }
+  root.render(React.createElement(Excalidraw, {
+    key: id,
+    initialData: { ...scene, scrollToContent: true },
+    name: id,
+    excalidrawAPI: (api) => {
+      if (api) setTimeout(() => api.scrollToContent(undefined, { fitToViewport: true, viewportZoomFactor: 0.8, animate: false }), 300);
+    },
+    onChange: (elements, appState, files) => {
+      edited.set(id, { elements, appState: { viewBackgroundColor: appState.viewBackgroundColor, collaborators: new Map() }, files });
+    },
+  }));
+}
+
+function fromHash() {
+  const id = location.hash.slice(1);
+  show(DIAGRAMS.some(([d]) => d === id) ? id : DIAGRAMS[0][0]);
+}
+window.addEventListener("hashchange", fromHash);
+fromHash();
+</script>
+</body>
+</html>

@@ -1,0 +1,18 @@
+flowchart LR
+  subgraph L1["Layer 1: container (Podman)"]
+    direction TB
+    V["What exists for the agent<br/>mounted dirs · image tools"]
+  end
+  subgraph L2["Layer 2: OpenShell policy"]
+    direction TB
+    F["Files: read-only / read-write"]
+    N["Network: per program, per host"]
+    S["Syscalls: seccomp"]
+  end
+  subgraph L3["Layer 3: hooks"]
+    direction TB
+    B["Token budget per task"]
+    C["Agent cap"]
+    R["Command rules"]
+  end
+  L1 --> L2 --> L3

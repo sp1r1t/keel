@@ -1,0 +1,19 @@
+sequenceDiagram
+  participant A as Agent (sandbox)
+  participant H as Budget hook
+  participant P as OpenShell policy
+  participant B as Host broker
+  participant T as Host tools
+
+  A->>H: PreToolUse, e.g. host gradle assembleDebug
+  H->>H: add up session usage, check budget and agent cap
+  alt over budget
+    H-->>A: deny: write a handoff note and stop
+  else within budget
+    H-->>A: allow
+    A->>P: run command (files and network checked)
+    P->>B: socket call (allowed)
+    B->>B: command on the allowlist?
+    B->>T: run in the mounted project folder
+    T-->>A: output
+  end

@@ -1,0 +1,170 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Keel: architecture</title>
+<style>
+  body { font-family: system-ui, sans-serif; margin: 0; padding: 16px; background: #111; color: #eee; }
+  h1 { font-size: 1.3rem; }
+  h2 { font-size: 1.1rem; margin-top: 2rem; }
+  p { color: #bbb; line-height: 1.4; }
+  .diagram { background: #1b1b1b; border-radius: 8px; padding: 12px; overflow-x: auto; }
+</style>
+</head>
+<body>
+<h1>Keel: architecture (draft)</h1>
+<p><a href="design.html">Design document</a></p>
+
+<h2>1. Components</h2>
+<p>One setup repo installs OpenShell on the host (with Podman on Linux). Agents run in sandboxes, each configured by a profile.</p>
+<div class="diagram"><pre class="mermaid">
+flowchart TB
+  subgraph HOST["Host: Linux, or macOS on Apple Silicon"]
+    REPO["Setup repo<br/>make install-host"]
+    PROFILES["Profiles<br/>mounts · policy · budget · agent cap"]
+    GW["OpenShell gateway<br/>(user service)"]
+    DIRS["Host directories<br/>chosen per profile"]
+    BROKER["Host broker<br/>allowlisted host commands"]
+    TOOLS["Host tools<br/>Android SDK · JDK · Gradle · device claim"]
+    subgraph ENGINE["Podman · Linux: rootless · macOS: podman machine VM"]
+      subgraph SB["Sandbox"]
+        AGENT["Claude Code / Codex / Cursor CLI"]
+        HOOKS["Budget and rule hooks<br/>(read-only)"]
+        LEAN["Lean toolset from the image"]
+        POLICY["OpenShell policy<br/>Landlock · seccomp · network proxy"]
+      end
+    end
+  end
+  API["Model APIs<br/>Anthropic · OpenAI · Cursor"]
+
+  REPO --> GW
+  PROFILES --> GW
+  GW -- creates --> SB
+  DIRS -- "bind mounts ro/rw" --> SB
+  AGENT --> HOOKS
+  AGENT -- "host gradle …" --> BROKER
+  BROKER --> TOOLS
+  AGENT -- "allowed hosts only" --> API
+</pre></div>
+
+<h2>2. What one tool call goes through</h2>
+<div class="diagram"><pre class="mermaid">
+sequenceDiagram
+  participant A as Agent (sandbox)
+  participant H as Budget hook
+  participant P as OpenShell policy
+  participant B as Host broker
+  participant T as Host tools
+
+  A->>H: PreToolUse, e.g. host gradle assembleDebug
+  H->>H: add up session usage of the last 5 h, check budget and agent cap
+  alt over budget
+    H-->>A: deny: write a handoff note and stop
+  else within budget
+    H-->>A: allow
+    A->>P: run command (files and network checked)
+    P->>B: socket call (allowed)
+    B->>B: command on the allowlist?
+    B->>T: run in the mounted project folder
+    T-->>A: output
+  end
+</pre></div>
+
+<h2>3. Two layers of protection</h2>
+<p>The container decides what the agent can see; the OpenShell policy decides what it may do with it. Tested on Apfel (macOS, Podman): inside a read-write mount, Landlock still blocked writes and reads outside the paths the policy allows. So mount broadly, allow narrowly works.</p>
+<div class="diagram"><pre class="mermaid">
+flowchart LR
+  subgraph L1["Layer 1: container (Podman)"]
+    V["What exists for the agent<br/>mounted dirs · image tools"]
+  end
+  subgraph L2["Layer 2: OpenShell policy"]
+    F["Files: read-only / read-write"]
+    N["Network: per program, per host"]
+    S["Syscalls: seccomp"]
+  end
+  subgraph L3["Layer 3: hooks"]
+    B["Token budget per session<br/>(share of the rolling 5-hour window)"]
+    C["Agent cap"]
+    R["Command rules"]
+  end
+  L1 --> L2 --> L3
+</pre></div>
+
+<h2>4. Host setup per platform</h2>
+<p>macOS: each sandbox is its own small VM that runs only while the sandbox runs (about 30 s on first creation, 3 s to restart); stopping or deleting the sandbox shuts the VM down. No always-on VM.</p>
+<div class="diagram"><pre class="mermaid">
+flowchart TB
+  I["make install-host"] --> Q{"Platform?"}
+  Q -- Linux --> L["Podman 5+ rootless<br/>podman.socket (user)"]
+  Q -- "macOS (Apple Silicon)" --> M["No container engine<br/>OpenShell VM driver: one small VM per sandbox<br/>(tested on Apfel)"]
+    L --> G["OpenShell gateway + Podman driver<br/>Linux: Podman driver · macOS: VM driver (Homebrew formula)"]
+  M --> G
+  G --> IMG["Build lean image"]
+  IMG --> BR["Install host broker service"]
+  BR --> T["make test"]
+</pre></div>
+
+<h2>5. Host broker</h2>
+<p>Draft, broker in Go. The sandbox reaches the broker only through OpenShell's network proxy, and only the <code>host</code> client may call it. The broker runs nothing but allowlisted commands, without a shell, in a folder the sandbox has mounted.</p>
+<div class="diagram"><pre class="mermaid">
+flowchart TB
+  subgraph SB["Sandbox"]
+    CLI["host gradle :app:assembleDebug"]
+  end
+  PROXY["OpenShell proxy<br/>only /usr/local/bin/host may reach the broker"]
+  subgraph HOST["Host"]
+    BR["Broker (user service)<br/>systemd --user · launchd"]
+    REG["Sandbox registry<br/>token → profile, mounts"]
+    ALLOW["Profile allowlist<br/>gradle tasks · adb -s claimed serial · device install"]
+    RUN["Run argv, no shell<br/>cwd inside a mount · clean env · timeout · lock"]
+    LOG["Full output → log file in the project<br/>agent gets exit code + tail"]
+    TOOLS["Host tools<br/>SDK · JDK · Gradle cache · device tool"]
+  end
+  CLI -- "token + argv + cwd" --> PROXY --> BR
+  BR --> REG
+  BR --> ALLOW
+  ALLOW -- allowed --> RUN --> TOOLS
+  ALLOW -- refused --> CLI
+  RUN --> LOG --> CLI
+</pre></div>
+
+<h2 id="6">6. Compared with the software factory workshop</h2>
+<p>Two layers. The factory is a working method that lives in each project's <code>.claude/</code> folder. Ours is the platform under it. The factory's parts run unchanged inside our sandbox. Green: ours (built or planned). Blue: from the factory, not adopted yet. Grey: the factory's version, replaced by ours.</p>
+<div class="diagram"><pre class="mermaid">
+flowchart TB
+  subgraph METHOD["Working method · factory · per project in .claude/"]
+    direction TB
+    WF["Workflow commands<br/>impact-analysis → plan → execute"]
+    ORC["Orchestrator<br/>plan → script · resume only unfinished steps"]
+    REGU["Regulator<br/>PreToolUse Bash rules per agent role"]
+    LINT["Lint hook<br/>PostToolUse eslint on each edit"]
+    WF --> ORC
+  end
+  subgraph PLATFORM["Platform · ours · per machine"]
+    direction TB
+    BUDGET["Budget hook<br/>hard cap per session, rolling 5 h"]
+    POL["OpenShell policy<br/>files · network per program · seccomp"]
+    SBX["Sandbox<br/>Linux: Podman · macOS: one VM per sandbox"]
+    BRK["Host broker<br/>gradle · adb · device install"]
+    BUDGET --> POL --> SBX
+    SBX --> BRK
+  end
+  FC["Factory container<br/>docker run · Docker Desktop · open network"]
+  METHOD -- "runs inside" --> PLATFORM
+  FC -. "replaced by" .-> SBX
+
+  classDef ours fill:#1f4d2e,stroke:#3fa34d,color:#eee
+  classDef factory fill:#1f3550,stroke:#4a8fd4,color:#eee
+  classDef old fill:#333,stroke:#777,color:#aaa,stroke-dasharray:4 3
+  class BUDGET,POL,SBX,BRK ours
+  class WF,ORC,REGU,LINT factory
+  class FC old
+</pre></div>
+
+<script type="module">
+  import mermaid from "https://cdn.jsdelivr.net/npm/mermaid@11/dist/mermaid.esm.min.mjs";
+  mermaid.initialize({ startOnLoad: true, theme: "dark" });
+</script>
+</body>
+</html>

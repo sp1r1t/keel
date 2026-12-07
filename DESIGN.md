@@ -1,0 +1,179 @@
+# Keel: design
+
+Keel is a portable setup that runs coding agents (Claude Code first, then Codex and Cursor) in isolated sandboxes on Linux and macOS. The user decides per sandbox what each agent can see, run, reach and spend.
+
+## Terms
+
+- **Sandbox:** one isolated environment (a container on Linux, a VM on macOS) with its mounts, policy and profile. It exists from `create` until `delete`. In between it is either running or stopped; a stopped sandbox uses no CPU or memory.
+- **Session:** one agent conversation inside a sandbox, including every subagent it starts. For Claude Code, a session is one session ID: one transcript file plus its subagent folder. Starting `claude` creates a session; `--resume` and `--continue` continue it; `/clear` starts a new one; compaction stays in the same session.
+- **Keel profile:** the settings a sandbox is created with (see [Keel profiles](#keel-profiles)). Not to be confused with OpenShell's profiles, which describe credential providers.
+
+Diagrams: [design/index.html](design/index.html).
+
+## Goals
+
+- One repository, cloned onto any machine, installs everything with one command.
+- Each agent sees only the host folders it is given, with read-only or read-write access per folder.
+- Tools come from the sandbox image; large host toolchains (Android SDK, Gradle, adb) stay on the host and are reached through the host broker.
+- No single session can use up the subscription's usage window: every session has a hard token budget.
+- No dependency on Docker as a product.
+
+## Platforms
+
+- **Linux:** OpenShell with the Podman driver. Podman runs rootless as a user service (`podman.socket`). Containers share the host kernel; no VM.
+- **macOS (Apple Silicon):** OpenShell with its VM driver. Each sandbox is its own small Linux VM (libkrun on Apple's Hypervisor framework), running only while the sandbox runs: stopping or deleting the sandbox shuts its VM down. No container engine and no always-on VM on the Mac.
+- Intel Macs are not supported (OpenShell supports macOS on Apple Silicon only).
+
+Measured on a Mac (Apple Silicon, macOS 15.5) with the VM driver:
+
+- first creation of a sandbox: about 30 seconds;
+- restart of a stopped sandbox: about 3 seconds;
+- memory actually used by an idle sandbox: about 250 MB of the 2 GB assigned;
+- after stop or delete, only the driver process (about 25 MB) remains;
+- the image cache uses about 1.3 GB of disk.
+
+## Host requirements
+
+- Linux: kernel 6.2 or later with Landlock, Podman 5 or later, OpenShell gateway and its Podman driver.
+- macOS: OpenShell from the Homebrew formula that each OpenShell release ships (gateway as a `brew services` service, VM driver included).
+- Both: the host broker as a user service (systemd on Linux, launchd on macOS).
+
+## Image
+
+- Base: Debian slim, built for amd64 and arm64 from one Dockerfile.
+- The image is published to a registry. Linux runs it as a container; the macOS VM driver boots its files as the VM's root filesystem. The Mac needs no engine to build or run it.
+- Contents: the agent CLIs and a generous set of general command-line tools (for example `git`, `fd`, `ripgrep`, `jq`, `curl`). Tools are added as needs come up.
+- Not in the image: large toolchains such as the Android SDK, JDKs, Gradle and `adb`. These run on the host through the broker.
+
+## Protection layers
+
+1. **Sandbox (container or VM):** decides what exists for the agent: the mounted host folders and the image's tools.
+2. **OpenShell policy:** decides what the agent may do with it.
+   - Files: Landlock rules for read-only and read-write paths. They apply inside mounts too: in a read-write mount, writes outside the paths the policy allows are refused.
+   - Network: all traffic goes through OpenShell's proxy, allowed per program and per host. VM sandboxes have no network interface of their own.
+   - System calls: seccomp.
+3. **Hooks in the agent:** token budget, agent cap and command rules.
+
+## Mounts
+
+- Host folders are mounted at the same path as on the host, so paths match inside and outside.
+- Mounting broadly and allowing narrowly works: the policy restricts access within a mount.
+- Mounting `/` read-write means full trust in that sandbox. Use it only deliberately.
+- Mounts are fixed when a sandbox is created; changing them means a new sandbox.
+- macOS VM driver: virtiofs mounts, at most 32 per sandbox, directories only (no single files, no symlinks as sources). Single files that must be read-only (for example git pointer files of linked worktrees) are protected through the policy instead of separate mounts.
+
+## Agent homes
+
+Each agent CLI gets a home folder created by the setup's init, separate from the host's own agent configuration, and mounted into the sandbox:
+
+- **Shared read-only part:** `CLAUDE.md`, settings with hooks, skills, agent definitions. Read-only so an agent cannot remove its own hooks.
+- **Writable part per project:** transcripts, session state, to-dos. Agents of one project do not see the history of other projects.
+
+The login token lives in the home and is readable by the agent. The network policy limits where it can be sent: only the agent CLI may reach its provider.
+
+Codex (`CODEX_HOME`) and Cursor get homes with the same split.
+
+## Host broker
+
+A small Go service on the host that runs approved host commands for sandboxes.
+
+- Inside the sandbox, the `host` client sends the command words, the working folder and the sandbox's token, for example `host gradle :app:assembleDebug`.
+- The sandbox reaches the broker only through OpenShell's proxy, and only the `host` program may do so.
+- The token identifies the sandbox and with it its profile.
+
+Rules:
+
+- Commands run without a shell, exactly as given.
+- Only allowlisted commands and arguments, per profile. Initial allowlist: `gradle`, `adb`, `device install`, `nmap`.
+- The working folder must be a read-write mount of the calling sandbox.
+- Clean environment: only what the tool needs (for example `ANDROID_HOME`, `JAVA_HOME`).
+- Time limit per command; one Gradle build per project at a time.
+- Full output goes to a log file in the project; the agent receives the exit code and the last lines.
+- `device install` uses the sandbox's name as the claim holder.
+- `nmap` runs only against allowed target ranges and scan types.
+
+Build scripts such as `build.gradle` run on the host with the user's rights, and the agent can edit them. Running host builds inside a host-side sandbox (`bwrap` on Linux, `sandbox-exec` on macOS) is a later step.
+
+## Token budget
+
+The budget hook is `keel-budget`, a Go program in `budget/`, installed to `~/.local/bin/keel-budget`. It runs as a `PreToolUse` hook on every tool call and as a `SubagentStart` and `SubagentStop` hook. It applies to sandboxed sessions and to regular sessions on the host alike.
+
+### Unit and window
+
+- The budget is a share of the account's 5-hour usage window, counted over the last 5 hours (rolling).
+- Usage is priced in API dollars: input, output, cache reads, and cache writes at 1.25 times the input price, per model.
+- Each account has a calibration, dollars per 1% of its window, taken from the usage-pacer history. Max 5x (`~/.claude-7bit`): $0.742 per 1%, about $74 per window. Pro (`~/.claude`): $0.134. Team (`~/.claude-work`): $0.158.
+- The account is the part of the transcript path before `/projects/`.
+
+### Limits
+
+- `main` sessions get 25% of the window, `worker` sessions 10%. The environment variable `KEEL_KIND` selects the kind; without it, a session counts as `main`.
+- A session's usage is its main transcript plus every subagent transcript in its session folder. Resuming a session keeps its history; usage older than 5 hours drops out, so a stopped session can continue in the next window.
+- Over budget, the hook denies every tool call with the instruction to write a short handoff note and stop.
+- The user grants more at once with `keel-budget grant <session> <percent>`. A grant lasts for one window. `keel-budget status <session>` shows usage, limit, grants and running agents.
+
+### Subagents
+
+- `main` sessions may run 4 subagents at once, `worker` sessions 2.
+- A new subagent is refused when the cap is reached, or when the session has used 90% of its limit.
+- An approved `Agent` call is recorded as pending until its `SubagentStart` arrives (at most 120 seconds), so parallel calls in one reply count against the cap.
+- A subagent whose transcript has not changed for 20 minutes no longer counts as running.
+
+### Protection
+
+- Tool calls that mention `keel-budget grant`, `~/.config/keel` or `~/.local/state/keel` are denied: budget settings and grants belong to the user.
+
+### Files
+
+- Configuration: `~/.config/keel/budget.json` (window, kinds, account calibrations, prices).
+- State: `~/.local/state/keel/budget/<session>.json`, guarded by a file lock. Transcripts are read from the last stored position, so a check takes about 5 ms after the first one.
+- Without a calibration for the account, or on an error, the hook allows the call and logs to stderr.
+
+### Limitations
+
+- A reply's usage reaches the transcript only after its tool calls run, so the hook sees usage up to the previous reply. A session can go over its budget by one reply, and all tool calls of one reply pass or fail together.
+- A reply already being generated cannot be interrupted.
+- Codex gets the same hook (`PreToolUse` deny, usage from its session files). Cursor gets the agent cap; a token budget needs a local usage source, which is not yet known.
+
+## Keel profiles
+
+A Keel profile bundles everything one kind of work needs:
+
+- `kind`: `main` or `worker` (see [Sandbox kinds](#sandbox-kinds));
+
+- mounts with read-only or read-write access;
+- OpenShell policy (files, network);
+- broker allowlist;
+- token budget and maximum number of agents running at once;
+- which agent home to use.
+
+## Sandbox kinds
+
+- **Main sandbox** (`kind: main`): one per profile, with a fixed name, so the user reconnects to the same sandbox. Interactive. Holds the main agent across many sessions. Keel stops it after the profile's `idle_stop` time without activity (OpenShell has no idle stop of its own); it restarts in seconds. Its history lives in the mounted home, so it survives a rebuilt sandbox.
+- **Worker sandbox** (`kind: worker`): many can exist at once, with generated names. Started with a brief and runs on its own (`claude -p`). Created with OpenShell's `--no-keep`, so it is deleted when its session ends. Usually mounts only its own git worktree.
+
+Resuming a session after a long pause loads its whole context again at full price. Long-lived workers that get resumed are avoided.
+
+## Setup repository
+
+- `make install-host`: installs OpenShell and the engine for the platform, writes the gateway configuration, installs the broker service, pulls the image and runs `make test`.
+- `make init`: creates the agent homes.
+- `make test`: checks isolation and mounting in fresh sandboxes.
+
+## Open questions
+
+- A budget across all sessions of one main sandbox, so that many sessions together cannot use up the usage window.
+- Whether OpenShell sandbox templates can hold the OpenShell part of a Keel profile (image, policy, mounts).
+- Whether a main agent may start worker sandboxes itself (needs gateway access from inside a sandbox).
+- How Happier starts sandboxed sessions instead of plain `claude`.
+- Whether `adb` through the broker requires a device claimed by the calling sandbox now, or with the later move of device locking into the broker.
+- Whether a VM sandbox can reach a service on the host (required by the broker; first test).
+- The macOS gateway's `config preflight` rejects a valid VM configuration although the gateway runs with it.
+
+## Build order
+
+1. Token budget hook for Claude (built; active for `~/.claude-7bit`).
+2. Host reachability test from a VM sandbox.
+3. Host broker with `gradle`, `adb`, `device install` and `nmap`.
+4. Setup repository: Debian slim image in a registry, Podman on Linux, VM driver on macOS, `make install-host`, `make init`, profiles.
+5. Codex, then Cursor.

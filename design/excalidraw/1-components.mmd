@@ -1,0 +1,28 @@
+flowchart TB
+  subgraph HOST["Host: Linux, or macOS on Apple Silicon"]
+    REPO["Setup repo<br/>make install-host"]
+    PROFILES["Profiles<br/>mounts · policy · budget · agent cap"]
+    GW["OpenShell gateway<br/>(user service)"]
+    DIRS["Host directories<br/>chosen per profile"]
+    BROKER["Host broker<br/>allowlisted host commands"]
+    TOOLS["Host tools<br/>Android SDK · JDK · Gradle · device claim"]
+    subgraph ENGINE["Podman · Linux: rootless · macOS: podman machine VM"]
+      subgraph SB["Sandbox, one per task"]
+        AGENT["Claude Code / Codex / Cursor CLI"]
+        HOOKS["Budget and rule hooks<br/>(read-only)"]
+        LEAN["Lean toolset from the image"]
+        POLICY["OpenShell policy<br/>Landlock · seccomp · network proxy"]
+      end
+    end
+  end
+  API["Model APIs<br/>Anthropic · OpenAI · Cursor"]
+
+  REPO --> GW
+  PROFILES --> GW
+  GW -- creates --> SB
+  DIRS -- "bind mounts ro/rw" --> SB
+  AGENT -- "host gradle …" --> BROKER
+  BROKER --> TOOLS
+  AGENT -- "allowed hosts only" --> API
+  AGENT --> HOOKS
+

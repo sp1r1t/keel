@@ -1,0 +1,497 @@
+<!DOCTYPE html>
+<html xmlns="http://www.w3.org/1999/xhtml">
+<head>
+  <meta charset="utf-8" />
+  <meta name="generator" content="pandoc 3.11" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0, user-scalable=yes" />
+  <title>Keel: design</title>
+  <style>
+    /* Default styles provided by pandoc.
+    ** See https://pandoc.org/MANUAL.html#variables-for-html for config info.
+    */
+    html {
+      color: #1a1a1a;
+      background-color: #fdfdfd;
+    }
+    body {
+      margin: 0 auto;
+      max-width: 36em;
+      padding-left: 50px;
+      padding-right: 50px;
+      padding-top: 50px;
+      padding-bottom: 50px;
+      hyphens: auto;
+      overflow-wrap: break-word;
+      text-rendering: optimizeLegibility;
+      font-kerning: normal;
+    }
+    @media (max-width: 600px) {
+      body {
+        font-size: 0.9em;
+        padding: 12px;
+      }
+      h1 {
+        font-size: 1.8em;
+      }
+    }
+    @media print {
+      html {
+        background-color: white;
+      }
+      body {
+        background-color: transparent;
+        color: black;
+      }
+      p, h2, h3 {
+        orphans: 3;
+        widows: 3;
+      }
+      h2, h3, h4 {
+        page-break-after: avoid;
+      }
+    }
+    p {
+      margin: 1em 0;
+    }
+    a {
+      color: #1a1a1a;
+    }
+    a:visited {
+      color: #1a1a1a;
+    }
+    img {
+      max-width: 100%;
+    }
+    svg {
+      height: auto;
+      max-width: 100%;
+    }
+    h1, h2, h3, h4, h5, h6 {
+      margin-top: 1.4em;
+    }
+    h5, h6 {
+      font-size: 1em;
+      font-style: italic;
+    }
+    h6 {
+      font-weight: normal;
+    }
+    ol, ul {
+      padding-left: 1.7em;
+      margin-top: 1em;
+    }
+    li > ol, li > ul {
+      margin-top: 0;
+    }
+    blockquote {
+      margin: 1em 0 1em 1.7em;
+      padding-left: 1em;
+      border-left: 2px solid #e6e6e6;
+      color: #606060;
+    }
+    code {
+      white-space: pre-wrap;
+      font-family: Menlo, Monaco, Consolas, 'Lucida Console', monospace;
+      font-size: 85%;
+      margin: 0;
+      hyphens: manual;
+    }
+    pre {
+      margin: 1em 0;
+      overflow: auto;
+    }
+    pre code {
+      padding: 0;
+      overflow: visible;
+      overflow-wrap: normal;
+    }
+    .sourceCode {
+     background-color: transparent;
+     overflow: visible;
+    }
+    hr {
+      border: none;
+      border-top: 1px solid #1a1a1a;
+      height: 1px;
+      margin: 1em 0;
+    }
+    table {
+      margin: 1em 0;
+      border-collapse: collapse;
+      width: 100%;
+      overflow-x: auto;
+      display: block;
+      font-variant-numeric: lining-nums tabular-nums;
+    }
+    table caption {
+      margin-bottom: 0.75em;
+    }
+    tbody {
+      margin-top: 0.5em;
+      border-top: 1px solid #1a1a1a;
+      border-bottom: 1px solid #1a1a1a;
+    }
+    th {
+      border-top: 1px solid #1a1a1a;
+      padding: 0.25em 0.5em 0.25em 0.5em;
+    }
+    td {
+      padding: 0.125em 0.5em 0.25em 0.5em;
+    }
+    header {
+      margin-bottom: 4em;
+      text-align: center;
+    }
+    #TOC li {
+      list-style: none;
+    }
+    #TOC ul {
+      padding-left: 1.3em;
+    }
+    #TOC > ul {
+      padding-left: 0;
+    }
+    #TOC a:not(:hover) {
+      text-decoration: none;
+    }
+    span.smallcaps{font-variant: small-caps;}
+    div.columns{display: flex; gap: 1.5em;}
+    div.column{flex: auto;}
+    @media screen {
+    div.columns{gap: min(4vw, 1.5em);}
+    div.column{overflow-x: auto;}
+    }
+    div.hanging-indent{margin-left: 1.5em; text-indent: -1.5em;}
+    /* The extra [class] is a hack that increases specificity enough to
+       override a similar rule in reveal.js */
+    ul.task-list[class]{list-style: none;}
+    ul.task-list li input[type="checkbox"] {
+      font-size: inherit;
+      width: 0.8em;
+      margin: 0 0.8em 0.2em -1.6em;
+      vertical-align: middle;
+    }
+  </style>
+  <style>
+  body{font-family:system-ui,sans-serif;max-width:46rem;margin:0 auto;padding:16px;background:#111;color:#e6e6e6;line-height:1.5}
+  h1{font-size:1.4rem}h2{font-size:1.15rem;margin-top:2rem;border-bottom:1px solid #333;padding-bottom:.2rem}
+  a{color:#7ab7ff}code{background:#222;padding:1px 4px;border-radius:4px;font-size:.92em;overflow-wrap:anywhere}
+  li{margin:.25rem 0}
+  </style>
+</head>
+<body>
+<h1 id="keel-design">Keel: design</h1>
+<p>Keel is a portable setup that runs coding agents (Claude Code first,
+then Codex and Cursor) in isolated sandboxes on Linux and macOS. The
+user decides per sandbox what each agent can see, run, reach and
+spend.</p>
+<h2 id="terms">Terms</h2>
+<ul>
+<li><strong>Sandbox:</strong> one isolated environment (a container on
+Linux, a VM on macOS) with its mounts, policy and profile. It exists
+from <code>create</code> until <code>delete</code>. In between it is
+either running or stopped; a stopped sandbox uses no CPU or memory.</li>
+<li><strong>Session:</strong> one agent conversation inside a sandbox,
+including every subagent it starts. For Claude Code, a session is one
+session ID: one transcript file plus its subagent folder. Starting
+<code>claude</code> creates a session; <code>--resume</code> and
+<code>--continue</code> continue it; <code>/clear</code> starts a new
+one; compaction stays in the same session.</li>
+<li><strong>Keel profile:</strong> the settings a sandbox is created
+with (see <a href="#keel-profiles">Keel profiles</a>). Not to be
+confused with OpenShell's profiles, which describe credential
+providers.</li>
+</ul>
+<p>Diagrams: <a href="index.html">design/index.html</a>.</p>
+<h2 id="goals">Goals</h2>
+<ul>
+<li>One repository, cloned onto any machine, installs everything with
+one command.</li>
+<li>Each agent sees only the host folders it is given, with read-only or
+read-write access per folder.</li>
+<li>Tools come from the sandbox image; large host toolchains (Android
+SDK, Gradle, adb) stay on the host and are reached through the host
+broker.</li>
+<li>No single session can use up the subscription's usage window: every
+session has a hard token budget.</li>
+<li>No dependency on Docker as a product.</li>
+</ul>
+<h2 id="platforms">Platforms</h2>
+<ul>
+<li><strong>Linux:</strong> OpenShell with the Podman driver. Podman
+runs rootless as a user service (<code>podman.socket</code>). Containers
+share the host kernel; no VM.</li>
+<li><strong>macOS (Apple Silicon):</strong> OpenShell with its VM
+driver. Each sandbox is its own small Linux VM (libkrun on Apple's
+Hypervisor framework), running only while the sandbox runs: stopping or
+deleting the sandbox shuts its VM down. No container engine and no
+always-on VM on the Mac.</li>
+<li>Intel Macs are not supported (OpenShell supports macOS on Apple
+Silicon only).</li>
+</ul>
+<p>Measured on a Mac (Apple Silicon, macOS 15.5) with the VM driver:</p>
+<ul>
+<li>first creation of a sandbox: about 30 seconds;</li>
+<li>restart of a stopped sandbox: about 3 seconds;</li>
+<li>memory actually used by an idle sandbox: about 250 MB of the 2 GB
+assigned;</li>
+<li>after stop or delete, only the driver process (about 25 MB)
+remains;</li>
+<li>the image cache uses about 1.3 GB of disk.</li>
+</ul>
+<h2 id="host-requirements">Host requirements</h2>
+<ul>
+<li>Linux: kernel 6.2 or later with Landlock, Podman 5 or later,
+OpenShell gateway and its Podman driver.</li>
+<li>macOS: OpenShell from the Homebrew formula that each OpenShell
+release ships (gateway as a <code>brew services</code> service, VM
+driver included).</li>
+<li>Both: the host broker as a user service (systemd on Linux, launchd
+on macOS).</li>
+</ul>
+<h2 id="image">Image</h2>
+<ul>
+<li>Base: Debian slim, built for amd64 and arm64 from one
+Dockerfile.</li>
+<li>The image is published to a registry. Linux runs it as a container;
+the macOS VM driver boots its files as the VM's root filesystem. The Mac
+needs no engine to build or run it.</li>
+<li>Contents: the agent CLIs and a generous set of general command-line
+tools (for example <code>git</code>, <code>fd</code>,
+<code>ripgrep</code>, <code>jq</code>, <code>curl</code>). Tools are
+added as needs come up.</li>
+<li>Not in the image: large toolchains such as the Android SDK, JDKs,
+Gradle and <code>adb</code>. These run on the host through the
+broker.</li>
+</ul>
+<h2 id="protection-layers">Protection layers</h2>
+<ol type="1">
+<li><strong>Sandbox (container or VM):</strong> decides what exists for
+the agent: the mounted host folders and the image's tools.</li>
+<li><strong>OpenShell policy:</strong> decides what the agent may do
+with it.
+<ul>
+<li>Files: Landlock rules for read-only and read-write paths. They apply
+inside mounts too: in a read-write mount, writes outside the paths the
+policy allows are refused.</li>
+<li>Network: all traffic goes through OpenShell's proxy, allowed per
+program and per host. VM sandboxes have no network interface of their
+own.</li>
+<li>System calls: seccomp.</li>
+</ul></li>
+<li><strong>Hooks in the agent:</strong> token budget, agent cap and
+command rules.</li>
+</ol>
+<h2 id="mounts">Mounts</h2>
+<ul>
+<li>Host folders are mounted at the same path as on the host, so paths
+match inside and outside.</li>
+<li>Mounting broadly and allowing narrowly works: the policy restricts
+access within a mount.</li>
+<li>Mounting <code>/</code> read-write means full trust in that sandbox.
+Use it only deliberately.</li>
+<li>Mounts are fixed when a sandbox is created; changing them means a
+new sandbox.</li>
+<li>macOS VM driver: virtiofs mounts, at most 32 per sandbox,
+directories only (no single files, no symlinks as sources). Single files
+that must be read-only (for example git pointer files of linked
+worktrees) are protected through the policy instead of separate
+mounts.</li>
+</ul>
+<h2 id="agent-homes">Agent homes</h2>
+<p>Each agent CLI gets a home folder created by the setup's init,
+separate from the host's own agent configuration, and mounted into the
+sandbox:</p>
+<ul>
+<li><strong>Shared read-only part:</strong> <code>CLAUDE.md</code>,
+settings with hooks, skills, agent definitions. Read-only so an agent
+cannot remove its own hooks.</li>
+<li><strong>Writable part per project:</strong> transcripts, session
+state, to-dos. Agents of one project do not see the history of other
+projects.</li>
+</ul>
+<p>The login token lives in the home and is readable by the agent. The
+network policy limits where it can be sent: only the agent CLI may reach
+its provider.</p>
+<p>Codex (<code>CODEX_HOME</code>) and Cursor get homes with the same
+split.</p>
+<h2 id="host-broker">Host broker</h2>
+<p>A small Go service on the host that runs approved host commands for
+sandboxes.</p>
+<ul>
+<li>Inside the sandbox, the <code>host</code> client sends the command
+words, the working folder and the sandbox's token, for example
+<code>host gradle :app:assembleDebug</code>.</li>
+<li>The sandbox reaches the broker only through OpenShell's proxy, and
+only the <code>host</code> program may do so.</li>
+<li>The token identifies the sandbox and with it its profile.</li>
+</ul>
+<p>Rules:</p>
+<ul>
+<li>Commands run without a shell, exactly as given.</li>
+<li>Only allowlisted commands and arguments, per profile. Initial
+allowlist: <code>gradle</code>, <code>adb</code>,
+<code>device install</code>, <code>nmap</code>.</li>
+<li>The working folder must be a read-write mount of the calling
+sandbox.</li>
+<li>Clean environment: only what the tool needs (for example
+<code>ANDROID_HOME</code>, <code>JAVA_HOME</code>).</li>
+<li>Time limit per command; one Gradle build per project at a time.</li>
+<li>Full output goes to a log file in the project; the agent receives
+the exit code and the last lines.</li>
+<li><code>device install</code> uses the sandbox's name as the claim
+holder.</li>
+<li><code>nmap</code> runs only against allowed target ranges and scan
+types.</li>
+</ul>
+<p>Build scripts such as <code>build.gradle</code> run on the host with
+the user's rights, and the agent can edit them. Running host builds
+inside a host-side sandbox (<code>bwrap</code> on Linux,
+<code>sandbox-exec</code> on macOS) is a later step.</p>
+<h2 id="token-budget">Token budget</h2>
+<p>The budget hook is <code>keel-budget</code>, a Go program in
+<code>budget/</code>, installed to
+<code>~/.local/bin/keel-budget</code>. It runs as a
+<code>PreToolUse</code> hook on every tool call and as a
+<code>SubagentStart</code> and <code>SubagentStop</code> hook. It
+applies to sandboxed sessions and to regular sessions on the host
+alike.</p>
+<h3 id="unit-and-window">Unit and window</h3>
+<ul>
+<li>The budget is a share of the account's 5-hour usage window, counted
+over the last 5 hours (rolling).</li>
+<li>Usage is priced in API dollars: input, output, cache reads, and
+cache writes at 1.25 times the input price, per model.</li>
+<li>Each account has a calibration, dollars per 1% of its window, taken
+from the usage-pacer history. Max 5x (<code>~/.claude-7bit</code>):
+$0.742 per 1%, about $74 per window. Pro (<code>~/.claude</code>):
+$0.134. Team (<code>~/.claude-work</code>): $0.158.</li>
+<li>The account is the part of the transcript path before
+<code>/projects/</code>.</li>
+</ul>
+<h3 id="limits">Limits</h3>
+<ul>
+<li><code>main</code> sessions get 25% of the window,
+<code>worker</code> sessions 10%. The environment variable
+<code>KEEL_KIND</code> selects the kind; without it, a session counts as
+<code>main</code>.</li>
+<li>A session's usage is its main transcript plus every subagent
+transcript in its session folder. Resuming a session keeps its history;
+usage older than 5 hours drops out, so a stopped session can continue in
+the next window.</li>
+<li>Over budget, the hook denies every tool call with the instruction to
+write a short handoff note and stop.</li>
+<li>The user grants more at once with
+<code>keel-budget grant &lt;session&gt; &lt;percent&gt;</code>. A grant
+lasts for one window. <code>keel-budget status &lt;session&gt;</code>
+shows usage, limit, grants and running agents.</li>
+</ul>
+<h3 id="subagents">Subagents</h3>
+<ul>
+<li><code>main</code> sessions may run 4 subagents at once,
+<code>worker</code> sessions 2.</li>
+<li>A new subagent is refused when the cap is reached, or when the
+session has used 90% of its limit.</li>
+<li>An approved <code>Agent</code> call is recorded as pending until its
+<code>SubagentStart</code> arrives (at most 120 seconds), so parallel
+calls in one reply count against the cap.</li>
+<li>A subagent whose transcript has not changed for 20 minutes no longer
+counts as running.</li>
+</ul>
+<h3 id="protection">Protection</h3>
+<ul>
+<li>Tool calls that mention <code>keel-budget grant</code>,
+<code>~/.config/keel</code> or <code>~/.local/state/keel</code> are
+denied: budget settings and grants belong to the user.</li>
+</ul>
+<h3 id="files">Files</h3>
+<ul>
+<li>Configuration: <code>~/.config/keel/budget.json</code> (window,
+kinds, account calibrations, prices).</li>
+<li>State: <code>~/.local/state/keel/budget/&lt;session&gt;.json</code>,
+guarded by a file lock. Transcripts are read from the last stored
+position, so a check takes about 5 ms after the first one.</li>
+<li>Without a calibration for the account, or on an error, the hook
+allows the call and logs to stderr.</li>
+</ul>
+<h3 id="limitations">Limitations</h3>
+<ul>
+<li>A reply's usage reaches the transcript only after its tool calls
+run, so the hook sees usage up to the previous reply. A session can go
+over its budget by one reply, and all tool calls of one reply pass or
+fail together.</li>
+<li>A reply already being generated cannot be interrupted.</li>
+<li>Codex gets the same hook (<code>PreToolUse</code> deny, usage from
+its session files). Cursor gets the agent cap; a token budget needs a
+local usage source, which is not yet known.</li>
+</ul>
+<h2 id="keel-profiles">Keel profiles</h2>
+<p>A Keel profile bundles everything one kind of work needs:</p>
+<ul>
+<li><p><code>kind</code>: <code>main</code> or <code>worker</code> (see
+<a href="#sandbox-kinds">Sandbox kinds</a>);</p></li>
+<li><p>mounts with read-only or read-write access;</p></li>
+<li><p>OpenShell policy (files, network);</p></li>
+<li><p>broker allowlist;</p></li>
+<li><p>token budget and maximum number of agents running at
+once;</p></li>
+<li><p>which agent home to use.</p></li>
+</ul>
+<h2 id="sandbox-kinds">Sandbox kinds</h2>
+<ul>
+<li><strong>Main sandbox</strong> (<code>kind: main</code>): one per
+profile, with a fixed name, so the user reconnects to the same sandbox.
+Interactive. Holds the main agent across many sessions. Keel stops it
+after the profile's <code>idle_stop</code> time without activity
+(OpenShell has no idle stop of its own); it restarts in seconds. Its
+history lives in the mounted home, so it survives a rebuilt
+sandbox.</li>
+<li><strong>Worker sandbox</strong> (<code>kind: worker</code>): many
+can exist at once, with generated names. Started with a brief and runs
+on its own (<code>claude -p</code>). Created with OpenShell's
+<code>--no-keep</code>, so it is deleted when its session ends. Usually
+mounts only its own git worktree.</li>
+</ul>
+<p>Resuming a session after a long pause loads its whole context again
+at full price. Long-lived workers that get resumed are avoided.</p>
+<h2 id="setup-repository">Setup repository</h2>
+<ul>
+<li><code>make install-host</code>: installs OpenShell and the engine
+for the platform, writes the gateway configuration, installs the broker
+service, pulls the image and runs <code>make test</code>.</li>
+<li><code>make init</code>: creates the agent homes.</li>
+<li><code>make test</code>: checks isolation and mounting in fresh
+sandboxes.</li>
+</ul>
+<h2 id="open-questions">Open questions</h2>
+<ul>
+<li>A budget across all sessions of one main sandbox, so that many
+sessions together cannot use up the usage window.</li>
+<li>Whether OpenShell sandbox templates can hold the OpenShell part of a
+Keel profile (image, policy, mounts).</li>
+<li>Whether a main agent may start worker sandboxes itself (needs
+gateway access from inside a sandbox).</li>
+<li>How Happier starts sandboxed sessions instead of plain
+<code>claude</code>.</li>
+<li>Whether <code>adb</code> through the broker requires a device
+claimed by the calling sandbox now, or with the later move of device
+locking into the broker.</li>
+<li>Whether a VM sandbox can reach a service on the host (required by
+the broker; first test).</li>
+<li>The macOS gateway's <code>config preflight</code> rejects a valid VM
+configuration although the gateway runs with it.</li>
+</ul>
+<h2 id="build-order">Build order</h2>
+<ol type="1">
+<li>Token budget hook for Claude (built; active for
+<code>~/.claude-7bit</code>).</li>
+<li>Host reachability test from a VM sandbox.</li>
+<li>Host broker with <code>gradle</code>, <code>adb</code>,
+<code>device install</code> and <code>nmap</code>.</li>
+<li>Setup repository: Debian slim image in a registry, Podman on Linux,
+VM driver on macOS, <code>make install-host</code>,
+<code>make init</code>, profiles.</li>
+<li>Codex, then Cursor.</li>
+</ol>
+</body>
+</html>

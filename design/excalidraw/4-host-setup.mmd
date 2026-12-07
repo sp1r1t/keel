@@ -1,0 +1,9 @@
+flowchart TB
+  I["make install-host"] --> Q{"Platform?"}
+  Q -- Linux --> L["Podman 5+ rootless<br/>podman.socket (user)"]
+  Q -- "macOS (Apple Silicon)" --> M["Podman + podman machine<br/>Linux VM with Landlock<br/>(tested on Apfel)"]
+    L --> G["OpenShell gateway + Podman driver<br/>macOS: Homebrew formula + socket_path"]
+  M --> G
+  G --> IMG["Build lean image"]
+  IMG --> BR["Install host broker service"]
+  BR --> T["make test"]

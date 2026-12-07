@@ -322,8 +322,15 @@ sandboxes.</p>
 <li>Inside the sandbox, the <code>host</code> client sends the command
 words, the working folder and the sandbox's token, for example
 <code>host gradle :app:assembleDebug</code>.</li>
-<li>The sandbox reaches the broker only through OpenShell's proxy, and
-only the <code>host</code> program may do so.</li>
+<li>The broker listens on the host's loopback only
+(<code>127.0.0.1</code>), so it is not reachable from the network.</li>
+<li>Sandboxes reach it at <code>host.openshell.internal</code>
+(198.18.0.2), which OpenShell maps to the host, loopback included. This
+works the same with the VM driver on macOS and with containers on
+Linux.</li>
+<li>The network policy allows only the <code>host</code> program, and
+only the broker's port. Other programs and ports are refused, also when
+they bypass the proxy (<code>tests/host-reach.sh</code>).</li>
 <li>The token identifies the sandbox and with it its profile.</li>
 </ul>
 <p>Rules:</p>
@@ -477,16 +484,16 @@ gateway access from inside a sandbox).</li>
 <li>Whether <code>adb</code> through the broker requires a device
 claimed by the calling sandbox now, or with the later move of device
 locking into the broker.</li>
-<li>Whether a VM sandbox can reach a service on the host (required by
-the broker; first test).</li>
 <li>The macOS gateway's <code>config preflight</code> rejects a valid VM
 configuration although the gateway runs with it.</li>
 </ul>
 <h2 id="build-order">Build order</h2>
 <ol type="1">
 <li>Token budget hook for Claude (built; active for
-<code>~/.claude-7bit</code>).</li>
-<li>Host reachability test from a VM sandbox.</li>
+<code>~/.claude-7bit</code> and <code>~/.claude-work</code>;
+<code>keel</code> CLI with zsh and bash completion).</li>
+<li>Host reachability test (done: <code>tests/host-reach.sh</code>
+passes on macOS with the VM driver and on Linux).</li>
 <li>Host broker with <code>gradle</code>, <code>adb</code>,
 <code>device install</code> and <code>nmap</code>.</li>
 <li>Setup repository: Debian slim image in a registry, Podman on Linux,

@@ -78,7 +78,9 @@ Codex (`CODEX_HOME`) and Cursor get homes with the same split.
 A small Go service on the host that runs approved host commands for sandboxes.
 
 - Inside the sandbox, the `host` client sends the command words, the working folder and the sandbox's token, for example `host gradle :app:assembleDebug`.
-- The sandbox reaches the broker only through OpenShell's proxy, and only the `host` program may do so.
+- The broker listens on the host's loopback only (`127.0.0.1`), so it is not reachable from the network.
+- Sandboxes reach it at `host.openshell.internal` (198.18.0.2), which OpenShell maps to the host, loopback included. This works the same with the VM driver on macOS and with containers on Linux.
+- The network policy allows only the `host` program, and only the broker's port. Other programs and ports are refused, also when they bypass the proxy (`tests/host-reach.sh`).
 - The token identifies the sandbox and with it its profile.
 
 Rules:
@@ -167,13 +169,12 @@ Resuming a session after a long pause loads its whole context again at full pric
 - Whether a main agent may start worker sandboxes itself (needs gateway access from inside a sandbox).
 - How Happier starts sandboxed sessions instead of plain `claude`.
 - Whether `adb` through the broker requires a device claimed by the calling sandbox now, or with the later move of device locking into the broker.
-- Whether a VM sandbox can reach a service on the host (required by the broker; first test).
 - The macOS gateway's `config preflight` rejects a valid VM configuration although the gateway runs with it.
 
 ## Build order
 
-1. Token budget hook for Claude (built; active for `~/.claude-7bit`).
-2. Host reachability test from a VM sandbox.
+1. Token budget hook for Claude (built; active for `~/.claude-7bit` and `~/.claude-work`; `keel` CLI with zsh and bash completion).
+2. Host reachability test (done: `tests/host-reach.sh` passes on macOS with the VM driver and on Linux).
 3. Host broker with `gradle`, `adb`, `device install` and `nmap`.
 4. Setup repository: Debian slim image in a registry, Podman on Linux, VM driver on macOS, `make install-host`, `make init`, profiles.
 5. Codex, then Cursor.

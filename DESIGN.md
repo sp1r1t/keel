@@ -75,26 +75,33 @@ Codex (`CODEX_HOME`) and Cursor get homes with the same split.
 
 ## Host broker
 
-A small Go service on the host that runs approved host commands for sandboxes.
+A small Go service on the host that runs approved host commands for sandboxes: `keel broker serve`, running as a user service (`service/keel-broker.service` for systemd, `service/sh.keel.broker.plist` for launchd).
 
-- Inside the sandbox, the `host` client sends the command words, the working folder and the sandbox's token, for example `host gradle :app:assembleDebug`.
-- The broker listens on the host's loopback only (`127.0.0.1`), so it is not reachable from the network.
+- Inside the sandbox, the `host` client (a separate small binary) sends the command words, the working folder and the sandbox's token, for example `host gradle :app:assembleDebug`.
+- The broker listens on the host's loopback only (`127.0.0.1:7777`); it refuses to start on any other address.
 - Sandboxes reach it at `host.openshell.internal` (198.18.0.2), which OpenShell maps to the host, loopback included. This works the same with the VM driver on macOS and with containers on Linux.
 - The network policy allows only the `host` program, and only the broker's port. Other programs and ports are refused, also when they bypass the proxy (`tests/host-reach.sh`).
-- The token identifies the sandbox and with it its profile.
+- `keel broker add <sandbox> --profile <p> --mount <path>[:ro]` registers a sandbox and prints its token. The token reaches the sandbox as `KEEL_HOST_TOKEN`. The broker stores only a hash of it, in Keel's state folder.
+- The token identifies the sandbox, and with it its profile and mounts.
+- `keel broker check <sandbox> -- <command>` shows what a command would run, or why it is refused.
+- Protocol: one HTTP request per command. The reply streams JSON lines: start, waiting for a lock, still running (every 20 seconds), and finally the exit code, the last lines and the log path.
 
 Rules:
 
-- Commands run without a shell, exactly as given.
-- Only allowlisted commands and arguments, per profile. Initial allowlist: `gradle`, `adb`, `device install`, `nmap`.
-- The working folder must be a read-write mount of the calling sandbox.
-- Clean environment: only what the tool needs (for example `ANDROID_HOME`, `JAVA_HOME`).
-- Time limit per command; one Gradle build per project at a time.
-- Full output goes to a log file in the project; the agent receives the exit code and the last lines.
-- `device install` uses the sandbox's name as the claim holder.
-- `nmap` runs only against allowed target ranges and scan types.
+- Commands run without a shell, exactly as given, with a clean environment (`PATH`, `HOME` and what the config lists, for example `JAVA_HOME`, `ANDROID_HOME`).
+- Each tool has its own validator in the broker. A profile lists the tools it may use.
+- The working folder, and every file argument, must lie inside the sandbox's mounts; files the command writes must lie inside a read-write mount. Paths are resolved through symlinks first.
+- `gradle`: runs the project's `./gradlew`, otherwise the configured Gradle. Options that point Gradle at files outside the project (init scripts, settings file, Gradle user home) are refused. One build per project at a time; a second one waits.
+- `adb`: needs `-s <serial>` of a device the sandbox has claimed (holder = sandbox name, read from the device register). Phones are registered by name, so the config maps each phone name to its model. `adb install`, `root`, `remount` and other host or server options are refused; installs go through `device install`.
+- `device`: `claim`, `release`, `install`, `status`; `--as` is always the sandbox's name.
+- `nmap`: targets must be IPs or CIDR ranges inside the profile's ranges; only the profile's scan types; no scripts, no target files.
+- Time limit per tool; at the limit, the whole process group is stopped. A command also stops when the client goes away.
+- Full output goes to `<mount>/.keel/logs/` in the project; the agent receives the exit code and the last lines (`host --tail N`).
+- Config and registry are read on every request, so changes apply without a restart.
 
-Build scripts such as `build.gradle` run on the host with the user's rights, and the agent can edit them. Running host builds inside a host-side sandbox (`bwrap` on Linux, `sandbox-exec` on macOS) is a later step.
+Tested by `tests/broker-e2e.sh` in a real sandbox on both platforms.
+
+Build scripts such as `build.gradle` (and `gradlew` itself) run on the host with the user's rights, and the agent can edit them. Running host builds inside a host-side sandbox (`bwrap` on Linux, `sandbox-exec` on macOS) is a later step.
 
 ## Token budget
 
@@ -175,6 +182,6 @@ Resuming a session after a long pause loads its whole context again at full pric
 
 1. Token budget hook for Claude (built; active for `~/.claude-7bit` and `~/.claude-work`; `keel` CLI with zsh and bash completion).
 2. Host reachability test (done: `tests/host-reach.sh` passes on macOS with the VM driver and on Linux).
-3. Host broker with `gradle`, `adb`, `device install` and `nmap`.
+3. Host broker with `gradle`, `adb`, `device` and `nmap` (built and tested on both platforms; not yet installed as a service).
 4. Setup repository: Debian slim image in a registry, Podman on Linux, VM driver on macOS, `make install-host`, `make init`, profiles.
 5. Codex, then Cursor.

@@ -34,6 +34,12 @@ _keel_session_ids() {
   _describe -V -t sessions 'session' ids
 }
 
+_keel_sandboxes() {
+  local -a names
+  names=(${${(f)"$(_call_program sandboxes keel broker list 2>/dev/null)"}[2,-1]%% *})
+  _describe -t sandboxes 'sandbox' names
+}
+
 _keel() {
   local curcontext=$curcontext state line ret=1
   typeset -A opt_args
@@ -46,6 +52,7 @@ _keel() {
       local -a cmds=(
         'sessions:list sessions and their budget use'
         'budget:token budget of Claude Code sessions'
+        'broker:run allowlisted host commands for sandboxes'
         'completion:print a shell completion script'
         'help:show help'
       )
@@ -62,6 +69,31 @@ _keel() {
           ;;
         completion)
           _arguments '(- *)'{-h,--help}'[show help]' '1:shell:(zsh bash)' && ret=0
+          ;;
+        broker)
+          _arguments -C \
+            '(- *)'{-h,--help}'[show help]' \
+            '1: :->sub' \
+            '*:: :->subargs' && return 0
+          case $state in
+            sub)
+              local -a subs=(
+                'serve:run the broker'
+                'add:register a sandbox and print its token'
+                'remove:forget a sandbox and its token'
+                'list:list registered sandboxes'
+                'check:show what a command would run, or why not'
+              )
+              _describe -t commands 'broker command' subs && ret=0
+              ;;
+            subargs)
+              case $words[1] in
+                add) _arguments '1:sandbox name:' '*--profile[broker profile]:profile:' '*--mount[mounted folder, :ro for read-only]:folder:_files -/' && ret=0 ;;
+                remove) _arguments '1:sandbox:_keel_sandboxes' && ret=0 ;;
+                check) _arguments '1:sandbox:_keel_sandboxes' '--cwd[working folder]:folder:_files -/' '*:: :_normal' && ret=0 ;;
+              esac
+              ;;
+          esac
           ;;
         budget)
           _arguments -C \
@@ -104,11 +136,18 @@ _keel() {
   local cur=${COMP_WORDS[COMP_CWORD]}
   COMPREPLY=()
   if [[ $COMP_CWORD == 1 ]]; then
-    COMPREPLY=($(compgen -W "sessions budget completion help --help" -- "$cur"))
+    COMPREPLY=($(compgen -W "sessions budget broker completion help --help" -- "$cur"))
     return
   fi
   case ${COMP_WORDS[1]} in
     sessions) COMPREPLY=($(compgen -W "--all --ids --help" -- "$cur")) ;;
+    broker)
+      if [[ $COMP_CWORD == 2 ]]; then
+        COMPREPLY=($(compgen -W "serve add remove list check --help" -- "$cur"))
+      elif [[ $COMP_CWORD == 3 && ${COMP_WORDS[2]} =~ ^(remove|check)$ ]]; then
+        COMPREPLY=($(compgen -W "$(keel broker list 2>/dev/null | tail -n +2 | cut -d' ' -f1)" -- "$cur"))
+      fi
+      ;;
     completion) [[ $COMP_CWORD == 2 ]] && COMPREPLY=($(compgen -W "zsh bash" -- "$cur")) ;;
     budget)
       if [[ $COMP_CWORD == 2 ]]; then

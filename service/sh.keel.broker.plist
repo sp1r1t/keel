@@ -1,0 +1,14 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!-- launchd user agent. Install: sed "s#HOME#$HOME#g" sh.keel.broker.plist > ~/Library/LaunchAgents/sh.keel.broker.plist
+     then: launchctl bootstrap gui/$(id -u) ~/Library/LaunchAgents/sh.keel.broker.plist -->
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<plist version="1.0">
+<dict>
+	<key>Label</key><string>sh.keel.broker</string>
+	<key>ProgramArguments</key>
+	<array><string>HOME/.local/bin/keel</string><string>broker</string><string>serve</string></array>
+	<key>RunAtLoad</key><true/>
+	<key>KeepAlive</key><dict><key>SuccessfulExit</key><false/></dict>
+	<key>StandardErrorPath</key><string>HOME/Library/Logs/keel-broker.log</string>
+</dict>
+</plist>

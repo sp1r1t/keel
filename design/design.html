@@ -317,13 +317,16 @@ its provider.</p>
 split.</p>
 <h2 id="host-broker">Host broker</h2>
 <p>A small Go service on the host that runs approved host commands for
-sandboxes.</p>
+sandboxes: <code>keel broker serve</code>, running as a user service
+(<code>service/keel-broker.service</code> for systemd,
+<code>service/sh.keel.broker.plist</code> for launchd).</p>
 <ul>
-<li>Inside the sandbox, the <code>host</code> client sends the command
-words, the working folder and the sandbox's token, for example
-<code>host gradle :app:assembleDebug</code>.</li>
+<li>Inside the sandbox, the <code>host</code> client (a separate small
+binary) sends the command words, the working folder and the sandbox's
+token, for example <code>host gradle :app:assembleDebug</code>.</li>
 <li>The broker listens on the host's loopback only
-(<code>127.0.0.1</code>), so it is not reachable from the network.</li>
+(<code>127.0.0.1:7777</code>); it refuses to start on any other
+address.</li>
 <li>Sandboxes reach it at <code>host.openshell.internal</code>
 (198.18.0.2), which OpenShell maps to the host, loopback included. This
 works the same with the VM driver on macOS and with containers on
@@ -331,30 +334,60 @@ Linux.</li>
 <li>The network policy allows only the <code>host</code> program, and
 only the broker's port. Other programs and ports are refused, also when
 they bypass the proxy (<code>tests/host-reach.sh</code>).</li>
-<li>The token identifies the sandbox and with it its profile.</li>
+<li><code>keel broker add &lt;sandbox&gt; --profile &lt;p&gt; --mount &lt;path&gt;[:ro]</code>
+registers a sandbox and prints its token. The token reaches the sandbox
+as <code>KEEL_HOST_TOKEN</code>. The broker stores only a hash of it, in
+Keel's state folder.</li>
+<li>The token identifies the sandbox, and with it its profile and
+mounts.</li>
+<li><code>keel broker check &lt;sandbox&gt; -- &lt;command&gt;</code>
+shows what a command would run, or why it is refused.</li>
+<li>Protocol: one HTTP request per command. The reply streams JSON
+lines: start, waiting for a lock, still running (every 20 seconds), and
+finally the exit code, the last lines and the log path.</li>
 </ul>
 <p>Rules:</p>
 <ul>
-<li>Commands run without a shell, exactly as given.</li>
-<li>Only allowlisted commands and arguments, per profile. Initial
-allowlist: <code>gradle</code>, <code>adb</code>,
-<code>device install</code>, <code>nmap</code>.</li>
-<li>The working folder must be a read-write mount of the calling
-sandbox.</li>
-<li>Clean environment: only what the tool needs (for example
-<code>ANDROID_HOME</code>, <code>JAVA_HOME</code>).</li>
-<li>Time limit per command; one Gradle build per project at a time.</li>
-<li>Full output goes to a log file in the project; the agent receives
-the exit code and the last lines.</li>
-<li><code>device install</code> uses the sandbox's name as the claim
-holder.</li>
-<li><code>nmap</code> runs only against allowed target ranges and scan
-types.</li>
+<li>Commands run without a shell, exactly as given, with a clean
+environment (<code>PATH</code>, <code>HOME</code> and what the config
+lists, for example <code>JAVA_HOME</code>,
+<code>ANDROID_HOME</code>).</li>
+<li>Each tool has its own validator in the broker. A profile lists the
+tools it may use.</li>
+<li>The working folder, and every file argument, must lie inside the
+sandbox's mounts; files the command writes must lie inside a read-write
+mount. Paths are resolved through symlinks first.</li>
+<li><code>gradle</code>: runs the project's <code>./gradlew</code>,
+otherwise the configured Gradle. Options that point Gradle at files
+outside the project (init scripts, settings file, Gradle user home) are
+refused. One build per project at a time; a second one waits.</li>
+<li><code>adb</code>: needs <code>-s &lt;serial&gt;</code> of a device
+the sandbox has claimed (holder = sandbox name, read from the device
+register). Phones are registered by name, so the config maps each phone
+name to its model. <code>adb install</code>, <code>root</code>,
+<code>remount</code> and other host or server options are refused;
+installs go through <code>device install</code>.</li>
+<li><code>device</code>: <code>claim</code>, <code>release</code>,
+<code>install</code>, <code>status</code>; <code>--as</code> is always
+the sandbox's name.</li>
+<li><code>nmap</code>: targets must be IPs or CIDR ranges inside the
+profile's ranges; only the profile's scan types; no scripts, no target
+files.</li>
+<li>Time limit per tool; at the limit, the whole process group is
+stopped. A command also stops when the client goes away.</li>
+<li>Full output goes to <code>&lt;mount&gt;/.keel/logs/</code> in the
+project; the agent receives the exit code and the last lines
+(<code>host --tail N</code>).</li>
+<li>Config and registry are read on every request, so changes apply
+without a restart.</li>
 </ul>
-<p>Build scripts such as <code>build.gradle</code> run on the host with
-the user's rights, and the agent can edit them. Running host builds
-inside a host-side sandbox (<code>bwrap</code> on Linux,
-<code>sandbox-exec</code> on macOS) is a later step.</p>
+<p>Tested by <code>tests/broker-e2e.sh</code> in a real sandbox on both
+platforms.</p>
+<p>Build scripts such as <code>build.gradle</code> (and
+<code>gradlew</code> itself) run on the host with the user's rights, and
+the agent can edit them. Running host builds inside a host-side sandbox
+(<code>bwrap</code> on Linux, <code>sandbox-exec</code> on macOS) is a
+later step.</p>
 <h2 id="token-budget">Token budget</h2>
 <p>The budget hook is <code>keel budget hook</code>, part of the
 <code>keel</code> command (Go, in <code>cli/</code>, installed to
@@ -495,7 +528,8 @@ configuration although the gateway runs with it.</li>
 <li>Host reachability test (done: <code>tests/host-reach.sh</code>
 passes on macOS with the VM driver and on Linux).</li>
 <li>Host broker with <code>gradle</code>, <code>adb</code>,
-<code>device install</code> and <code>nmap</code>.</li>
+<code>device</code> and <code>nmap</code> (built and tested on both
+platforms; not yet installed as a service).</li>
 <li>Setup repository: Debian slim image in a registry, Podman on Linux,
 VM driver on macOS, <code>make install-host</code>,
 <code>make init</code>, profiles.</li>

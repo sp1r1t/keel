@@ -1,0 +1,10 @@
+# systemd user unit. Install: cp keel-broker.service ~/.config/systemd/user/ && systemctl --user enable --now keel-broker
+[Unit]
+Description=Keel host broker: allowlisted host commands for sandboxes
+
+[Service]
+ExecStart=%h/.local/bin/keel broker serve
+Restart=on-failure
+
+[Install]
+WantedBy=default.target

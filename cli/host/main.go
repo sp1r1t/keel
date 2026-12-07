@@ -1,0 +1,137 @@
+// host runs an allowlisted command on the host through the Keel broker.
+// It is the only program in a sandbox that the network policy lets reach the broker.
+package main
+
+import (
+	"bufio"
+	"bytes"
+	"encoding/json"
+	"fmt"
+	"net/http"
+	"os"
+	"path/filepath"
+	"strconv"
+	"strings"
+)
+
+const help = `host: run a command on the host through the Keel broker
+
+Usage:
+  host [--tail N] <tool> <args>...
+
+The broker runs the command in the current folder, on the host, if this
+sandbox's profile allows it. Full output goes to a log file in the project
+(path printed at the end); here you get the last lines (default 40) and the
+command's exit code.
+
+Examples:
+  host gradle :app:assembleDebug
+  host device claim emulator
+  host adb -s emulator-5554 shell getprop ro.build.version.sdk
+  host device install emulator-5554 app/build/outputs/apk/debug/app-debug.apk
+  host nmap -sT -p 22,80,443 10.37.0.0/28
+
+Environment:
+  KEEL_HOST_URL         broker address (default http://host.openshell.internal:7777)
+  KEEL_HOST_TOKEN       this sandbox's token, or
+  KEEL_HOST_TOKEN_FILE  file holding it (default ~/.keel/host-token)
+
+Exit codes: the command's own; 126 when the broker refuses the command;
+125 when the broker cannot be reached.
+`
+
+type event struct {
+	Event   string `json:"event"`
+	Log     string `json:"log"`
+	Code    int    `json:"code"`
+	Tail    string `json:"tail"`
+	Message string `json:"message"`
+	Elapsed int    `json:"elapsed"`
+}
+
+func fail(code int, format string, a ...any) {
+	fmt.Fprintf(os.Stderr, "host: "+format+"\n", a...)
+	os.Exit(code)
+}
+
+func token() string {
+	if t := os.Getenv("KEEL_HOST_TOKEN"); t != "" {
+		return t
+	}
+	f := os.Getenv("KEEL_HOST_TOKEN_FILE")
+	if f == "" {
+		h, _ := os.UserHomeDir()
+		f = filepath.Join(h, ".keel", "host-token")
+	}
+	b, err := os.ReadFile(f)
+	if err != nil {
+		fail(125, "no token: set KEEL_HOST_TOKEN or put it in %s", f)
+	}
+	return strings.TrimSpace(string(b))
+}
+
+func main() {
+	args, tail := os.Args[1:], 0
+	if len(args) == 0 || args[0] == "-h" || args[0] == "--help" {
+		fmt.Print(help)
+		if len(args) == 0 {
+			os.Exit(2)
+		}
+		return
+	}
+	if args[0] == "--tail" {
+		if len(args) < 3 {
+			fail(2, "usage: host [--tail N] <tool> <args>...")
+		}
+		n, err := strconv.Atoi(args[1])
+		if err != nil || n < 1 {
+			fail(2, "--tail needs a positive number")
+		}
+		tail, args = n, args[2:]
+	}
+	cwd, err := os.Getwd()
+	if err != nil {
+		fail(125, "%v", err)
+	}
+	url := os.Getenv("KEEL_HOST_URL")
+	if url == "" {
+		url = "http://host.openshell.internal:7777"
+	}
+	body, _ := json.Marshal(map[string]any{"argv": args, "cwd": cwd, "tail": tail})
+	req, _ := http.NewRequest("POST", strings.TrimSuffix(url, "/")+"/v1/run", bytes.NewReader(body))
+	req.Header.Set("Authorization", "Bearer "+token())
+	req.Header.Set("Content-Type", "application/json")
+	resp, err := http.DefaultClient.Do(req)
+	if err != nil {
+		fail(125, "cannot reach the broker at %s: %v", url, err)
+	}
+	defer resp.Body.Close()
+	sc := bufio.NewScanner(resp.Body)
+	sc.Buffer(make([]byte, 64<<10), 16<<20)
+	for sc.Scan() {
+		var e event
+		if json.Unmarshal(sc.Bytes(), &e) != nil {
+			continue
+		}
+		switch e.Event {
+		case "refused":
+			fail(126, "refused: %s", e.Message)
+		case "wait":
+			fmt.Fprintln(os.Stderr, "host: "+e.Message)
+		case "alive":
+			fmt.Fprintf(os.Stderr, "host: still running (%ds)\n", e.Elapsed)
+		case "error":
+			fail(125, "broker error: %s", e.Message)
+		case "exit":
+			if e.Tail != "" {
+				fmt.Println(e.Tail)
+			}
+			if e.Message != "" {
+				fmt.Fprintln(os.Stderr, "host: "+e.Message)
+			}
+			fmt.Fprintf(os.Stderr, "host: exit %d, full output: %s\n", e.Code, e.Log)
+			os.Exit(e.Code)
+		}
+	}
+	fail(125, "the broker closed the connection before the command finished (HTTP %d)", resp.StatusCode)
+}

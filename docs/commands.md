@@ -1,7 +1,7 @@
 ---
 title: Command reference
 summary: Every keel command and option, and the host client inside sandboxes
-order: 12
+order: 13
 commands: [keel, host]
 related: [overview, install, files]
 ---
@@ -51,6 +51,10 @@ See [sessions](sessions.md).
 - `keel budget hook`: the Claude Code hook; reads the event as JSON on stdin.
 
 Environment: `KEEL_KIND` (`main` or `worker`), `KEEL_BUDGET_PCT` (limit in percent, overrides the kind), `KEEL_BUDGET_CONFIG` (another config file). See [budget](budget.md).
+
+## Other programs
+
+- `keel agent claude [claude arguments]`, also `keel-claude`: Claude Code in the folder's sandbox, for programs that start Claude themselves, such as Happier (`HAPPIER_CLAUDE_PATH=~/.local/bin/keel-claude`). See [Happier and other programs](happier.md).
 
 ## Broker
 

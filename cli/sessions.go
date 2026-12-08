@@ -257,6 +257,13 @@ func sessions(args []string) error {
 	now := time.Now()
 	window := time.Duration(c.WindowHours * float64(time.Hour))
 	var rows []sessionRow
+	// keel agent claude links sandbox transcripts into a host config dir for Happier;
+	// list such sessions once, under their sandbox.
+	inSandbox := map[string]bool{}
+	sandboxed, _ := filepath.Glob(filepath.Join(homesRoot(), "*", "projects", "*", "*.jsonl"))
+	for _, t := range sandboxed {
+		inSandbox[strings.TrimSuffix(filepath.Base(t), ".jsonl")] = true
+	}
 	for account, acct := range c.Accounts {
 		transcripts, _ := filepath.Glob(filepath.Join(account, "projects", "*", "*.jsonl"))
 		// Keel agent homes: one config dir per sandbox below the account folder.
@@ -264,6 +271,9 @@ func sessions(args []string) error {
 		transcripts = append(transcripts, nested...)
 		for _, transcript := range transcripts {
 			id := strings.TrimSuffix(filepath.Base(transcript), ".jsonl")
+			if inSandbox[id] && !inside(transcript, homesRoot()) {
+				continue
+			}
 			active := lastActivity(transcript, id)
 			recent := now.Sub(active) < window
 			if !recent && !all {

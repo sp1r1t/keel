@@ -1,7 +1,7 @@
 ---
 title: Agent homes
 summary: Where sandboxed Claude keeps settings and history, and why the hooks cannot be removed
-order: 9
+order: 10
 commands: [keel init]
 related: [sandboxes, budget, security]
 ---

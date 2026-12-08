@@ -116,6 +116,14 @@ Tested by `tests/broker-e2e.sh` in a real sandbox on both platforms.
 
 Build scripts such as `build.gradle` (and `gradlew` itself) run on the host with the user's rights, and the agent can edit them. Running host builds inside a host-side sandbox (`bwrap` on Linux, `sandbox-exec` on macOS) is a later step.
 
+## Remote control (Happier)
+
+- Happier stays on the host; only the agent runs in the sandbox. A Happier launch profile sets `HAPPIER_CLAUDE_PATH=~/.local/bin/keel-claude`, so the session's Claude runs through `keel agent claude` in the folder's sandbox. The choice is per session.
+- Happier inside the sandbox was rejected: a paired machine can start sessions on any machine of the account (the host included), steer other sessions and read all transcripts.
+- Happier's MCP server reaches the sandbox only through the broker (`/v1/mcp/<route>`), which passes the session's own tools (title, goal) and refuses the rest, `action_execute` above all.
+- Transcripts are hard-linked into the host's config dir so Happier can resume a session; never symbolic links, which the agent could point at host files.
+- Details: docs/happier.md.
+
 ## Token budget
 
 The budget hook is `keel budget hook`, part of the `keel` command (Go, in `cli/`, installed to `~/.local/bin/keel`). It runs as a `PreToolUse` hook on every tool call and as a `SubagentStart` and `SubagentStop` hook. It applies to sandboxed sessions and to regular sessions on the host alike.

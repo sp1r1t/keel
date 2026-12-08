@@ -109,6 +109,9 @@ type BrokerConfig struct {
 	Env       map[string]string        `json:"env"`
 	Tools     map[string]BrokerTool    `json:"tools"`
 	Profiles  map[string]BrokerProfile `json:"profiles"`
+	// HappierTools are the Happier MCP tools sandboxed sessions may call; unset means
+	// defaultHappierTools.
+	HappierTools []string `json:"happier_mcp_tools,omitempty"`
 }
 
 type Mount struct {
@@ -122,6 +125,8 @@ type Sandbox struct {
 	TokenSHA256 string    `json:"token_sha256"`
 	Mounts      []Mount   `json:"mounts"`
 	Added       time.Time `json:"added"`
+	// PolicyVersion is the version of keel's network policy the sandbox runs with.
+	PolicyVersion int `json:"policy_version,omitempty"`
 }
 
 type Registry struct {
@@ -800,6 +805,7 @@ func serveBroker() error {
 	mux := http.NewServeMux()
 	mux.HandleFunc("POST /v1/run", handleRun)
 	mux.HandleFunc("POST /v1/hook", handleHook)
+	mux.HandleFunc("/v1/mcp/{route}", handleMCP)
 	srv := &http.Server{Addr: c.Listen, Handler: mux, ReadHeaderTimeout: 10 * time.Second}
 	fmt.Fprintf(os.Stderr, "keel broker: listening on %s\n", c.Listen)
 	return srv.ListenAndServe()
@@ -995,7 +1001,7 @@ func registerSandbox(name, profile, kind string, mounts []Mount) (string, error)
 		return "", err
 	}
 	token := hex.EncodeToString(b)
-	reg.Sandboxes[name] = &Sandbox{Profile: profile, Kind: kind, Mounts: mounts, Added: time.Now(), TokenSHA256: tokenHash(token)}
+	reg.Sandboxes[name] = &Sandbox{Profile: profile, Kind: kind, Mounts: mounts, Added: time.Now(), TokenSHA256: tokenHash(token), PolicyVersion: policyVersion}
 	return token, saveRegistry(reg)
 }
 

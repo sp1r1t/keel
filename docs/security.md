@@ -1,7 +1,7 @@
 ---
 title: Security model
 summary: What Keel protects against, the layers that do it, and the known gaps
-order: 10
+order: 11
 commands: [keel start, keel broker check, openshell rule get]
 related: [sandboxes, accounts, broker, budget, agent-homes]
 ---
@@ -51,3 +51,10 @@ Keel assumes the agent may make mistakes, or be talked into something by a file,
 - `tests/broker-e2e.sh`: a sandbox running host commands through the broker, and the commands it must refuse.
 - `tests/host-reach.sh` (macOS): a VM sandbox reaches a host service only as the policy allows.
 - `keel broker check <sandbox> -- <tool> <args>`: what the broker would run for a command, or why it refuses.
+
+## Remote control apps
+
+- **Happier:** a paired machine can start sessions on any machine of the account, steer other sessions and read their transcripts. Its login therefore never goes into a sandbox: Happier stays on the host and starts Claude through `keel-claude`. Happier's MCP tools reach a sandbox only through the broker, which lets through only the session's own title and goal. See [Happier and other programs](happier.md).
+- **Herdr:** whoever can talk to Herdr's socket can open a pane on the host. Keel never mounts it.
+- Remote control apps can also offer agents tools that act across machines. For the agent, they are just more tools: check what they can do before giving them to a sandboxed session.
+

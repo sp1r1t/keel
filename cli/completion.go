@@ -76,6 +76,7 @@ _keel() {
         'sessions:list sessions and their budget use'
         'budget:token budget of Claude Code sessions'
         'broker:run allowlisted host commands for sandboxes'
+        'agent:run Claude in the sandbox for programs such as Happier'
         'docs:documentation by topic'
         'completion:print a shell completion script'
         'help:show help'
@@ -152,6 +153,9 @@ _keel() {
           ;;
         completion)
           _arguments '(- *)'{-h,--help}'[show help]' '1:shell:(zsh bash)' && ret=0
+          ;;
+        agent)
+          _arguments '(- *)'{-h,--help}'[show help]' '1:agent:((claude\:"Claude Code in the folder'"'"'s sandbox"))' && ret=0
           ;;
         broker)
           _arguments -C \
@@ -247,10 +251,11 @@ _keel() {
   local cur=${COMP_WORDS[COMP_CWORD]}
   COMPREPLY=()
   if [[ $COMP_CWORD == 1 ]]; then
-    COMPREPLY=($(compgen -W "init accounts account login start resume stop delete sessions budget broker docs completion help --help" -- "$cur"))
+    COMPREPLY=($(compgen -W "init accounts account login start resume stop delete sessions budget broker agent docs completion help --help" -- "$cur"))
     return
   fi
   case ${COMP_WORDS[1]} in
+    agent) [[ $COMP_CWORD == 2 ]] && COMPREPLY=($(compgen -W "claude --help" -- "$cur")) ;;
     login) COMPREPLY=($(compgen -W "$(keel account names 2>/dev/null)" -- "$cur")) ;;
     account)
       if [[ $COMP_CWORD == 2 ]]; then

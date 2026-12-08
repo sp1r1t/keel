@@ -453,7 +453,7 @@ func brokerStatus(args []string) error {
 			line += ", running since " + started.Format("2006-01-02 15:04")
 			if exe, err := os.Executable(); err == nil {
 				if exe, err = filepath.EvalSymlinks(exe); err == nil {
-					if info, err := os.Stat(exe); err == nil && info.ModTime().After(started) {
+					if info, err := os.Stat(exe); err == nil && info.ModTime().After(started.Add(time.Second)) { // start times are whole seconds
 						line += "\n            keel was rebuilt since; keel broker install restarts it with the new binary"
 					}
 				}

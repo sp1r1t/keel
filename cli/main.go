@@ -5,6 +5,7 @@ import (
 	"errors"
 	"fmt"
 	"os"
+	"path/filepath"
 	"strings"
 )
 
@@ -16,6 +17,7 @@ Usage:
   keel login [<account>]                        store an account's login
   keel start [--account <a>] [<folder>]         start a folder's main sandbox, run claude
   keel stop|delete [<folder>]                   stop or delete it
+  keel agent claude [args]                      Claude in the sandbox, for Happier (keel-claude)
   keel resume [<session>|<folder>]              continue a sandbox session
   keel sessions [--all]                         list sessions and their budget use
   keel budget status <session>                  show one session's usage and limit
@@ -127,6 +129,10 @@ func budget(args []string) error {
 
 func main() {
 	args := os.Args[1:]
+	if filepath.Base(os.Args[0]) == "keel-claude" {
+		// Started as Claude by another program, for example Happier: all arguments are Claude's.
+		args = append([]string{"agent", "claude"}, args...)
+	}
 	if len(args) == 0 {
 		fmt.Fprint(os.Stderr, strings.ReplaceAll(mainHelp, "{{b}}", "budget"))
 		os.Exit(2)
@@ -155,6 +161,8 @@ func main() {
 		err = keelStop(args[1:], true)
 	case "broker":
 		err = broker(args[1:])
+	case "agent":
+		err = agentCommand(args[1:])
 	case "docs":
 		err = docsCmd(args[1:])
 	case "completion":

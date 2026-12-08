@@ -19,6 +19,8 @@ export GOTMPDIR ?= $(HOME)/.cache/gotmp
 install-cli:
 	mkdir -p $(GOTMPDIR)
 	go build -o $(HOME)/.local/bin/keel ./cli
+	@# keel-claude: Claude in the sandbox for programs such as Happier (HAPPIER_CLAUDE_PATH).
+	ln -sf keel $(HOME)/.local/bin/keel-claude
 	@# Keep an installed zsh completion in step with the new binary.
 	@if [ -f $(HOME)/.zsh/completions/_keel ]; then $(HOME)/.local/bin/keel completion zsh > $(HOME)/.zsh/completions/_keel && echo "updated ~/.zsh/completions/_keel"; fi
 

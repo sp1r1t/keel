@@ -355,7 +355,34 @@ network_policies:
       - { host: host.openshell.internal, port: %s }
     binaries:
       - { path: /usr/local/bin/host }
+      - { path: /usr/bin/claude }
 `, yamlList(ro), yamlList(rw), brokerPort)
+}
+
+// policyVersion goes up whenever policy() changes, so sandboxes created earlier get
+// the new policy on their next start. 2: claude may reach the broker (Happier MCP).
+const policyVersion = 2
+
+// updatePolicy applies the current policy to a running sandbox created with an older one.
+func updatePolicy(s *sandboxSpec, bc *BrokerConfig) error {
+	reg, err := loadRegistry()
+	if err != nil || reg.Sandboxes[s.name] == nil || reg.Sandboxes[s.name].PolicyVersion >= policyVersion {
+		return err
+	}
+	_, port, _ := net.SplitHostPort(bc.Listen)
+	tmp, err := os.CreateTemp("", "keel-policy-*.yaml")
+	if err != nil {
+		return err
+	}
+	defer os.Remove(tmp.Name())
+	tmp.WriteString(s.policy(port))
+	tmp.Close()
+	prog.Step("updating the sandbox's network policy")
+	if err := openshellStep("policy", "set", "--policy", tmp.Name(), "--wait", s.name); err != nil {
+		return err
+	}
+	reg.Sandboxes[s.name].PolicyVersion = policyVersion
+	return saveRegistry(reg)
 }
 
 func (s *sandboxSpec) driverConfig() string {
@@ -537,6 +564,7 @@ func ensureSandbox(project, profile string, recreate bool) (string, error) {
 	if err != nil {
 		return "", err
 	}
+	lockSandbox(s.name)
 	reg, _ := loadRegistry()
 	prog.Quick("looking up the sandbox")
 	phase := sandboxPhase(s.name)
@@ -568,7 +596,14 @@ func ensureSandbox(project, profile string, recreate bool) (string, error) {
 			return "", err
 		}
 	}
-	return s.name, waitReady(s.name, 3*time.Minute)
+	if err := waitReady(s.name, 3*time.Minute); err != nil {
+		return "", err
+	}
+	if err := updatePolicy(s, bc); err != nil {
+		// Not fatal: only Happier's MCP tools need the new policy.
+		prog.Log("warning: could not update the sandbox's network policy (%v); keel start --recreate applies it", err)
+	}
+	return s.name, nil
 }
 
 // takeAccount removes --account <name> from the arguments.
@@ -624,9 +659,20 @@ func sessionLogin(name string) (*sessionAccount, error) {
 // account. The login is the account's OpenShell provider: the sandbox only gets a placeholder,
 // which the OpenShell proxy swaps for the token on requests to Anthropic.
 func execIn(name, dir string, acct *sessionAccount, command []string) error {
-	bin, err := exec.LookPath("openshell")
+	bin, argv, err := execArgv(name, dir, acct, command)
 	if err != nil {
 		return err
+	}
+	return syscall.Exec(bin, argv, os.Environ())
+}
+
+// execArgv prepares the sandbox for a command (login attached) and returns the openshell
+// command line that runs it. It releases the sandbox lock taken by ensureSandbox.
+func execArgv(name, dir string, acct *sessionAccount, command []string) (string, []string, error) {
+	defer unlockSandbox()
+	bin, err := exec.LookPath("openshell")
+	if err != nil {
+		return "", nil, err
 	}
 	// Earlier Keel versions handed the token in as a file in the agent home.
 	if old, _ := filepath.Glob(filepath.Join(homesRoot(), name, ".keel", "token-*")); len(old) > 0 {
@@ -637,14 +683,41 @@ func execIn(name, dir string, acct *sessionAccount, command []string) error {
 	argv := []string{"openshell", "sandbox", "exec", "--name", name, "--workdir", dir}
 	if acct != nil {
 		if err := useAccount(name, acct); err != nil {
-			return err
+			return "", nil, err
 		}
 		argv = append(argv, "--env", "KEEL_ACCOUNT="+acct.name)
 	}
 	prog.Done("%s ready", name)
 	argv = append(argv, "--")
-	argv = append(argv, command...)
-	return syscall.Exec(bin, argv, os.Environ())
+	return bin, append(argv, command...), nil
+}
+
+var sandboxLockFile *os.File
+
+// lockSandbox serialises starting a sandbox and attaching its login: programs such as
+// Happier start several Claude processes at once, and one must not run Claude while
+// another is still attaching the login. execArgv releases the lock.
+func lockSandbox(name string) {
+	dir := filepath.Join(home(), ".local", "state", "keel", "locks")
+	if os.MkdirAll(dir, 0o700) != nil {
+		return
+	}
+	f, err := os.OpenFile(filepath.Join(dir, name+".lock"), os.O_CREATE|os.O_RDWR, 0o600)
+	if err != nil {
+		return
+	}
+	if syscall.Flock(int(f.Fd()), syscall.LOCK_EX|syscall.LOCK_NB) != nil {
+		prog.Step("waiting for another start of this sandbox")
+		syscall.Flock(int(f.Fd()), syscall.LOCK_EX)
+	}
+	sandboxLockFile = f
+}
+
+func unlockSandbox() {
+	if sandboxLockFile != nil {
+		sandboxLockFile.Close()
+		sandboxLockFile = nil
+	}
 }
 
 func createSandbox(s *sandboxSpec, bc *BrokerConfig) error {

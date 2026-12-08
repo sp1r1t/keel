@@ -1,7 +1,7 @@
 ---
 title: Files and folders
 summary: Every file Keel reads or writes, what it holds, and who may change it
-order: 11
+order: 12
 commands: [keel init, keel broker init, keel account add]
 related: [install, budget, broker, accounts, agent-homes]
 ---

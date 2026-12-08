@@ -44,7 +44,7 @@ See [sessions](sessions.md).
 
 ## Budget
 
-- `keel budget status <session>`: usage, limit, grants and running subagents of one session, plus its tokens (input, output, cache read, cache write) for the whole session and for the current window.
+- `keel budget status <session>`: usage, limit, grants and running subagents of one session, plus its tokens (input split into cache read, cache write and uncached, and output) for the whole session and for the current window.
 - `{{grant}} <session> <percent>`: give a session more percentage points for one window.
 - `{{set}} <session> <percent>`: fix a session's limit at exactly that value, replacing its kind's limit and grants, until revoked. `0` stops the session at its next tool call.
 - `{{revoke}} <session>`: remove a session's grants and fixed limit; its kind's limit applies again.

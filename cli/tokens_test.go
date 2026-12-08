@@ -32,7 +32,7 @@ func TestSessionTokens(t *testing.T) {
 	if want := (Tokens{In: 4, Out: 9, CacheRead: 6100, CacheWrite: 200}); window != want {
 		t.Errorf("window = %+v, want %+v", window, want)
 	}
-	if got := (Tokens{In: 1234, Out: 999, CacheRead: 40.1e6, CacheWrite: 2.3e6}).String(); got != "in 1k, out 999, cache read 40.1M, cache write 2.3M" {
+	if got := (Tokens{In: 1234, Out: 999, CacheRead: 40.1e6, CacheWrite: 2.3e6}).String(); got != "input 42.4M (cache read 40.1M, cache write 2.3M, uncached 1k), output 999" {
 		t.Errorf("String() = %q", got)
 	}
 }

@@ -323,8 +323,10 @@ func (t *Tokens) add(e Entry) {
 }
 
 func (t Tokens) String() string {
-	return fmt.Sprintf("in %s, out %s, cache read %s, cache write %s",
-		fmtTokens(t.In), fmtTokens(t.Out), fmtTokens(t.CacheRead), fmtTokens(t.CacheWrite))
+	// input_tokens only counts what follows the last cache breakpoint, so the
+	// real input is the sum of all three parts.
+	return fmt.Sprintf("input %s (cache read %s, cache write %s, uncached %s), output %s",
+		fmtTokens(t.In+t.CacheRead+t.CacheWrite), fmtTokens(t.CacheRead), fmtTokens(t.CacheWrite), fmtTokens(t.In), fmtTokens(t.Out))
 }
 
 func fmtTokens(n float64) string {

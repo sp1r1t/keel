@@ -43,3 +43,19 @@ func TestEveryPageRenders(t *testing.T) {
 		}
 	}
 }
+
+func TestFit(t *testing.T) {
+	for _, c := range []struct {
+		in    string
+		width int
+		want  string
+	}{
+		{"⠋ attaching the login", 30, "⠋ attaching the login"},
+		{"⠋ attaching the login", 10, "⠋ attachi…"},
+		{"⠋ attaching", 11, "⠋ attaching"},
+	} {
+		if got := fit(c.in, c.width); got != c.want {
+			t.Errorf("fit(%q, %d) = %q, want %q", c.in, c.width, got, c.want)
+		}
+	}
+}

@@ -4,7 +4,9 @@ import (
 	"fmt"
 	"os"
 	"sync"
+	"syscall"
 	"time"
+	"unsafe"
 )
 
 // progress shows what keel start is waiting for. On a terminal it is one status line on
@@ -108,11 +110,11 @@ func (p *progress) draw(i int) {
 	if !p.tty || p.step == "" {
 		return
 	}
-	line := fmt.Sprintf("%c %s  %s", spinner[i%len(spinner)], p.step, round(time.Since(p.since)))
-	if total := time.Since(p.start); total-time.Since(p.since) > time.Second {
-		line += fmt.Sprintf(", %s in total", round(total))
-	}
-	fmt.Fprintf(os.Stderr, "\r\033[K\033[2m%s\033[0m", line)
+	// The time comes first, so cutting a long line never hides it.
+	line := fmt.Sprintf("%c %5s  %s", spinner[i%len(spinner)], round(time.Since(p.start)), p.step)
+	// A line wider than the terminal wraps, and \r only returns to the start of its
+	// last row, so every redraw would leave a row behind: cut it to fit.
+	fmt.Fprintf(os.Stderr, "\r\033[K\033[2m%s\033[0m", fit(line, termWidth(os.Stderr)-1))
 	p.drawn = true
 }
 
@@ -128,4 +130,22 @@ func round(d time.Duration) string {
 		return fmt.Sprintf("%.1fs", d.Seconds())
 	}
 	return d.Round(time.Second).String()
+}
+
+// termWidth returns the terminal's width in columns, or 80 if it cannot be read.
+func termWidth(f *os.File) int {
+	var ws struct{ Row, Col, X, Y uint16 }
+	if _, _, e := syscall.Syscall(syscall.SYS_IOCTL, f.Fd(), uintptr(syscall.TIOCGWINSZ), uintptr(unsafe.Pointer(&ws))); e != 0 || ws.Col == 0 {
+		return 80
+	}
+	return int(ws.Col)
+}
+
+// fit shortens s to at most width characters, ending in … when cut.
+func fit(s string, width int) string {
+	r := []rune(s)
+	if width < 2 || len(r) <= width {
+		return s
+	}
+	return string(r[:width-1]) + "…"
 }

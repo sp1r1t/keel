@@ -106,7 +106,7 @@ func useAccount(sandbox string, acct *sessionAccount) error {
 			return err
 		}
 	}
-	prog.Quick("%s: checking the login", sandbox)
+	prog.Quick("checking the login")
 	have, err := attachedKeelProviders(sandbox)
 	if err != nil {
 		return err
@@ -117,15 +117,15 @@ func useAccount(sandbox string, acct *sessionAccount) error {
 			attached = true
 			continue
 		}
-		prog.Log("switching %s from account %s to %s; sessions still running there with %s lose their login",
-			sandbox, strings.TrimPrefix(p, "keel-"), acct.name, strings.TrimPrefix(p, "keel-"))
-		prog.Step("%s: removing the login of account %s (OpenShell applies it within about 10 s)", sandbox, strings.TrimPrefix(p, "keel-"))
+		prog.Log("switching from account %s to %s; sessions still running in %s with %s lose their login",
+			strings.TrimPrefix(p, "keel-"), acct.name, sandbox, strings.TrimPrefix(p, "keel-"))
+		prog.Step("removing login %s (takes up to 10 s)", strings.TrimPrefix(p, "keel-"))
 		if out, err := openshellQuiet("sandbox", "provider", "detach", sandbox, p, "--wait", "--timeout", "60"); err != nil {
 			return fmt.Errorf("detaching %s: %v: %s", p, err, strings.TrimSpace(string(out)))
 		}
 	}
 	if !attached {
-		prog.Step("%s: attaching the login of account %s (OpenShell applies it within about 10 s)", sandbox, acct.name)
+		prog.Step("attaching login %s (takes up to 10 s)", acct.name)
 		if out, err := openshellQuiet("sandbox", "provider", "attach", sandbox, want, "--wait", "--timeout", "60"); err != nil {
 			return fmt.Errorf("attaching %s: %v: %s", want, err, strings.TrimSpace(string(out)))
 		}

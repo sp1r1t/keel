@@ -409,7 +409,7 @@ func openshellStep(args ...string) error {
 // openshellWatching runs an openshell command that creates or starts a sandbox and,
 // while it runs, shows the sandbox's phase on the status line.
 func openshellWatching(name, step string, args ...string) error {
-	prog.Step("%s: %s", name, step)
+	prog.Step("%s", step)
 	done := make(chan error, 1)
 	go func() { done <- openshellStep(args...) }()
 	t := time.NewTicker(time.Second)
@@ -420,7 +420,7 @@ func openshellWatching(name, step string, args ...string) error {
 			return err
 		case <-t.C:
 			if what := phaseSteps[sandboxPhase(name)]; what != "" {
-				prog.Step("%s: %s, %s", name, step, what)
+				prog.Step("%s", what)
 			}
 		}
 	}
@@ -428,9 +428,9 @@ func openshellWatching(name, step string, args ...string) error {
 
 // phaseSteps says in words what OpenShell is doing in a sandbox phase.
 var phaseSteps = map[string]string{
-	"Deleting":     "removing the old one",
-	"Provisioning": "the driver is creating the containers",
-	"Starting":     "starting the container and OpenShell's supervisor in it",
+	"Deleting":     "deleting the old sandbox",
+	"Provisioning": "creating the containers",
+	"Starting":     "starting the container",
 	"Stopping":     "waiting for it to stop",
 }
 
@@ -447,7 +447,7 @@ func waitReady(name string, timeout time.Duration) error {
 			if what == "" {
 				what = "phase " + ph
 			}
-			prog.Step("%s: %s", name, what)
+			prog.Step("%s", what)
 		}
 		time.Sleep(time.Second)
 	}
@@ -538,13 +538,13 @@ func ensureSandbox(project, profile string, recreate bool) (string, error) {
 		return "", err
 	}
 	reg, _ := loadRegistry()
-	prog.Quick("looking up %s", s.name)
+	prog.Quick("looking up the sandbox")
 	phase := sandboxPhase(s.name)
 	if phase != "" && (recreate || reg == nil || reg.Sandboxes[s.name] == nil) {
 		if !recreate {
 			prog.Log("%s has no broker registration; creating it again", s.name)
 		}
-		prog.Step("deleting %s", s.name)
+		prog.Step("deleting the old sandbox")
 		if err := openshellStep("sandbox", "delete", s.name); err != nil {
 			return "", err
 		}
@@ -563,7 +563,7 @@ func ensureSandbox(project, profile string, recreate bool) (string, error) {
 		}
 	case "Stopped", "Suspended":
 		verb := map[string]string{"Stopped": "start", "Suspended": "resume"}[phase]
-		step := map[string]string{"Stopped": "starting the stopped sandbox", "Suspended": "resuming the suspended sandbox"}[phase]
+		step := map[string]string{"Stopped": "starting the sandbox", "Suspended": "resuming the sandbox"}[phase]
 		if err := openshellWatching(s.name, step, "sandbox", verb, s.name); err != nil {
 			return "", err
 		}
@@ -675,7 +675,6 @@ func createSandbox(s *sandboxSpec, bc *BrokerConfig) error {
 		args = append(args, "--env", e)
 	}
 	args = append(args, "--", "sleep", "infinity")
-	prog.Log("creating %s (%s driver, profile %s); the first start in a folder takes longest", s.name, s.driver, s.profile)
 	if err := openshellWatching(s.name, "creating the sandbox", args...); err != nil {
 		brokerRemove([]string{s.name})
 		return err

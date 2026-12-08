@@ -1,6 +1,7 @@
 package main
 
 import (
+	"bytes"
 	"encoding/json"
 	"io"
 	"net/http"
@@ -107,7 +108,9 @@ func TestMCPProxy(t *testing.T) {
 
 	send := func(token, body string) (int, string) {
 		req, _ := http.NewRequest("POST", broker.URL+"/v1/mcp/"+route, strings.NewReader(body))
-		req.Header.Set("Authorization", "Bearer "+token)
+		if token != "" {
+			req.Header.Set("Authorization", "Bearer "+token)
+		}
 		req.Header.Set("Content-Type", "application/json")
 		resp, err := http.DefaultClient.Do(req)
 		if err != nil {
@@ -122,6 +125,14 @@ func TestMCPProxy(t *testing.T) {
 	}
 	if code, _ := send("nope", `{"jsonrpc":"2.0","id":1,"method":"initialize"}`); code != http.StatusForbidden {
 		t.Errorf("unknown token: status %d, want 403", code)
+	}
+	// Without a token (Cursor), the route alone identifies the sandbox; the filter still applies.
+	if _, body := send("", `{"jsonrpc":"2.0","id":3,"method":"tools/call","params":{"name":"action_execute"}}`); !strings.Contains(body, "not available in a sandbox") {
+		t.Errorf("tokenless action_execute not refused: %s", body)
+	}
+	req, _ := http.NewRequest("POST", broker.URL+"/v1/mcp/0123456789abcdef0123456789abcdef", strings.NewReader(`{"jsonrpc":"2.0","id":1,"method":"ping"}`))
+	if resp, err := http.DefaultClient.Do(req); err != nil || resp.StatusCode != http.StatusNotFound {
+		t.Errorf("unknown route without token: %v %v", resp, err)
 	}
 	if _, body := send("tok1", `{"jsonrpc":"2.0","id":1,"method":"initialize"}`); strings.Contains(body, "resources") || !strings.Contains(body, `"tools"`) {
 		t.Errorf("initialize: %s", body)
@@ -191,5 +202,67 @@ func TestMirrorTranscripts(t *testing.T) {
 	mirrorTranscripts(src, dst)
 	if b, _ := os.ReadFile(filepath.Join(dst, "-home-u-p", "s1.jsonl")); strings.Contains(string(b), "SECRET") {
 		t.Error("the mirror followed a swapped-in link")
+	}
+}
+
+func TestRewriteACP(t *testing.T) {
+	in := `{"jsonrpc":"2.0","id":1,"method":"initialize","params":{"protocolVersion":1}}
+{"jsonrpc":"2.0","id":12345678901234,"method":"session/new","params":{"cwd":"/p","mcpServers":[{"name":"happier","command":"/h/node","args":["bridge.mjs","--url","http://127.0.0.1:41000/"],"env":[]},{"name":"other","command":"/usr/bin/x","args":[],"env":[]}]}}
+{"jsonrpc":"2.0","id":3,"method":"session/prompt","params":{"prompt":[{"type":"text","text":"mention \"mcpServers\" here"}]}}
+`
+	in += `{"jsonrpc":"2.0","id":2,"method":"authenticate","params":{"methodId":"cursor_login"}}
+`
+	var routed []string
+	var out, replies bytes.Buffer
+	err := rewriteACP(strings.NewReader(in), &out, &lineWriter{w: &replies}, func(target string) (string, error) {
+		routed = append(routed, target)
+		return "http://broker/v1/mcp/r1", nil
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	lines := strings.Split(strings.TrimSuffix(out.String(), "\n"), "\n")
+	if len(lines) != 3 {
+		t.Fatalf("lines: %q", out.String())
+	}
+	if lines[0] != strings.Split(in, "\n")[0] || lines[2] != strings.Split(in, "\n")[2] {
+		t.Errorf("other messages changed:\n%s", out.String())
+	}
+	var m struct {
+		ID     json.Number `json:"id"`
+		Params struct {
+			Cwd        string           `json:"cwd"`
+			MCPServers []map[string]any `json:"mcpServers"`
+		} `json:"params"`
+	}
+	if err := json.Unmarshal([]byte(lines[1]), &m); err != nil {
+		t.Fatal(err)
+	}
+	if m.ID != "12345678901234" || m.Params.Cwd != "/p" {
+		t.Errorf("session/new changed: %s", lines[1])
+	}
+	if len(m.Params.MCPServers) != 1 || m.Params.MCPServers[0]["type"] != "http" || m.Params.MCPServers[0]["url"] != "http://broker/v1/mcp/r1" {
+		t.Errorf("mcpServers: %s", lines[1])
+	}
+	if replies.String() != `{"id":2,"jsonrpc":"2.0","result":{}}`+"\n" {
+		t.Errorf("authenticate answered %q", replies.String())
+	}
+	if strings.Join(routed, ",") != "http://127.0.0.1:41000/" {
+		t.Errorf("routed %q", routed)
+	}
+}
+
+func TestCursorConfig(t *testing.T) {
+	dir := t.TempDir()
+	os.WriteFile(filepath.Join(dir, "cli-config.json"), []byte(`{"version":1,"network":{"other":2}}`), 0o600)
+	if err := cursorConfig(dir); err != nil {
+		t.Fatal(err)
+	}
+	b, _ := os.ReadFile(filepath.Join(dir, "cli-config.json"))
+	var cfg map[string]any
+	json.Unmarshal(b, &cfg)
+	n, _ := cfg["network"].(map[string]any)
+	if n["useHttp1ForAgent"] != true || n["other"] != 2.0 || cfg["version"] != 1.0 {
+		t.Errorf("config %s", b)
 	}
 }

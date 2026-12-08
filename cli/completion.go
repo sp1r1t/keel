@@ -155,7 +155,7 @@ _keel() {
           _arguments '(- *)'{-h,--help}'[show help]' '1:shell:(zsh bash)' && ret=0
           ;;
         agent)
-          _arguments '(- *)'{-h,--help}'[show help]' '1:agent:((claude\:"Claude Code in the folder'"'"'s sandbox"))' && ret=0
+          _arguments '(- *)'{-h,--help}'[show help]' '1:agent:((claude\:"Claude Code in the folder'"'"'s sandbox" cursor\:"Cursor CLI in the folder'"'"'s sandbox"))' && ret=0
           ;;
         broker)
           _arguments -C \
@@ -255,7 +255,7 @@ _keel() {
     return
   fi
   case ${COMP_WORDS[1]} in
-    agent) [[ $COMP_CWORD == 2 ]] && COMPREPLY=($(compgen -W "claude --help" -- "$cur")) ;;
+    agent) [[ $COMP_CWORD == 2 ]] && COMPREPLY=($(compgen -W "claude cursor --help" -- "$cur")) ;;
     login) COMPREPLY=($(compgen -W "$(keel account names 2>/dev/null)" -- "$cur")) ;;
     account)
       if [[ $COMP_CWORD == 2 ]]; then

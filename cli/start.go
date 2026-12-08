@@ -182,6 +182,7 @@ type sandboxSpec struct {
 	name, project, profile, driver, image string
 	mounts                                []mountSpec
 	writable                              []string
+	readable                              []string // host folders outside the system dirs the agent may read
 	warnings                              []string
 }
 
@@ -307,6 +308,12 @@ func describeSandbox(project, profile string) (*sandboxSpec, error) {
 		return nil, errors.New("no agent home yet: run keel init first")
 	}
 	s.mounts = append(s.mounts, mountSpec{Source: sharedHome(), Target: "/etc/claude-code", RO: true})
+	// The Cursor CLI, at the same path, for keel agent cursor. Read-only: Cursor cannot
+	// update itself from inside, and the agent cannot change the program the host runs.
+	if info, err := os.Stat(cursorInstallDir()); err == nil && info.IsDir() {
+		s.mounts = append(s.mounts, mountSpec{Source: cursorInstallDir(), Target: cursorInstallDir(), RO: true})
+		s.readable = append(s.readable, cursorInstallDir())
+	}
 	return s, nil
 }
 
@@ -323,17 +330,21 @@ func sandboxName(project, profile string) string {
 
 func (s *sandboxSpec) agentHome() string { return filepath.Join(homesRoot(), s.name) }
 
+func yamlString(s string) string {
+	b, _ := json.Marshal(s)
+	return string(b)
+}
+
 func yamlList(items []string) string {
 	q := make([]string, len(items))
 	for i, it := range items {
-		b, _ := json.Marshal(it)
-		q[i] = string(b)
+		q[i] = yamlString(it)
 	}
 	return "[" + strings.Join(q, ", ") + "]"
 }
 
 func (s *sandboxSpec) policy(brokerPort string) string {
-	ro := []string{"/usr", "/lib", "/lib64", "/bin", "/etc", "/proc", "/dev/urandom", "/var/log"}
+	ro := append([]string{"/usr", "/lib", "/lib64", "/bin", "/etc", "/proc", "/dev/urandom", "/var/log"}, s.readable...)
 	rw := append([]string{"/sandbox", "/tmp", "/dev/null"}, s.writable...)
 	return fmt.Sprintf(`version: 1
 filesystem_policy:
@@ -356,12 +367,14 @@ network_policies:
     binaries:
       - { path: /usr/local/bin/host }
       - { path: /usr/bin/claude }
-`, yamlList(ro), yamlList(rw), brokerPort)
+      - { path: %s }
+`, yamlList(ro), yamlList(rw), brokerPort, yamlString(cursorNodeGlob()))
 }
 
 // policyVersion goes up whenever policy() changes, so sandboxes created earlier get
 // the new policy on their next start. 2: claude may reach the broker (Happier MCP).
-const policyVersion = 2
+// 3: Cursor's node may reach the broker; the Cursor CLI folder is readable.
+const policyVersion = 3
 
 // updatePolicy applies the current policy to a running sandbox created with an older one.
 func updatePolicy(s *sandboxSpec, bc *BrokerConfig) error {
@@ -370,6 +383,15 @@ func updatePolicy(s *sandboxSpec, bc *BrokerConfig) error {
 		return err
 	}
 	_, port, _ := net.SplitHostPort(bc.Listen)
+	// Folders mounted only since the sandbox was created are not there: leave them out,
+	// a policy naming a missing path would not load.
+	var readable []string
+	for _, p := range s.readable {
+		if sandboxHasMount(reg.Sandboxes[s.name], p) {
+			readable = append(readable, p)
+		}
+	}
+	s.readable = readable
 	tmp, err := os.CreateTemp("", "keel-policy-*.yaml")
 	if err != nil {
 		return err
@@ -383,6 +405,19 @@ func updatePolicy(s *sandboxSpec, bc *BrokerConfig) error {
 	}
 	reg.Sandboxes[s.name].PolicyVersion = policyVersion
 	return saveRegistry(reg)
+}
+
+// sandboxHasMount reports whether a host folder was mounted when the sandbox was created.
+func sandboxHasMount(sb *Sandbox, path string) bool {
+	if sb == nil {
+		return false
+	}
+	for _, m := range sb.Mounts {
+		if m.Path == path {
+			return true
+		}
+	}
+	return false
 }
 
 func (s *sandboxSpec) driverConfig() string {
@@ -659,7 +694,7 @@ func sessionLogin(name string) (*sessionAccount, error) {
 // account. The login is the account's OpenShell provider: the sandbox only gets a placeholder,
 // which the OpenShell proxy swaps for the token on requests to Anthropic.
 func execIn(name, dir string, acct *sessionAccount, command []string) error {
-	bin, argv, err := execArgv(name, dir, acct, command)
+	bin, argv, err := execArgv(name, dir, acct, nil, command)
 	if err != nil {
 		return err
 	}
@@ -668,7 +703,7 @@ func execIn(name, dir string, acct *sessionAccount, command []string) error {
 
 // execArgv prepares the sandbox for a command (login attached) and returns the openshell
 // command line that runs it. It releases the sandbox lock taken by ensureSandbox.
-func execArgv(name, dir string, acct *sessionAccount, command []string) (string, []string, error) {
+func execArgv(name, dir string, acct *sessionAccount, env, command []string) (string, []string, error) {
 	defer unlockSandbox()
 	bin, err := exec.LookPath("openshell")
 	if err != nil {
@@ -686,6 +721,9 @@ func execArgv(name, dir string, acct *sessionAccount, command []string) (string,
 			return "", nil, err
 		}
 		argv = append(argv, "--env", "KEEL_ACCOUNT="+acct.name)
+	}
+	for _, e := range env {
+		argv = append(argv, "--env", e)
 	}
 	prog.Done("%s ready", name)
 	argv = append(argv, "--")

@@ -202,15 +202,25 @@ func rpcError(id json.RawMessage, msg string) []byte {
 var mcpForwardHeaders = []string{"Content-Type", "Accept", "Mcp-Session-Id", "Mcp-Protocol-Version", "Last-Event-Id"}
 
 func handleMCP(w http.ResponseWriter, req *http.Request) {
-	name, _, err := caller(req)
-	if err != nil {
-		http.Error(w, err.Error(), http.StatusForbidden)
-		return
-	}
 	route, err := loadMCPRoute(req.PathValue("route"))
-	if err != nil || route.Sandbox != name {
+	if err != nil {
 		http.Error(w, "keel: unknown MCP route for this sandbox", http.StatusNotFound)
 		return
+	}
+	// Claude sends the sandbox's token, and then the route must belong to that sandbox.
+	// Cursor cannot put the token into the header (it does not expand variables there),
+	// so without a token the route ID alone identifies the sandbox: it is random, made
+	// for one session and given only to that sandbox.
+	name := route.Sandbox
+	if req.Header.Get("Authorization") != "" {
+		if name, _, err = caller(req); err != nil {
+			http.Error(w, err.Error(), http.StatusForbidden)
+			return
+		}
+		if route.Sandbox != name {
+			http.Error(w, "keel: unknown MCP route for this sandbox", http.StatusNotFound)
+			return
+		}
 	}
 	c, err := loadBrokerConfig()
 	if err != nil {

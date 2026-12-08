@@ -1,9 +1,12 @@
 package main
 
 import (
+	"encoding/json"
+	"errors"
 	"fmt"
 	"os"
 	"os/exec"
+	"path/filepath"
 	"strings"
 )
 
@@ -45,15 +48,19 @@ func ensureClaudeProfile() error {
 	if _, err := openshellQuiet("profile", "describe", claudeProfileID); err == nil {
 		return nil
 	}
-	f, err := os.CreateTemp("", "keel-claude-*.yaml")
+	return importProfile(claudeProfileID, claudeProfile)
+}
+
+func importProfile(id, yaml string) error {
+	f, err := os.CreateTemp("", "keel-profile-*.yaml")
 	if err != nil {
 		return err
 	}
 	defer os.Remove(f.Name())
-	f.WriteString(claudeProfile)
+	f.WriteString(yaml)
 	f.Close()
 	if out, err := openshellQuiet("profile", "import", "-f", f.Name()); err != nil {
-		return fmt.Errorf("importing the OpenShell profile %s: %v: %s", claudeProfileID, err, strings.TrimSpace(string(out)))
+		return fmt.Errorf("importing the OpenShell profile %s: %v: %s", id, err, strings.TrimSpace(string(out)))
 	}
 	return nil
 }
@@ -90,7 +97,8 @@ func attachedKeelProviders(sandbox string) ([]string, error) {
 	}
 	var names []string
 	for _, line := range strings.Split(string(out), "\n") {
-		if f := strings.Fields(line); len(f) > 0 && strings.HasPrefix(f[0], "keel-") {
+		// keel-agent-* are the logins of other agents (Cursor), which stay attached.
+		if f := strings.Fields(line); len(f) > 0 && strings.HasPrefix(f[0], "keel-") && !strings.HasPrefix(f[0], "keel-agent-") {
 			names = append(names, f[0])
 		}
 	}
@@ -129,6 +137,108 @@ func useAccount(sandbox string, acct *sessionAccount) error {
 		if out, err := openshellQuiet("sandbox", "provider", "attach", sandbox, want, "--wait", "--timeout", "60"); err != nil {
 			return fmt.Errorf("attaching %s: %v: %s", want, err, strings.TrimSpace(string(out)))
 		}
+	}
+	return nil
+}
+
+// ---- Cursor ----
+
+// The Cursor login reaches sandboxes the same way: the provider keel-agent-cursor holds the
+// access token of the host's Cursor login, the sandbox sees a placeholder in
+// CURSOR_AUTH_TOKEN, and the proxy puts the token into requests of Cursor's node binary
+// to Cursor's hosts.
+
+const cursorProfileID = "keel-cursor"
+const cursorProviderName = "keel-agent-cursor"
+
+func cursorInstallDir() string { return filepath.Join(home(), ".local", "share", "cursor-agent") }
+
+func cursorProfile() string {
+	return `# Keel: the Cursor CLI login (access token of the host's cursor-agent login).
+id: keel-cursor
+display_name: Cursor CLI login (Keel)
+description: Cursor CLI access token
+category: agent
+inference_capable: false
+credentials:
+  - name: auth_token
+    description: Cursor access token
+    env_vars: [CURSOR_AUTH_TOKEN]
+    required: true
+    auth_style: bearer
+    header_name: authorization
+endpoints:
+  - { host: api2.cursor.sh, port: 443, protocol: rest, access: read-write, enforcement: enforce }
+  - { host: api3.cursor.sh, port: 443, protocol: rest, access: read-write, enforcement: enforce }
+  - { host: repo42.cursor.sh, port: 443, protocol: rest, access: read-write, enforcement: enforce }
+  - { host: api.cursor.com, port: 443, protocol: rest, access: read-write, enforcement: enforce }
+  - { host: cursor.com, port: 443, protocol: rest, access: read-write, enforcement: enforce }
+  - { host: www.cursor.com, port: 443, protocol: rest, access: read-write, enforcement: enforce }
+binaries: [` + yamlString(cursorNodeGlob()) + "]\n"
+}
+
+// cursorNodeGlob matches the node binary of every installed Cursor CLI version, so the
+// policy still fits after Cursor updates itself.
+func cursorNodeGlob() string { return filepath.Join(cursorInstallDir(), "versions", "*", "node") }
+
+// cursorToken reads the access token of the host's Cursor login.
+func cursorToken() (string, error) {
+	dir := os.Getenv("CURSOR_CONFIG_DIR")
+	if dir == "" {
+		dir = filepath.Join(home(), ".config", "cursor")
+	}
+	b, err := os.ReadFile(filepath.Join(dir, "auth.json"))
+	if err != nil {
+		return "", fmt.Errorf("no Cursor login on this machine (run cursor-agent login): %w", err)
+	}
+	var a struct {
+		AccessToken string `json:"accessToken"`
+	}
+	if err := json.Unmarshal(b, &a); err != nil || a.AccessToken == "" {
+		return "", errors.New("the Cursor login has no access token (run cursor-agent login)")
+	}
+	return a.AccessToken, nil
+}
+
+// useCursorLogin stores the host's Cursor login in the provider, updating it when the
+// host's login has changed, and attaches it to the sandbox.
+func useCursorLogin(sandbox string) error {
+	token, err := cursorToken()
+	if err != nil {
+		return err
+	}
+	stamp := filepath.Join(home(), ".local", "state", "keel", "cursor-login.sha256")
+	if old, _ := os.ReadFile(stamp); string(old) != tokenHash(token) {
+		if _, err := openshellQuiet("profile", "describe", cursorProfileID); err != nil {
+			if err := importProfile(cursorProfileID, cursorProfile()); err != nil {
+				return err
+			}
+		}
+		args := []string{"provider", "create", "--name", cursorProviderName, "--type", cursorProfileID, "--credential", "CURSOR_AUTH_TOKEN"}
+		if _, err := openshellQuiet("provider", "get", cursorProviderName); err == nil {
+			args = []string{"provider", "update", cursorProviderName, "--credential", "CURSOR_AUTH_TOKEN"}
+		}
+		cmd := exec.Command("openshell", args...)
+		cmd.Env = append(os.Environ(), "CURSOR_AUTH_TOKEN="+token)
+		if out, err := cmd.CombinedOutput(); err != nil {
+			return fmt.Errorf("storing the Cursor login in OpenShell provider %s: %v: %s", cursorProviderName, err, strings.TrimSpace(string(out)))
+		}
+		os.MkdirAll(filepath.Dir(stamp), 0o700)
+		os.WriteFile(stamp, []byte(tokenHash(token)), 0o600)
+	}
+	prog.Quick("checking the Cursor login")
+	out, err := openshellQuiet("sandbox", "provider", "list", sandbox)
+	if err != nil {
+		return fmt.Errorf("listing the providers of %s: %v: %s", sandbox, err, strings.TrimSpace(string(out)))
+	}
+	for _, line := range strings.Split(string(out), "\n") {
+		if f := strings.Fields(line); len(f) > 0 && f[0] == cursorProviderName {
+			return nil
+		}
+	}
+	prog.Step("attaching the Cursor login (takes up to 10 s)")
+	if out, err := openshellQuiet("sandbox", "provider", "attach", sandbox, cursorProviderName, "--wait", "--timeout", "60"); err != nil {
+		return fmt.Errorf("attaching %s: %v: %s", cursorProviderName, err, strings.TrimSpace(string(out)))
 	}
 	return nil
 }

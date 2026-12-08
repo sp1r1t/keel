@@ -1,14 +1,18 @@
 package main
 
-// keel agent claude runs Claude Code in the folder's sandbox, for programs that start
-// Claude themselves, such as Happier (HAPPIER_CLAUDE_PATH=~/.local/bin/keel-claude).
-// It takes Claude's own arguments, removes those that point at the host, and runs Claude
+// keel agent claude and keel agent cursor run an agent in the folder's sandbox, for
+// programs that start the agent themselves, such as Happier
+// (HAPPIER_CLAUDE_PATH=~/.local/bin/keel-claude, HAPPIER_CURSOR_PATH=~/.local/bin/keel-cursor).
+// They take the agent's own arguments, remove what points at the host, and run the agent
 // in the sandbox with stdin and stdout passed through.
 
 import (
+	"bufio"
+	"bytes"
 	"encoding/json"
 	"errors"
 	"fmt"
+	"io"
 	"net"
 	"os"
 	"os/exec"
@@ -16,15 +20,18 @@ import (
 	"path/filepath"
 	"regexp"
 	"strings"
+	"sync"
 	"syscall"
 	"time"
 )
 
-const agentHelp = `keel agent claude - run Claude Code in the folder's sandbox, for other programs
+const agentHelp = `keel agent - run an agent in the folder's sandbox, for other programs
 
 Usage:
   keel agent claude [claude arguments]
   keel-claude [claude arguments]        the same, through the keel-claude link
+  keel agent cursor [cursor-agent arguments]
+  keel-cursor [cursor-agent arguments]  the same, through the keel-cursor link
 
 Programs that start Claude Code themselves can start it through Keel instead. For
 Happier, set HAPPIER_CLAUDE_PATH=~/.local/bin/keel-claude, for example in a launch
@@ -43,8 +50,20 @@ What it does:
     CLAUDE_CONFIG_DIR (default ~/.claude) as hard links, so Happier can resume
     the session. Files already there are never replaced.
 
+Cursor (keel agent cursor; for Happier, HAPPIER_CURSOR_PATH=~/.local/bin/keel-cursor):
+  - runs the Cursor CLI installed on the host (~/.local/share/cursor-agent, mounted
+    read-only), so it cannot update itself in the sandbox: update it on the host;
+  - logs in with the host's Cursor login through the OpenShell provider
+    keel-agent-cursor: the sandbox only gets a placeholder, and the proxy adds the
+    token to requests to Cursor's servers. The login is updated when the host's changes;
+  - keeps Cursor's settings in the agent home (CURSOR_CONFIG_DIR), with HTTP/1 for
+    the agent connection, which the OpenShell proxy needs;
+  - rewrites the MCP servers Happier hands over in the ACP stream like for Claude;
+  - is not limited by the token budget, which counts Claude's sessions only.
+  Sandboxes created before Keel supported Cursor need keel start --recreate once.
+
 Environment:
-  KEEL_ACCOUNT        account to use (see keel accounts)
+  KEEL_ACCOUNT        account to use for Claude (see keel accounts)
   KEEL_PROFILE        broker profile of the sandbox (default android)
   KEEL_AGENT_LOG      append one line per call to this file (for debugging)
 `
@@ -54,17 +73,265 @@ func agentCommand(args []string) error {
 		fmt.Print(agentHelp)
 		return nil
 	}
-	if args[0] != "claude" {
-		return fmt.Errorf("unknown agent %q: only claude is supported (see keel agent --help)", args[0])
+	switch args[0] {
+	case "claude":
+		return agentClaude(args[1:])
+	case "cursor":
+		return agentCursor(args[1:])
 	}
-	return agentClaude(args[1:])
+	return fmt.Errorf("unknown agent %q: claude or cursor (see keel agent --help)", args[0])
 }
 
-func agentClaude(args []string) error {
+// agentProject is the current folder, which programs such as Happier set to the session's folder.
+func agentProject() (string, error) {
 	project, err := os.Getwd()
 	if err == nil {
 		project, err = filepath.EvalSymlinks(project)
 	}
+	return project, err
+}
+
+func agentProfile() string {
+	if p := os.Getenv("KEEL_PROFILE"); p != "" {
+		return p
+	}
+	return "android"
+}
+
+// mcpRouter returns a function that registers a broker route for a Happier MCP server
+// and returns the URL that reaches it from the sandbox.
+func mcpRouter(sb string) (func(string) (string, error), error) {
+	bc, err := loadBrokerConfig()
+	if err != nil {
+		return nil, err
+	}
+	_, port, _ := net.SplitHostPort(bc.Listen)
+	return func(target string) (string, error) {
+		id, err := addMCPRoute(sb, target)
+		if err != nil {
+			return "", err
+		}
+		return "http://host.openshell.internal:" + port + "/v1/mcp/" + id, nil
+	}, nil
+}
+
+func agentCursor(args []string) error {
+	project, err := agentProject()
+	if err != nil {
+		return err
+	}
+	bin, err := cursorBinary()
+	if err != nil {
+		return err
+	}
+	sb, err := ensureSandbox(project, agentProfile(), false)
+	if err != nil {
+		return err
+	}
+	reg, err := loadRegistry()
+	if err != nil {
+		unlockSandbox()
+		return err
+	}
+	if !sandboxHasMount(reg.Sandboxes[sb], cursorInstallDir()) {
+		unlockSandbox()
+		return fmt.Errorf("%s was created before Keel supported Cursor and has no Cursor CLI: run keel start --recreate in %s once (it ends sessions running in that sandbox)", sb, project)
+	}
+	if err := useCursorLogin(sb); err != nil {
+		unlockSandbox()
+		return err
+	}
+	config := filepath.Join(homesRoot(), sb, "cursor")
+	if err := cursorConfig(config); err != nil {
+		unlockSandbox()
+		return err
+	}
+	route, err := mcpRouter(sb)
+	if err != nil {
+		unlockSandbox()
+		return err
+	}
+	agentLog(project, "cursor", args, args)
+	shell, argv, err := execArgv(sb, project, nil, []string{"CURSOR_CONFIG_DIR=" + config}, append([]string{bin}, args...))
+	if err != nil {
+		return err
+	}
+	if isTerminal(os.Stdin) { // used by hand: no ACP stream to rewrite
+		return syscall.Exec(shell, argv, os.Environ())
+	}
+	out := &lineWriter{w: os.Stdout}
+	pr, pw := io.Pipe()
+	go func() {
+		pw.CloseWithError(rewriteACP(os.Stdin, pw, out, route))
+	}()
+	return runAgent(shell, argv, pr, out, nil)
+}
+
+// lineWriter writes whole lines only, so lines Keel writes itself never land inside a
+// line of the agent's output.
+type lineWriter struct {
+	mu  sync.Mutex
+	w   io.Writer
+	buf []byte
+}
+
+func (l *lineWriter) Write(p []byte) (int, error) {
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	l.buf = append(l.buf, p...)
+	if i := bytes.LastIndexByte(l.buf, '\n'); i >= 0 {
+		if _, err := l.w.Write(l.buf[:i+1]); err != nil {
+			return 0, err
+		}
+		l.buf = append(l.buf[:0], l.buf[i+1:]...)
+	}
+	return len(p), nil
+}
+
+func (l *lineWriter) Line(b []byte) {
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	l.w.Write(append(b, '\n'))
+}
+
+// cursorBinary finds the host's Cursor CLI, which must be the one installed in
+// ~/.local/share/cursor-agent: that folder is what the sandbox mounts.
+func cursorBinary() (string, error) {
+	versions := filepath.Join(cursorInstallDir(), "versions")
+	if p, err := exec.LookPath("cursor-agent"); err == nil {
+		if real, err := filepath.EvalSymlinks(p); err == nil && inside(real, versions) {
+			return real, nil
+		}
+	}
+	// The newest version folder (names start with the date).
+	entries, _ := os.ReadDir(versions)
+	for i := len(entries) - 1; i >= 0; i-- {
+		p := filepath.Join(versions, entries[i].Name(), "cursor-agent")
+		if info, err := os.Stat(p); err == nil && !info.IsDir() {
+			return p, nil
+		}
+	}
+	return "", fmt.Errorf("no Cursor CLI in %s (install it with curl https://cursor.com/install -fsS | bash)", tilde(cursorInstallDir()))
+}
+
+// cursorConfig makes Cursor's settings folder in the agent home and turns on HTTP/1 for
+// the agent connection: over HTTP/2 the OpenShell proxy, which adds the login, fails the
+// TLS handshake ("no application protocol").
+func cursorConfig(dir string) error {
+	if err := os.MkdirAll(dir, 0o700); err != nil {
+		return err
+	}
+	path := filepath.Join(dir, "cli-config.json")
+	cfg := map[string]any{}
+	if b, err := os.ReadFile(path); err == nil {
+		if json.Unmarshal(b, &cfg) != nil {
+			cfg = map[string]any{}
+		}
+	}
+	network, _ := cfg["network"].(map[string]any)
+	if network == nil {
+		network = map[string]any{}
+	}
+	if network["useHttp1ForAgent"] == true {
+		return nil
+	}
+	network["useHttp1ForAgent"] = true
+	cfg["network"] = network
+	b, err := json.MarshalIndent(cfg, "", "  ")
+	if err != nil {
+		return err
+	}
+	return os.WriteFile(path, b, 0o600)
+}
+
+// rewriteACP copies an ACP stream (one JSON-RPC message per line) from the calling
+// program to the agent and rewrites the MCP servers of new and loaded sessions: Happier's
+// own server goes through the broker, others are left out, since they would run on the host.
+//
+// It also answers authenticate itself: Cursor counts as logged in only when its stored
+// token is an unexpired JWT, which the sandbox's placeholder is not, so Cursor would start
+// a browser login. Its requests are logged in all the same, through the proxy.
+func rewriteACP(in io.Reader, out io.Writer, reply *lineWriter, route func(string) (string, error)) error {
+	r := bufio.NewReaderSize(in, 1<<20)
+	for {
+		line, err := r.ReadBytes('\n')
+		if len(line) > 0 {
+			if bytes.Contains(line, []byte(`"authenticate"`)) {
+				var m rpcMessage
+				if json.Unmarshal(line, &m) == nil && m.Method == "authenticate" && len(m.ID) > 0 {
+					b, _ := json.Marshal(map[string]any{"jsonrpc": "2.0", "id": m.ID, "result": map[string]any{}})
+					reply.Line(b)
+					line = nil
+				}
+			}
+			if bytes.Contains(line, []byte(`"mcpServers"`)) {
+				line = rewriteACPLine(line, route)
+			}
+			if _, werr := out.Write(line); werr != nil {
+				return werr
+			}
+		}
+		if err == io.EOF {
+			return nil
+		}
+		if err != nil {
+			return err
+		}
+	}
+}
+
+func rewriteACPLine(line []byte, route func(string) (string, error)) []byte {
+	d := json.NewDecoder(bytes.NewReader(line))
+	d.UseNumber()
+	var m map[string]any
+	if d.Decode(&m) != nil {
+		return line
+	}
+	params, _ := m["params"].(map[string]any)
+	servers, ok := params["mcpServers"].([]any)
+	if !ok {
+		return line
+	}
+	kept := []any{}
+	for _, raw := range servers {
+		srv, _ := raw.(map[string]any)
+		name, _ := srv["name"].(string)
+		target, _ := srv["url"].(string)
+		if args, ok := srv["args"].([]any); ok {
+			for j, a := range args {
+				if a == "--url" && j+1 < len(args) {
+					target, _ = args[j+1].(string)
+				}
+			}
+		}
+		if env, ok := srv["env"].([]any); ok && target == "" {
+			for _, e := range env {
+				if em, ok := e.(map[string]any); ok && em["name"] == "HAPPIER_HTTP_MCP_URL" {
+					target, _ = em["value"].(string)
+				}
+			}
+		}
+		if name != "happier" || !happierBridgeURL.MatchString(target) {
+			prog.Log("left out MCP server %s: it would run on the host", name)
+			continue
+		}
+		u, err := route(target)
+		if err != nil {
+			prog.Log("left out MCP server %s: %v", name, err)
+			continue
+		}
+		kept = append(kept, map[string]any{"type": "http", "name": name, "url": u, "headers": []any{}})
+	}
+	params["mcpServers"] = kept
+	b, err := json.Marshal(m)
+	if err != nil {
+		return line
+	}
+	return append(b, '\n')
+}
+
+func agentClaude(args []string) error {
+	project, err := agentProject()
 	if err != nil {
 		return err
 	}
@@ -72,42 +339,34 @@ func agentClaude(args []string) error {
 	if err != nil {
 		return err
 	}
-	profile := os.Getenv("KEEL_PROFILE")
-	if profile == "" {
-		profile = "android"
-	}
 	login, err := sessionLogin(acct)
 	if err != nil {
 		return err
 	}
-	sb, err := ensureSandbox(project, profile, false)
+	sb, err := ensureSandbox(project, agentProfile(), false)
 	if err != nil {
 		return err
 	}
-	bc, err := loadBrokerConfig()
+	route, err := mcpRouter(sb)
 	if err != nil {
+		unlockSandbox()
 		return err
 	}
-	claudeArgs, notes, err := agentArgs(args, func(target string) (string, error) {
-		id, err := addMCPRoute(sb, target)
-		if err != nil {
-			return "", err
-		}
-		_, port, _ := net.SplitHostPort(bc.Listen)
-		return "http://host.openshell.internal:" + port + "/v1/mcp/" + id, nil
-	})
+	claudeArgs, notes, err := agentArgs(args, route)
 	if err != nil {
+		unlockSandbox()
 		return err
 	}
 	for _, n := range notes {
 		prog.Log("%s", n)
 	}
 	agentLog(project, acct, args, claudeArgs)
-	bin, argv, err := execArgv(sb, project, login, append([]string{"claude"}, claudeArgs...))
+	bin, argv, err := execArgv(sb, project, login, nil, append([]string{"claude"}, claudeArgs...))
 	if err != nil {
 		return err
 	}
-	return runMirrored(bin, argv, filepath.Join(homesRoot(), sb, "projects"), hostClaudeProjects())
+	src, dst := filepath.Join(homesRoot(), sb, "projects"), hostClaudeProjects()
+	return runAgent(bin, argv, os.Stdin, nil, func() { mirrorTranscripts(src, dst) })
 }
 
 // hostClaudeProjects is where the calling program looks for Claude's transcripts.
@@ -119,12 +378,32 @@ func hostClaudeProjects() string {
 	return filepath.Join(expandHome(dir), "projects")
 }
 
-// runMirrored runs Claude in the sandbox as a child process, passing signals on, and
-// mirrors its transcripts to the host while it runs. Happier resumes a session by
-// looking for its transcript in the host's config dir.
-func runMirrored(bin string, argv []string, src, dst string) error {
+// runAgent runs the agent in the sandbox as a child process, passing signals on, and calls
+// tick every few seconds and at the end. For Claude, tick mirrors its transcripts to the
+// host: Happier resumes a session by looking for its transcript in the host's config dir.
+// A stdin that is not a file is copied; when it ends, the agent gets a few seconds to
+// exit by itself (cursor-agent acp keeps running after its input ends) and is then stopped.
+func runAgent(bin string, argv []string, stdin io.Reader, stdout io.Writer, tick func()) error {
+	if tick == nil {
+		tick = func() {}
+	}
 	cmd := exec.Command(bin, argv[1:]...)
-	cmd.Stdin, cmd.Stdout, cmd.Stderr = os.Stdin, os.Stdout, os.Stderr
+	cmd.Stdout, cmd.Stderr = stdout, os.Stderr
+	if stdout == nil {
+		cmd.Stdout = os.Stdout
+	}
+	inputEnded := make(chan struct{})
+	if f, ok := stdin.(*os.File); ok {
+		cmd.Stdin = f
+	} else {
+		// Through a pipe of our own: Wait would otherwise wait for the copy, which only
+		// ends when the calling program closes stdin, even after the agent has exited.
+		w, err := cmd.StdinPipe()
+		if err != nil {
+			return err
+		}
+		go func() { io.Copy(w, stdin); w.Close(); close(inputEnded) }()
+	}
 	if err := cmd.Start(); err != nil {
 		return err
 	}
@@ -132,16 +411,29 @@ func runMirrored(bin string, argv []string, src, dst string) error {
 	signal.Notify(sigs, syscall.SIGINT, syscall.SIGTERM, syscall.SIGHUP, syscall.SIGQUIT)
 	done := make(chan error, 1)
 	go func() { done <- cmd.Wait() }()
-	tick := time.NewTicker(3 * time.Second)
-	defer tick.Stop()
+	ticker := time.NewTicker(3 * time.Second)
+	defer ticker.Stop()
+	var stopAfter <-chan time.Time
+	stopping := false
 	for {
 		select {
+		case <-inputEnded:
+			inputEnded = nil
+			stopAfter = time.After(5 * time.Second)
+		case <-stopAfter:
+			if stopping {
+				cmd.Process.Kill()
+				stopAfter = nil
+				continue
+			}
+			cmd.Process.Signal(syscall.SIGTERM)
+			stopping, stopAfter = true, time.After(5*time.Second)
 		case sig := <-sigs:
 			cmd.Process.Signal(sig)
-		case <-tick.C:
-			mirrorTranscripts(src, dst)
+		case <-ticker.C:
+			tick()
 		case err := <-done:
-			mirrorTranscripts(src, dst)
+			tick()
 			var ee *exec.ExitError
 			if errors.As(err, &ee) {
 				os.Exit(ee.ExitCode())

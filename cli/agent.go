@@ -9,6 +9,8 @@ package main
 import (
 	"bufio"
 	"bytes"
+	"crypto/rand"
+	"encoding/hex"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -32,6 +34,8 @@ Usage:
   keel-claude [claude arguments]        the same, through the keel-claude link
   keel agent cursor [cursor-agent arguments]
   keel-cursor [cursor-agent arguments]  the same, through the keel-cursor link
+  keel agent codex [codex arguments]
+  keel-codex [codex arguments]          the same, through the keel-codex link
 
 Programs that start Claude Code themselves can start it through Keel instead. For
 Happier, set HAPPIER_CLAUDE_PATH=~/.local/bin/keel-claude, for example in a launch
@@ -62,6 +66,20 @@ Cursor (keel agent cursor; for Happier, HAPPIER_CURSOR_PATH=~/.local/bin/keel-cu
   - is not limited by the token budget, which counts Claude's sessions only.
   Sandboxes created before Keel supported Cursor need keel start --recreate once.
 
+Codex (keel agent codex; for Happier, HAPPIER_CODEX_APP_SERVER_BIN=~/.local/bin/keel-codex):
+  - runs the host's standalone Codex release (~/.codex/packages/standalone/releases,
+    mounted read-only); update it on the host;
+  - logs in with the host's ChatGPT login (~/.codex/auth.json, or CODEX_HOME) through
+    the OpenShell provider keel-agent-codex: the sandbox only gets a placeholder. The
+    refresh token stays on the host: Keel refreshes the login there when the access
+    token has less than four days left, and writes it back to the host's auth.json;
+  - keeps Codex's home in the agent home (CODEX_HOME);
+  - rewrites -c mcp_servers.* like --mcp-config for Claude;
+  - for codex app-server --listen unix://PATH (Happier), runs the app-server in the
+    sandbox and serves PATH on the host, passing each connection through;
+  - is not limited by the token budget.
+  Sandboxes created before Keel supported Codex need keel start --recreate once.
+
 Environment:
   KEEL_ACCOUNT        account to use for Claude (see keel accounts)
   KEEL_PROFILE        broker profile of the sandbox (default android)
@@ -78,8 +96,10 @@ func agentCommand(args []string) error {
 		return agentClaude(args[1:])
 	case "cursor":
 		return agentCursor(args[1:])
+	case "codex":
+		return agentCodex(args[1:])
 	}
-	return fmt.Errorf("unknown agent %q: claude or cursor (see keel agent --help)", args[0])
+	return fmt.Errorf("unknown agent %q: claude, cursor or codex (see keel agent --help)", args[0])
 }
 
 // agentProject is the current folder, which programs such as Happier set to the session's folder.
@@ -135,7 +155,7 @@ func agentCursor(args []string) error {
 	}
 	if !sandboxHasMount(reg.Sandboxes[sb], cursorInstallDir()) {
 		unlockSandbox()
-		return fmt.Errorf("%s was created before Keel supported Cursor and has no Cursor CLI: run keel start --recreate in %s once (it ends sessions running in that sandbox)", sb, project)
+		return needsRecreate(sb, project, "Cursor")
 	}
 	if err := useCursorLogin(sb); err != nil {
 		unlockSandbox()
@@ -605,4 +625,311 @@ func agentLog(project, acct string, in, out []string) {
 		return s
 	}
 	fmt.Fprintf(f, "%s account=%q\n  in:  %s\n  out: %s\n", project, acct, short(in), short(out))
+}
+
+func needsRecreate(sb, project, agent string) error {
+	return fmt.Errorf("%s was created before Keel supported %s and has no %s CLI: run keel start --recreate in %s once (it ends sessions running in that sandbox)", sb, agent, agent, project)
+}
+
+// ---- Codex ----
+
+func agentCodex(args []string) error {
+	bin, err := codexBinary()
+	if err != nil {
+		return err
+	}
+	if len(args) == 1 && (args[0] == "--version" || args[0] == "-V") {
+		// Happier asks for the version first; the mounted binary is the host's, so ask it here.
+		return syscall.Exec(bin, []string{bin, args[0]}, os.Environ())
+	}
+	project, err := agentProject()
+	if err != nil {
+		return err
+	}
+	tokens, err := codexLogin()
+	if err != nil {
+		return err
+	}
+	sb, err := ensureSandbox(project, agentProfile(), false)
+	if err != nil {
+		return err
+	}
+	fail := func(err error) error { unlockSandbox(); return err }
+	reg, err := loadRegistry()
+	if err != nil {
+		return fail(err)
+	}
+	if !sandboxHasMount(reg.Sandboxes[sb], codexReleasesDir()) {
+		return fail(needsRecreate(sb, project, "Codex"))
+	}
+	if err := useCodexLogin(sb, tokens); err != nil {
+		return fail(err)
+	}
+	codexHome := filepath.Join(homesRoot(), sb, "codex")
+	if err := codexSandboxHome(codexHome, tokens); err != nil {
+		return fail(err)
+	}
+	route, err := mcpRouter(sb)
+	if err != nil {
+		return fail(err)
+	}
+	codexArgs, notes, err := codexAgentArgs(args, route)
+	if err != nil {
+		return fail(err)
+	}
+	for _, n := range notes {
+		prog.Log("%s", n)
+	}
+	hostSock, inner := "", ""
+	if i := listenArg(codexArgs); i >= 0 && len(codexArgs) > 0 && codexArgs[0] == "app-server" {
+		if p, ok := strings.CutPrefix(codexArgs[i], "unix://"); ok {
+			if p == "" {
+				return fail(errors.New("codex app-server --listen unix:// without a path is not supported in a sandbox"))
+			}
+			b := make([]byte, 8)
+			rand.Read(b)
+			hostSock, inner = p, "/tmp/keel-codex-"+hex.EncodeToString(b)+".sock"
+			codexArgs[i] = "unix://" + inner
+		}
+	}
+	agentLog(project, "codex", args, codexArgs)
+	// SQLite would put its temporary files in /var/tmp, which Landlock does not let it
+	// open (its access check passes all the same), and Codex's state database fails.
+	env := []string{"CODEX_HOME=" + codexHome, "SQLITE_TMPDIR=/tmp"}
+	script := codexStartScript
+	if hostSock != "" {
+		script = codexServeScript
+	}
+	shell, argv, err := execArgv(sb, project, nil, env,
+		append([]string{"sh", "-c", script, "keel-codex", bin}, codexArgs...))
+	if err != nil {
+		return err
+	}
+	if hostSock != "" {
+		return bridgeAppServer(shell, argv, sb, project, codexHome, bin, inner, hostSock)
+	}
+	if isTerminal(os.Stdin) {
+		return syscall.Exec(shell, argv, os.Environ())
+	}
+	return runAgent(shell, argv, os.Stdin, nil, nil)
+}
+
+// codexBinary finds the host's Codex, which must be a standalone release in
+// ~/.codex/packages/standalone/releases: that folder is what the sandbox mounts.
+func codexBinary() (string, error) {
+	if p, err := exec.LookPath("codex"); err == nil {
+		if real, err := filepath.EvalSymlinks(p); err == nil && inside(real, codexReleasesDir()) {
+			return real, nil
+		}
+	}
+	entries, _ := os.ReadDir(codexReleasesDir())
+	for i := len(entries) - 1; i >= 0; i-- {
+		p := filepath.Join(codexReleasesDir(), entries[i].Name(), "bin", "codex")
+		if info, err := os.Stat(p); err == nil && !info.IsDir() {
+			return p, nil
+		}
+	}
+	return "", fmt.Errorf("no standalone Codex release in %s (Keel runs only that install of Codex in sandboxes)", tilde(codexReleasesDir()))
+}
+
+// listenArg returns the index of the value of --listen, or -1.
+func listenArg(args []string) int {
+	for i, a := range args {
+		if a == "--listen" && i+1 < len(args) {
+			return i + 1
+		}
+	}
+	return -1
+}
+
+var tomlEnvURL = regexp.MustCompile(`HAPPIER_HTTP_MCP_URL\s*=\s*"([^"]*)"`)
+
+// codexAgentArgs rewrites Codex's -c mcp_servers.<name>.* overrides like agentArgs does for
+// Claude: Happier's server becomes an HTTP server reached through the broker, with the
+// sandbox's token from KEEL_HOST_TOKEN; other servers are left out.
+func codexAgentArgs(args []string, route func(string) (string, error)) (out, notes []string, err error) {
+	type server struct {
+		fields map[string]string
+		order  []string
+	}
+	servers := map[string]*server{}
+	var names []string
+	for i := 0; i < len(args); i++ {
+		a := args[i]
+		var kv string
+		switch {
+		case a == "-c" || a == "--config":
+			if i+1 >= len(args) {
+				return nil, nil, fmt.Errorf("%s needs a value", a)
+			}
+			i++
+			kv = args[i]
+		case strings.HasPrefix(a, "--config="):
+			kv = strings.TrimPrefix(a, "--config=")
+		case strings.HasPrefix(a, "-c") && len(a) > 2 && !strings.HasPrefix(a, "--"):
+			kv = strings.TrimPrefix(strings.TrimPrefix(a, "-c"), "=")
+		default:
+			out = append(out, a)
+			continue
+		}
+		key, value, _ := strings.Cut(kv, "=")
+		rest, ok := strings.CutPrefix(strings.TrimSpace(key), "mcp_servers.")
+		if !ok {
+			out = append(out, "-c", kv)
+			continue
+		}
+		name, field, _ := strings.Cut(rest, ".")
+		s := servers[name]
+		if s == nil {
+			s = &server{fields: map[string]string{}}
+			servers[name] = s
+			names = append(names, name)
+		}
+		s.fields[field] = value
+		s.order = append(s.order, field)
+	}
+	for _, name := range names {
+		s := servers[name]
+		var target string
+		json.Unmarshal([]byte(s.fields["url"]), &target)
+		var sargs []string
+		if json.Unmarshal([]byte(s.fields["args"]), &sargs) == nil {
+			for j, a := range sargs {
+				if a == "--url" && j+1 < len(sargs) {
+					target = sargs[j+1]
+				}
+			}
+		}
+		if m := tomlEnvURL.FindStringSubmatch(s.fields["env"]); m != nil && target == "" {
+			target = m[1]
+		}
+		happier := strings.HasPrefix(name, "happier") || strings.HasPrefix(name, "happy")
+		if !happier || !happierBridgeURL.MatchString(target) {
+			notes = append(notes, fmt.Sprintf("left out MCP server %s: it would run on the host", name))
+			continue
+		}
+		u, err := route(target)
+		if err != nil {
+			return nil, nil, err
+		}
+		q, _ := json.Marshal(u)
+		out = append(out, "-c", "mcp_servers."+name+".url="+string(q),
+			"-c", "mcp_servers."+name+`.bearer_token_env_var="KEEL_HOST_TOKEN"`)
+		for _, f := range s.order {
+			switch f {
+			case "command", "args", "env", "cwd", "url", "env_vars", "bearer_token_env_var", "http_headers", "env_http_headers":
+				continue
+			}
+			out = append(out, "-c", "mcp_servers."+name+"."+f+"="+s.fields[f])
+		}
+	}
+	return out, notes, nil
+}
+
+// bridgeAppServer runs Codex's app-server in the sandbox on a socket there, and serves the
+// socket the calling program asked for on the host: each connection goes through
+// "codex app-server proxy", which passes the bytes on to the socket in the sandbox.
+func bridgeAppServer(shell string, argv []string, sb, project, codexHome, bin, inner, hostSock string) error {
+	server := exec.Command(shell, argv[1:]...)
+	server.Stdout, server.Stderr = os.Stderr, os.Stderr
+	// Held open while keel runs: when keel ends, even killed, the server's input ends and
+	// codexServeScript stops the app-server in the sandbox.
+	keepAlive, err := server.StdinPipe()
+	if err != nil {
+		return err
+	}
+	defer keepAlive.Close()
+	if err := server.Start(); err != nil {
+		return err
+	}
+	done := make(chan error, 1)
+	go func() { done <- server.Wait() }()
+	var mu sync.Mutex
+	var proxies []*exec.Cmd
+	stopAll := func() {
+		server.Process.Signal(syscall.SIGTERM)
+		mu.Lock()
+		for _, p := range proxies {
+			if p.Process != nil {
+				p.Process.Signal(syscall.SIGTERM)
+			}
+		}
+		mu.Unlock()
+		os.Remove(hostSock)
+	}
+	sigs := make(chan os.Signal, 4)
+	signal.Notify(sigs, syscall.SIGINT, syscall.SIGTERM, syscall.SIGHUP)
+
+	// The calling program waits for the socket to appear, so create it once the one in the
+	// sandbox is there.
+	ready := false
+	for deadline := time.Now().Add(2 * time.Minute); time.Now().Before(deadline); {
+		select {
+		case err := <-done:
+			return fmt.Errorf("codex app-server ended before it was ready: %v", err)
+		case <-sigs:
+			stopAll()
+			return errors.New("stopped")
+		default:
+		}
+		if exec.Command(shell, "sandbox", "exec", "--name", sb, "--", "test", "-S", inner).Run() == nil {
+			ready = true
+			break
+		}
+		time.Sleep(300 * time.Millisecond)
+	}
+	if !ready {
+		stopAll()
+		return errors.New("codex app-server in the sandbox did not open its socket")
+	}
+	os.MkdirAll(filepath.Dir(hostSock), 0o700)
+	os.Remove(hostSock)
+	ln, err := net.Listen("unix", hostSock)
+	if err != nil {
+		stopAll()
+		return err
+	}
+	defer ln.Close()
+	go func() {
+		for {
+			conn, err := ln.Accept()
+			if err != nil {
+				return
+			}
+			p := exec.Command(shell, "sandbox", "exec", "--name", sb, "--workdir", project,
+				"--env", "CODEX_HOME="+codexHome, "--env", "SQLITE_TMPDIR=/tmp", "--", bin, "app-server", "proxy", "--sock", inner)
+			p.Stdin, p.Stdout, p.Stderr = conn, conn, os.Stderr
+			mu.Lock()
+			proxies = append(proxies, p)
+			mu.Unlock()
+			go func() {
+				if err := p.Run(); err != nil {
+					prog.Log("codex app-server proxy: %v", err)
+				}
+				conn.Close()
+			}()
+		}
+	}()
+	for {
+		select {
+		case sig := <-sigs:
+			stopAll()
+			select {
+			case <-done:
+			case <-time.After(10 * time.Second):
+				server.Process.Kill()
+			}
+			if sig == syscall.SIGINT {
+				os.Exit(130)
+			}
+			os.Exit(143)
+		case err := <-done:
+			stopAll()
+			var ee *exec.ExitError
+			if errors.As(err, &ee) {
+				os.Exit(ee.ExitCode())
+			}
+			return err
+		}
+	}
 }

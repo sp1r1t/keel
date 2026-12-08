@@ -1,8 +1,8 @@
 ---
 title: Happier and other programs
-summary: Steer sandboxed Claude and Cursor sessions from the Happier app; why Happier stays on the host
+summary: Steer sandboxed Claude, Cursor and Codex sessions from the Happier app; why Happier stays on the host
 order: 9
-commands: [keel agent claude, keel-claude, keel agent cursor, keel-cursor]
+commands: [keel agent claude, keel-claude, keel agent cursor, keel-cursor, keel agent codex, keel-codex]
 related: [sandboxes, broker, security, accounts]
 ---
 
@@ -24,7 +24,7 @@ Happier trusts every paired machine equally. A sandbox that holds such a login h
 
 ## Setting it up
 
-1. `make install-cli` installs `keel` and the links `~/.local/bin/keel-claude` and `~/.local/bin/keel-cursor`.
+1. `make install-cli` installs `keel` and the links `~/.local/bin/keel-claude`, `keel-cursor` and `keel-codex`.
 2. In the Happier app, create a launch profile, for example "Claude (Keel sandbox)", with the environment variable:
 
    ```
@@ -87,8 +87,32 @@ Things to know:
 - Resume works through ACP (`session/load`), Cursor's chats stay in the sandbox.
 - The access token of the host's login expires (Cursor's are valid for a few months). Using Cursor on the host refreshes it, and the next start passes the new one on.
 
-## Codex and Herdr
+## Codex
 
-- Happier has similar settings for Codex (`HAPPIER_CODEX_*_BIN`). Keel does not support Codex yet.
-- Happier runs its sessions in Herdr panes when configured to. That keeps working: the pane runs Happier on the host, and Claude in it is sandboxed.
+For Codex sessions, set in the launch profile:
+
+```
+HAPPIER_CODEX_APP_SERVER_BIN=~/.local/bin/keel-codex
+```
+
+Leave `HAPPIER_CODEX_TUI_BIN` unset. `keel-codex` is `keel agent codex`. For each start it:
+
+- answers `--version` with the host's Codex, without starting the sandbox (Happier asks first);
+- uses the folder's sandbox, which mounts the host's standalone Codex releases (`~/.codex/packages/standalone/releases`) read-only. Other installs of Codex (npm, Homebrew) are not supported. Sandboxes created before Keel supported Codex need `keel start --recreate` once;
+- logs in with the **host's ChatGPT login** (`~/.codex/auth.json`, or `$CODEX_HOME`) through the OpenShell provider `keel-agent-codex`. The sandbox gets a placeholder in `KEEL_CODEX_TOKEN` (not `CODEX_ACCESS_TOKEN`, which Codex reads itself as something else), and the proxy adds the token to Codex's requests to `chatgpt.com` and `api.openai.com`;
+- **refreshes the login on the host.** The access token lasts about ten days and the refresh token never enters the sandbox. When less than four days are left, Keel refreshes it with OpenAI and writes the new tokens back to `~/.codex/auth.json`, holding Codex's own lock (`auth.json.lock`) so Codex on the host and Keel do not both use the same refresh token. Running sessions get the new token as well: the proxy looks it up on every request;
+- writes the sandbox's Codex home in the agent home (`CODEX_HOME`): a login with the placeholder, no refresh token and an id token without a valid signature, and a `config.toml` it does not touch again;
+- rewrites `-c mcp_servers.*`: Happier's server goes through the broker (Codex sends the sandbox's token from `KEEL_HOST_TOKEN`), others are left out;
+- for `app-server --listen unix://PATH`, which Happier uses, runs the app-server on a socket inside the sandbox and serves `PATH` on the host. Each connection goes through `codex app-server proxy` in the sandbox.
+
+Things to know:
+
+- **Codex's own sandbox does not work inside OpenShell.** Codex isolates commands with bubblewrap, which needs user namespaces, and OpenShell forbids them. In Happier's yolo mode Codex runs commands directly, confined by OpenShell. In the default mode a command fails in Codex's sandbox first and Codex asks in the app to run it without; approve, OpenShell still confines it.
+- Codex first tries WebSockets, which the proxy does not pass on, and falls back to HTTPS by itself.
+- **No token budget**, as for Cursor.
+- **The login is your whole ChatGPT account.** Through `chatgpt.com` Codex also reaches ChatGPT's plugins and connectors.
+
+## Herdr
+
+- Happier runs its sessions in Herdr panes when configured to. That keeps working: the pane runs Happier on the host, and the agent is sandboxed.
 - Never give a sandbox access to Herdr's socket (`~/.config/herdr/herdr.sock`). Whoever can talk to it can open a pane on the host and run any command there.

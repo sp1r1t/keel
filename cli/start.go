@@ -308,11 +308,14 @@ func describeSandbox(project, profile string) (*sandboxSpec, error) {
 		return nil, errors.New("no agent home yet: run keel init first")
 	}
 	s.mounts = append(s.mounts, mountSpec{Source: sharedHome(), Target: "/etc/claude-code", RO: true})
-	// The Cursor CLI, at the same path, for keel agent cursor. Read-only: Cursor cannot
-	// update itself from inside, and the agent cannot change the program the host runs.
-	if info, err := os.Stat(cursorInstallDir()); err == nil && info.IsDir() {
-		s.mounts = append(s.mounts, mountSpec{Source: cursorInstallDir(), Target: cursorInstallDir(), RO: true})
-		s.readable = append(s.readable, cursorInstallDir())
+	// The Cursor and Codex CLIs, at the same path, for keel agent cursor and codex.
+	// Read-only: they cannot update themselves from inside, and the agent cannot change
+	// the programs the host runs.
+	for _, a := range agentInstalls() {
+		if info, err := os.Stat(a.dir); err == nil && info.IsDir() {
+			s.mounts = append(s.mounts, mountSpec{Source: a.dir, Target: a.dir, RO: true})
+			s.readable = append(s.readable, a.dir)
+		}
 	}
 	return s, nil
 }
@@ -367,14 +370,34 @@ network_policies:
     binaries:
       - { path: /usr/local/bin/host }
       - { path: /usr/bin/claude }
-      - { path: %s }
-`, yamlList(ro), yamlList(rw), brokerPort, yamlString(cursorNodeGlob()))
+%s`, yamlList(ro), yamlList(rw), brokerPort, agentBrokerBinaries())
 }
 
 // policyVersion goes up whenever policy() changes, so sandboxes created earlier get
 // the new policy on their next start. 2: claude may reach the broker (Happier MCP).
 // 3: Cursor's node may reach the broker; the Cursor CLI folder is readable.
-const policyVersion = 3
+// 4: the same for Codex.
+const policyVersion = 4
+
+// agentInstall is another agent's CLI that the sandbox mounts from the host.
+type agentInstall struct {
+	name, dir, bin string // bin: the program that talks to the broker (a glob over versions)
+}
+
+func agentInstalls() []agentInstall {
+	return []agentInstall{
+		{"Cursor", cursorInstallDir(), cursorNodeGlob()},
+		{"Codex", codexReleasesDir(), codexBinGlob()},
+	}
+}
+
+func agentBrokerBinaries() string {
+	var b strings.Builder
+	for _, a := range agentInstalls() {
+		fmt.Fprintf(&b, "      - { path: %s }\n", yamlString(a.bin))
+	}
+	return b.String()
+}
 
 // updatePolicy applies the current policy to a running sandbox created with an older one.
 func updatePolicy(s *sandboxSpec, bc *BrokerConfig) error {

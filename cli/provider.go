@@ -226,19 +226,5 @@ func useCursorLogin(sandbox string) error {
 		os.MkdirAll(filepath.Dir(stamp), 0o700)
 		os.WriteFile(stamp, []byte(tokenHash(token)), 0o600)
 	}
-	prog.Quick("checking the Cursor login")
-	out, err := openshellQuiet("sandbox", "provider", "list", sandbox)
-	if err != nil {
-		return fmt.Errorf("listing the providers of %s: %v: %s", sandbox, err, strings.TrimSpace(string(out)))
-	}
-	for _, line := range strings.Split(string(out), "\n") {
-		if f := strings.Fields(line); len(f) > 0 && f[0] == cursorProviderName {
-			return nil
-		}
-	}
-	prog.Step("attaching the Cursor login (takes up to 10 s)")
-	if out, err := openshellQuiet("sandbox", "provider", "attach", sandbox, cursorProviderName, "--wait", "--timeout", "60"); err != nil {
-		return fmt.Errorf("attaching %s: %v: %s", cursorProviderName, err, strings.TrimSpace(string(out)))
-	}
-	return nil
+	return attachProvider(sandbox, cursorProviderName, "the Cursor login")
 }

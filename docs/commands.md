@@ -56,6 +56,7 @@ Environment: `KEEL_KIND` (`main` or `worker`), `KEEL_BUDGET_PCT` (limit in perce
 
 - `keel agent claude [claude arguments]`, also `keel-claude`: Claude Code in the folder's sandbox, for programs that start Claude themselves, such as Happier (`HAPPIER_CLAUDE_PATH=~/.local/bin/keel-claude`). See [Happier and other programs](happier.md).
 - `keel agent cursor [cursor-agent arguments]`, also `keel-cursor`: the host's Cursor CLI in the folder's sandbox, logged in with the host's Cursor login through an OpenShell provider (`HAPPIER_CURSOR_PATH=~/.local/bin/keel-cursor`). See [Happier and other programs](happier.md#cursor).
+- `keel agent codex [codex arguments]`, also `keel-codex`: the host's Codex in the folder's sandbox, logged in with the host's ChatGPT login, which Keel refreshes on the host (`HAPPIER_CODEX_APP_SERVER_BIN=~/.local/bin/keel-codex`). See [Happier and other programs](happier.md#codex).
 
 ## Broker
 

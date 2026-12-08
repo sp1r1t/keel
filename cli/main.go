@@ -19,6 +19,7 @@ Usage:
   keel stop|delete [<folder>]                   stop or delete it
   keel agent claude [args]                      Claude in the sandbox, for Happier (keel-claude)
   keel agent cursor [args]                      Cursor CLI in the sandbox, for Happier (keel-cursor)
+  keel agent codex [args]                       Codex in the sandbox, for Happier (keel-codex)
   keel resume [<session>|<folder>]              continue a sandbox session
   keel sessions [--all]                         list sessions and their budget use
   keel budget status <session>                  show one session's usage and limit
@@ -131,7 +132,7 @@ func budget(args []string) error {
 func main() {
 	args := os.Args[1:]
 	switch filepath.Base(os.Args[0]) {
-	case "keel-claude", "keel-cursor":
+	case "keel-claude", "keel-cursor", "keel-codex":
 		// Started as the agent by another program, for example Happier: all arguments are the agent's.
 		args = append([]string{"agent", strings.TrimPrefix(filepath.Base(os.Args[0]), "keel-")}, args...)
 	}

@@ -19,10 +19,11 @@ export GOTMPDIR ?= $(HOME)/.cache/gotmp
 install-cli:
 	mkdir -p $(GOTMPDIR)
 	go build -o $(HOME)/.local/bin/keel ./cli
-	@# keel-claude, keel-cursor: the agent in the sandbox for programs such as Happier
-	@# (HAPPIER_CLAUDE_PATH, HAPPIER_CURSOR_PATH).
+	@# keel-claude, keel-cursor, keel-codex: the agent in the sandbox for programs such as
+	@# Happier (HAPPIER_CLAUDE_PATH, HAPPIER_CURSOR_PATH, HAPPIER_CODEX_APP_SERVER_BIN).
 	ln -sf keel $(HOME)/.local/bin/keel-claude
 	ln -sf keel $(HOME)/.local/bin/keel-cursor
+	ln -sf keel $(HOME)/.local/bin/keel-codex
 	@# Keep an installed zsh completion in step with the new binary.
 	@if [ -f $(HOME)/.zsh/completions/_keel ]; then $(HOME)/.local/bin/keel completion zsh > $(HOME)/.zsh/completions/_keel && echo "updated ~/.zsh/completions/_keel"; fi
 

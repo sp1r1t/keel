@@ -183,6 +183,7 @@ type sandboxSpec struct {
 	mounts                                []mountSpec
 	writable                              []string
 	readable                              []string // host folders outside the system dirs the agent may read
+	features                              []string // recorded in the registry, see Sandbox.Features
 	warnings                              []string
 }
 
@@ -308,6 +309,15 @@ func describeSandbox(project, profile string) (*sandboxSpec, error) {
 		return nil, errors.New("no agent home yet: run keel init first")
 	}
 	s.mounts = append(s.mounts, mountSpec{Source: sharedHome(), Target: "/etc/claude-code", RO: true})
+	// Codex's system settings (/etc/codex): its budget hook, which the agent cannot change.
+	if info, err := os.Stat(codexReleasesDir()); err == nil && info.IsDir() {
+		if dir, err := codexEtc(); err == nil {
+			s.mounts = append(s.mounts, mountSpec{Source: dir, Target: "/etc/codex", RO: true})
+			s.features = append(s.features, "codex-etc")
+		} else {
+			s.warnings = append(s.warnings, "Codex settings: "+err.Error())
+		}
+	}
 	// The Cursor and Codex CLIs, at the same path, for keel agent cursor and codex.
 	// Read-only: they cannot update themselves from inside, and the agent cannot change
 	// the programs the host runs.
@@ -389,6 +399,44 @@ func agentInstalls() []agentInstall {
 		{"Cursor", cursorInstallDir(), cursorNodeGlob()},
 		{"Codex", codexReleasesDir(), codexBinGlob()},
 	}
+}
+
+// missingInstalls names the agent CLIs installed on the host that the sandbox was created
+// without (mounts are fixed when a sandbox is created).
+func missingInstalls(s *sandboxSpec, sb *Sandbox) []string {
+	var missing []string
+	for _, a := range agentInstalls() {
+		if contains(s.readable, a.dir) && !sandboxHasMount(sb, a.dir) {
+			missing = append(missing, a.name+" CLI")
+		}
+	}
+	if contains(s.features, "codex-etc") && !contains(sb.Features, "codex-etc") {
+		missing = append(missing, "Codex budget hook")
+	}
+	return missing
+}
+
+// runningExecs counts the commands running in a sandbox: every session, whoever
+// started it, runs through openshell sandbox exec on this machine.
+func runningExecs(name string) int {
+	out, err := exec.Command("ps", "-axo", "args=").Output()
+	if err != nil {
+		return 1 // unknown: assume busy
+	}
+	n := 0
+	for _, line := range strings.Split(string(out), "\n") {
+		f := strings.Fields(line)
+		if len(f) < 3 || filepath.Base(f[0]) != "openshell" || f[1] != "sandbox" || f[2] != "exec" {
+			continue
+		}
+		for i := 3; i+1 < len(f); i++ {
+			if f[i] == "--name" && f[i+1] == name {
+				n++
+				break
+			}
+		}
+	}
+	return n
 }
 
 func agentBrokerBinaries() string {
@@ -626,6 +674,17 @@ func ensureSandbox(project, profile string, recreate bool) (string, error) {
 	reg, _ := loadRegistry()
 	prog.Quick("looking up the sandbox")
 	phase := sandboxPhase(s.name)
+	if phase != "" && !recreate && reg != nil && reg.Sandboxes[s.name] != nil {
+		if missing := missingInstalls(s, reg.Sandboxes[s.name]); len(missing) > 0 {
+			if n := runningExecs(s.name); n > 0 {
+				prog.Log("%s lacks the %s (new in this Keel version); it is created again once its %d running session(s) have ended, or with keel start --recreate",
+					s.name, strings.Join(missing, " and "), n)
+			} else {
+				prog.Log("%s lacks the %s (new in this Keel version) and no session runs in it: creating it again", s.name, strings.Join(missing, " and "))
+				recreate = true
+			}
+		}
+	}
 	if phase != "" && (recreate || reg == nil || reg.Sandboxes[s.name] == nil) {
 		if !recreate {
 			prog.Log("%s has no broker registration; creating it again", s.name)
@@ -791,7 +850,7 @@ func createSandbox(s *sandboxSpec, bc *BrokerConfig) error {
 	tmp.WriteString(s.policy(port))
 	tmp.Close()
 
-	token, err := registerSandbox(s.name, s.profile, "main", s.brokerMounts())
+	token, err := registerSandbox(s.name, s.profile, "main", s.brokerMounts(), s.features)
 	if err != nil {
 		return err
 	}

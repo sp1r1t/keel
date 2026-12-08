@@ -127,6 +127,8 @@ type Sandbox struct {
 	Added       time.Time `json:"added"`
 	// PolicyVersion is the version of keel's network policy the sandbox runs with.
 	PolicyVersion int `json:"policy_version,omitempty"`
+	// Features are what the sandbox was created with beyond its mounts, such as codex-etc.
+	Features []string `json:"features,omitempty"`
 }
 
 type Registry struct {
@@ -991,7 +993,7 @@ func brokerAdd(args []string) error {
 }
 
 // registerSandbox registers (or re-registers) a sandbox and returns its new token.
-func registerSandbox(name, profile, kind string, mounts []Mount) (string, error) {
+func registerSandbox(name, profile, kind string, mounts []Mount, features []string) (string, error) {
 	reg, err := loadRegistry()
 	if err != nil {
 		return "", err
@@ -1001,7 +1003,7 @@ func registerSandbox(name, profile, kind string, mounts []Mount) (string, error)
 		return "", err
 	}
 	token := hex.EncodeToString(b)
-	reg.Sandboxes[name] = &Sandbox{Profile: profile, Kind: kind, Mounts: mounts, Added: time.Now(), TokenSHA256: tokenHash(token), PolicyVersion: policyVersion}
+	reg.Sandboxes[name] = &Sandbox{Profile: profile, Kind: kind, Mounts: mounts, Added: time.Now(), TokenSHA256: tokenHash(token), PolicyVersion: policyVersion, Features: features}
 	return token, saveRegistry(reg)
 }
 

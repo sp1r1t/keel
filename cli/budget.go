@@ -464,6 +464,9 @@ func runHook(data []byte, w io.Writer, kind, accountDir string) error {
 		return nil
 	}
 
+	if isCodexTranscript(in.TranscriptPath) {
+		return codexHook(w, c, st, in, kind, now)
+	}
 	account, acct, ok := c.account(in.TranscriptPath)
 	if a, found := c.Accounts[accountDir]; accountDir != "" && found {
 		account, acct, ok = accountDir, a, true
@@ -537,6 +540,9 @@ func status(session string) error {
 	}
 	transcript, err := findSession(c, session)
 	if err != nil {
+		if cx := findCodexSession(session); cx != "" {
+			return codexStatus(session, cx)
+		}
 		return err
 	}
 	st, unlock, err := lockState(session)

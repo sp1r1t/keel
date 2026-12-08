@@ -63,8 +63,7 @@ Cursor (keel agent cursor; for Happier, HAPPIER_CURSOR_PATH=~/.local/bin/keel-cu
   - keeps Cursor's settings in the agent home (CURSOR_CONFIG_DIR), with HTTP/1 for
     the agent connection, which the OpenShell proxy needs;
   - rewrites the MCP servers Happier hands over in the ACP stream like for Claude;
-  - is not limited by the token budget, which counts Claude's sessions only.
-  Sandboxes created before Keel supported Cursor need keel start --recreate once.
+  - is not limited by the token budget: Cursor does not report its usage locally.
 
 Codex (keel agent codex; for Happier, HAPPIER_CODEX_APP_SERVER_BIN=~/.local/bin/keel-codex):
   - runs the host's standalone Codex release (~/.codex/packages/standalone/releases,
@@ -77,8 +76,10 @@ Codex (keel agent codex; for Happier, HAPPIER_CODEX_APP_SERVER_BIN=~/.local/bin/
   - rewrites -c mcp_servers.* like --mcp-config for Claude;
   - for codex app-server --listen unix://PATH (Happier), runs the app-server in the
     sandbox and serves PATH on the host, passing each connection through;
-  - is not limited by the token budget.
-  Sandboxes created before Keel supported Codex need keel start --recreate once.
+  - limits the session to its kind's share of Codex's own 5-hour window (a hook
+    in the read-only /etc/codex asks the broker before every tool call).
+  Sandboxes created without Cursor or Codex support are created again by themselves
+  on the next start when no session runs in them (else: keel start --recreate).
 
 Environment:
   KEEL_ACCOUNT        account to use for Claude (see keel accounts)
@@ -95,9 +96,27 @@ func agentCommand(args []string) error {
 	case "claude":
 		return agentClaude(args[1:])
 	case "cursor":
-		return agentCursor(args[1:])
+		err := agentCursor(args[1:])
+		if err != nil && contains(args[1:], "acp") && !isTerminal(os.Stdin) {
+			// Happier would only say "Provider reported an error" and start Cursor again
+			// and again: answer as an agent instead, with the reason as its reply.
+			prog.Done("")
+			fmt.Fprintf(os.Stderr, "keel: %v\n", err)
+			return acpErrorAgent(os.Stdin, os.Stdout, err)
+		}
+		return err
 	case "codex":
-		return agentCodex(args[1:])
+		err := agentCodex(args[1:])
+		if err != nil && len(args) > 1 && args[1] == "app-server" {
+			if i := listenArg(args[1:]); i >= 0 {
+				if sock, ok := strings.CutPrefix(args[1:][i], "unix://"); ok && sock != "" {
+					prog.Done("")
+					fmt.Fprintf(os.Stderr, "keel: %v\n", err)
+					return codexErrorServer(sock, err)
+				}
+			}
+		}
+		return err
 	}
 	return fmt.Errorf("unknown agent %q: claude, cursor or codex (see keel agent --help)", args[0])
 }
@@ -628,7 +647,75 @@ func agentLog(project, acct string, in, out []string) {
 }
 
 func needsRecreate(sb, project, agent string) error {
-	return fmt.Errorf("%s was created before Keel supported %s and has no %s CLI: run keel start --recreate in %s once (it ends sessions running in that sandbox)", sb, agent, agent, project)
+	return fmt.Errorf("%s was created before Keel supported %s and has no %s CLI. Keel creates it again by itself once no session runs in it; to do it now, run keel start --recreate in %s (it ends the sessions running there)", sb, agent, agent, project)
+}
+
+// acpErrorAgent speaks just enough ACP for a client to open a session, and answers every
+// prompt with the error, so the client shows why the agent could not start.
+func acpErrorAgent(in io.Reader, out io.Writer, cause error) error {
+	r := bufio.NewReaderSize(in, 1<<20)
+	w := &lineWriter{w: out}
+	send := func(m map[string]any) {
+		m["jsonrpc"] = "2.0"
+		b, _ := json.Marshal(m)
+		w.Line(b)
+	}
+	text := "Keel could not start the agent in the sandbox:\n\n" + cause.Error()
+	for {
+		line, err := r.ReadBytes('\n')
+		if len(bytes.TrimSpace(line)) > 0 {
+			var m struct {
+				ID     json.RawMessage `json:"id"`
+				Method string          `json:"method"`
+				Params struct {
+					ProtocolVersion any    `json:"protocolVersion"`
+					SessionID       string `json:"sessionId"`
+				} `json:"params"`
+			}
+			if json.Unmarshal(line, &m) == nil && len(m.ID) > 0 && m.Method != "" {
+				switch m.Method {
+				case "initialize":
+					v := m.Params.ProtocolVersion
+					if v == nil {
+						v = 1
+					}
+					// What cursor-agent itself answers: clients check for its login method.
+					send(map[string]any{"id": m.ID, "result": map[string]any{
+						"protocolVersion": v,
+						"authMethods":     []any{map[string]any{"id": "cursor_login", "name": "Cursor login", "description": nil}},
+						"agentCapabilities": map[string]any{
+							"loadSession":        true,
+							"mcpCapabilities":    map[string]any{"http": true, "sse": true},
+							"promptCapabilities": map[string]any{"audio": false, "embeddedContext": false, "image": true},
+							"sessionCapabilities": map[string]any{"list": map[string]any{}},
+						},
+					}})
+				case "authenticate", "session/load", "session/cancel":
+					send(map[string]any{"id": m.ID, "result": map[string]any{}})
+				case "session/new":
+					send(map[string]any{"id": m.ID, "result": map[string]any{"sessionId": "keel-error"}})
+				case "session/prompt":
+					sid := m.Params.SessionID
+					if sid == "" {
+						sid = "keel-error"
+					}
+					send(map[string]any{"method": "session/update", "params": map[string]any{
+						"sessionId": sid,
+						"update": map[string]any{"sessionUpdate": "agent_message_chunk",
+							"content": map[string]any{"type": "text", "text": text}},
+					}})
+					send(map[string]any{"id": m.ID, "result": map[string]any{"stopReason": "end_turn"}})
+				default:
+					// Clients probe settings (modes, models) before the first prompt; an
+					// error there can end the session before the reason is shown.
+					send(map[string]any{"id": m.ID, "result": map[string]any{}})
+				}
+			}
+		}
+		if err != nil {
+			return cause
+		}
+	}
 }
 
 // ---- Codex ----

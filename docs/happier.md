@@ -73,16 +73,17 @@ HAPPIER_CURSOR_PATH=~/.local/bin/keel-cursor
 
 `keel-cursor` is `keel agent cursor`. Happier talks to Cursor over ACP (JSON-RPC on stdin and stdout). For each start it:
 
-- uses the folder's sandbox like `keel-claude`. The sandbox mounts the host's Cursor CLI (`~/.local/share/cursor-agent`) read-only, at the same path. Cursor cannot update itself inside: update it on the host. Sandboxes created before Keel supported Cursor need `keel start --recreate` once; `keel-cursor` says so;
+- uses the folder's sandbox like `keel-claude`. The sandbox mounts the host's Cursor CLI (`~/.local/share/cursor-agent`) read-only, at the same path. Cursor cannot update itself inside: update it on the host. A sandbox created before Keel supported Cursor is created again by itself on the next start when no session runs in it; otherwise run `keel start --recreate`;
 - logs in with the **host's Cursor login** (`~/.config/cursor/auth.json`) through the OpenShell provider `keel-agent-cursor`. The sandbox sees only a placeholder in `CURSOR_AUTH_TOKEN`; the proxy puts the token into requests of Cursor's `node` to Cursor's servers. When the host's login changes, Keel updates the provider on the next start;
 - keeps Cursor's settings in the agent home (`CURSOR_CONFIG_DIR`) and turns on HTTP/1 for the agent connection (`network.useHttp1ForAgent`). Over HTTP/2 the proxy that adds the login fails the TLS handshake;
 - answers Happier's `authenticate` itself. Cursor counts as logged in only when its stored token is an unexpired JWT, which the placeholder is not, so it would start a browser login. Its requests are logged in all the same;
 - rewrites the MCP servers in `session/new` and `session/load`: Happier's server goes through the broker, others are left out, as for Claude. Cursor cannot send the sandbox's token in the header, so for requests without a token the route ID identifies the sandbox. It is random, made for one session and handed only to that sandbox;
-- ends Cursor a few seconds after Happier closes its input: `cursor-agent acp` keeps running otherwise.
+- ends Cursor a few seconds after Happier closes its input: `cursor-agent acp` keeps running otherwise;
+- when it cannot start Cursor (no login, a sandbox that needs recreating, a broker profile that does not exist), it stays and answers as an agent whose every reply is the reason. The app shows it instead of "Provider reported an error", and Happier does not start Cursor again and again.
 
 Things to know:
 
-- **No token budget.** The budget counts Claude's sessions only.
+- **No token budget.** Cursor does not report its usage locally, so Keel cannot count it.
 - **The login is your whole Cursor account.** The agent cannot read the token, but it can use it through Cursor's servers, for example to start Cursor's cloud agents, which may have access to your GitHub repositories.
 - Resume works through ACP (`session/load`), Cursor's chats stay in the sandbox.
 - The access token of the host's login expires (Cursor's are valid for a few months). Using Cursor on the host refreshes it, and the next start passes the new one on.
@@ -98,7 +99,7 @@ HAPPIER_CODEX_APP_SERVER_BIN=~/.local/bin/keel-codex
 Leave `HAPPIER_CODEX_TUI_BIN` unset. `keel-codex` is `keel agent codex`. For each start it:
 
 - answers `--version` with the host's Codex, without starting the sandbox (Happier asks first);
-- uses the folder's sandbox, which mounts the host's standalone Codex releases (`~/.codex/packages/standalone/releases`) read-only. Other installs of Codex (npm, Homebrew) are not supported. Sandboxes created before Keel supported Codex need `keel start --recreate` once;
+- uses the folder's sandbox, which mounts the host's standalone Codex releases (`~/.codex/packages/standalone/releases`) read-only. Other installs of Codex (npm, Homebrew) are not supported. A sandbox created without it is created again by itself on the next start when no session runs in it;
 - logs in with the **host's ChatGPT login** (`~/.codex/auth.json`, or `$CODEX_HOME`) through the OpenShell provider `keel-agent-codex`. The sandbox gets a placeholder in `KEEL_CODEX_TOKEN` (not `CODEX_ACCESS_TOKEN`, which Codex reads itself as something else), and the proxy adds the token to Codex's requests to `chatgpt.com` and `api.openai.com`;
 - **refreshes the login on the host.** The access token lasts about ten days and the refresh token never enters the sandbox. When less than four days are left, Keel refreshes it with OpenAI and writes the new tokens back to `~/.codex/auth.json`, holding Codex's own lock (`auth.json.lock`) so Codex on the host and Keel do not both use the same refresh token. Running sessions get the new token as well: the proxy looks it up on every request;
 - writes the sandbox's Codex home in the agent home (`CODEX_HOME`): a login with the placeholder, no refresh token and an id token without a valid signature, and a `config.toml` it does not touch again;
@@ -107,9 +108,10 @@ Leave `HAPPIER_CODEX_TUI_BIN` unset. `keel-codex` is `keel agent codex`. For eac
 
 Things to know:
 
-- **Codex's own sandbox does not work inside OpenShell.** Codex isolates commands with bubblewrap, which needs user namespaces, and OpenShell forbids them. In Happier's yolo mode Codex runs commands directly, confined by OpenShell. In the default mode a command fails in Codex's sandbox first and Codex asks in the app to run it without; approve, OpenShell still confines it.
+- **Codex's own sandbox does not work inside OpenShell.** Codex isolates commands with bubblewrap, which needs user namespaces, and OpenShell forbids them. In Happier's yolo mode Codex runs commands directly, confined by OpenShell. In the default mode each command fails in Codex's sandbox first, and Codex then asks "Do you want to allow running … outside the sandbox?"; approve it, OpenShell still confines the command. (Tested against the app-server; Happier shows such requests as approval prompts.)
 - Codex first tries WebSockets, which the proxy does not pass on, and falls back to HTTPS by itself.
-- **No token budget**, as for Cursor.
+- **Token budget.** Keel mounts `/etc/codex` read-only into the sandbox, with managed requirements that run Keel's hook before every tool call, like Claude's. Codex reports in its transcript how much of its own 5-hour window the account has used; a session's use is how much that grew while it ran (other Codex use at the same time counts too). The session's limit is its kind's, as for Claude, and `keel budget status <session>` shows Codex sessions as well. Granting more works the same way.
+- **Errors show in the app.** When `keel-codex` cannot start Codex, it still opens Happier's socket and answers every request with the reason, so the app shows it.
 - **The login is your whole ChatGPT account.** Through `chatgpt.com` Codex also reaches ChatGPT's plugins and connectors.
 
 ## Herdr

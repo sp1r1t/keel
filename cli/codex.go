@@ -332,3 +332,42 @@ trap 'kill $pid 2>/dev/null' TERM INT HUP
 (cat <&3 > /dev/null; kill $pid 2>/dev/null) &
 wait $pid`
 
+
+// codexEtc writes the folder sandboxes mount read-only at /etc/codex: managed requirements
+// with Keel's hook, which the agent cannot change. The hook asks the broker before every
+// tool call, as Claude's does. Codex runs managed hooks from their managed_dir.
+func codexEtc() (string, error) {
+	dir := filepath.Join(keelDataDir(), "codex-etc")
+	files := []struct {
+		name, content string
+		mode          os.FileMode
+	}{
+		{"requirements.toml", `# Written by Keel, mounted read-only at /etc/codex in sandboxes.
+[hooks]
+managed_dir = "/etc/codex/hooks"
+
+[[hooks.PreToolUse]]
+matcher = ""
+
+[[hooks.PreToolUse.hooks]]
+type = "command"
+command = "/etc/codex/hooks/keel-hook"
+timeout = 15
+`, 0o644},
+		{filepath.Join("hooks", "keel-hook"), "#!/bin/sh\nexec /usr/local/bin/host --hook\n", 0o755},
+	}
+	for _, f := range files {
+		p := filepath.Join(dir, f.name)
+		if b, err := os.ReadFile(p); err == nil && string(b) == f.content {
+			continue
+		}
+		if err := os.MkdirAll(filepath.Dir(p), 0o755); err != nil {
+			return "", err
+		}
+		if err := os.WriteFile(p, []byte(f.content), f.mode); err != nil {
+			return "", err
+		}
+		os.Chmod(p, f.mode)
+	}
+	return dir, nil
+}

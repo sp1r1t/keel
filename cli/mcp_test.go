@@ -3,6 +3,7 @@ package main
 import (
 	"bytes"
 	"encoding/json"
+	"errors"
 	"io"
 	"net/http"
 	"net/http/httptest"
@@ -264,5 +265,20 @@ func TestCursorConfig(t *testing.T) {
 	n, _ := cfg["network"].(map[string]any)
 	if n["useHttp1ForAgent"] != true || n["other"] != 2.0 || cfg["version"] != 1.0 {
 		t.Errorf("config %s", b)
+	}
+}
+
+func TestACPErrorAgent(t *testing.T) {
+	in := strings.NewReader(`{"jsonrpc":"2.0","id":1,"method":"initialize","params":{"protocolVersion":1}}
+{"jsonrpc":"2.0","id":2,"method":"session/new","params":{"cwd":"/p","mcpServers":[]}}
+{"jsonrpc":"2.0","id":3,"method":"session/prompt","params":{"sessionId":"keel-error","prompt":[]}}
+`)
+	var out bytes.Buffer
+	acpErrorAgent(in, &out, errors.New("sandbox too old"))
+	got := out.String()
+	for _, want := range []string{`"id":1,"jsonrpc":"2.0","result":{"agentCapabilities"`, `"sessionId":"keel-error"`, `agent_message_chunk`, `sandbox too old`, `"stopReason":"end_turn"`} {
+		if !strings.Contains(got, want) {
+			t.Errorf("missing %q in\n%s", want, got)
+		}
 	}
 }

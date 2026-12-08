@@ -397,6 +397,43 @@ func openshellRun(args ...string) error {
 	return cmd.Run()
 }
 
+// openshellStep runs openshell without showing its output, which would break the
+// status line; the output is part of the error if it fails.
+func openshellStep(args ...string) error {
+	if out, err := openshellQuiet(args...); err != nil {
+		return fmt.Errorf("openshell %s %s: %v: %s", args[0], args[1], err, strings.TrimSpace(string(out)))
+	}
+	return nil
+}
+
+// openshellWatching runs an openshell command that creates or starts a sandbox and,
+// while it runs, shows the sandbox's phase on the status line.
+func openshellWatching(name, step string, args ...string) error {
+	prog.Step("%s: %s", name, step)
+	done := make(chan error, 1)
+	go func() { done <- openshellStep(args...) }()
+	t := time.NewTicker(time.Second)
+	defer t.Stop()
+	for {
+		select {
+		case err := <-done:
+			return err
+		case <-t.C:
+			if what := phaseSteps[sandboxPhase(name)]; what != "" {
+				prog.Step("%s: %s, %s", name, step, what)
+			}
+		}
+	}
+}
+
+// phaseSteps says in words what OpenShell is doing in a sandbox phase.
+var phaseSteps = map[string]string{
+	"Deleting":     "removing the old one",
+	"Provisioning": "the driver is creating the containers",
+	"Starting":     "starting the container and OpenShell's supervisor in it",
+	"Stopping":     "waiting for it to stop",
+}
+
 func waitReady(name string, timeout time.Duration) error {
 	deadline := time.Now().Add(timeout)
 	for time.Now().Before(deadline) {
@@ -405,6 +442,12 @@ func waitReady(name string, timeout time.Duration) error {
 			return nil
 		case "Error", "":
 			return fmt.Errorf("sandbox %s is in phase %q (see: openshell sandbox get %s; keel start --recreate)", name, ph, name)
+		default:
+			what := phaseSteps[ph]
+			if what == "" {
+				what = "phase " + ph
+			}
+			prog.Step("%s: %s", name, what)
 		}
 		time.Sleep(time.Second)
 	}
@@ -484,8 +527,9 @@ func ensureSandbox(project, profile string, recreate bool) (string, error) {
 	if _, ok := bc.Profiles[profile]; !ok {
 		return "", fmt.Errorf("profile %q is not in the broker config (see keel broker status)", profile)
 	}
+	prog.Quick("checking the broker")
 	if conn, err := net.DialTimeout("tcp", bc.Listen, time.Second); err != nil {
-		fmt.Fprintf(os.Stderr, "keel: warning: the broker does not answer on %s; host commands and budget checks will not work (keel broker status)\n", bc.Listen)
+		prog.Log("warning: the broker does not answer on %s; host commands and budget checks will not work (keel broker status)", bc.Listen)
 	} else {
 		conn.Close()
 	}
@@ -494,12 +538,14 @@ func ensureSandbox(project, profile string, recreate bool) (string, error) {
 		return "", err
 	}
 	reg, _ := loadRegistry()
+	prog.Quick("looking up %s", s.name)
 	phase := sandboxPhase(s.name)
 	if phase != "" && (recreate || reg == nil || reg.Sandboxes[s.name] == nil) {
 		if !recreate {
-			fmt.Fprintf(os.Stderr, "keel: %s has no broker registration; creating it again\n", s.name)
+			prog.Log("%s has no broker registration; creating it again", s.name)
 		}
-		if err := openshellRun("sandbox", "delete", s.name); err != nil {
+		prog.Step("deleting %s", s.name)
+		if err := openshellStep("sandbox", "delete", s.name); err != nil {
 			return "", err
 		}
 		for i := 0; i < 60 && sandboxPhase(s.name) != ""; i++ {
@@ -508,7 +554,7 @@ func ensureSandbox(project, profile string, recreate bool) (string, error) {
 		phase = ""
 	}
 	for _, w := range s.warnings {
-		fmt.Fprintln(os.Stderr, "keel: warning:", w)
+		prog.Log("warning: %s", w)
 	}
 	switch phase {
 	case "":
@@ -517,7 +563,8 @@ func ensureSandbox(project, profile string, recreate bool) (string, error) {
 		}
 	case "Stopped", "Suspended":
 		verb := map[string]string{"Stopped": "start", "Suspended": "resume"}[phase]
-		if err := openshellRun("sandbox", verb, s.name); err != nil {
+		step := map[string]string{"Stopped": "starting the stopped sandbox", "Suspended": "resuming the suspended sandbox"}[phase]
+		if err := openshellWatching(s.name, step, "sandbox", verb, s.name); err != nil {
 			return "", err
 		}
 	}
@@ -594,6 +641,7 @@ func execIn(name, dir string, acct *sessionAccount, command []string) error {
 		}
 		argv = append(argv, "--env", "KEEL_ACCOUNT="+acct.name)
 	}
+	prog.Done("%s ready", name)
 	argv = append(argv, "--")
 	argv = append(argv, command...)
 	return syscall.Exec(bin, argv, os.Environ())
@@ -627,8 +675,8 @@ func createSandbox(s *sandboxSpec, bc *BrokerConfig) error {
 		args = append(args, "--env", e)
 	}
 	args = append(args, "--", "sleep", "infinity")
-	fmt.Fprintf(os.Stderr, "keel: creating %s (%s driver, profile %s)\n", s.name, s.driver, s.profile)
-	if err := openshellRun(args...); err != nil {
+	prog.Log("creating %s (%s driver, profile %s); the first start in a folder takes longest", s.name, s.driver, s.profile)
+	if err := openshellWatching(s.name, "creating the sandbox", args...); err != nil {
 		brokerRemove([]string{s.name})
 		return err
 	}

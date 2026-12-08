@@ -169,6 +169,7 @@ func main() {
 		err = fmt.Errorf("unknown command %q (see keel --help)", args[0])
 	}
 	if err != nil {
+		prog.Done("")
 		fmt.Fprintln(os.Stderr, "keel:", err)
 		os.Exit(1)
 	}

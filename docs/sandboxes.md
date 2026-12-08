@@ -11,6 +11,14 @@ related: [sessions, accounts, agent-homes, security]
 `keel start [<folder>]` starts the main sandbox of a project folder (default: the current folder) and runs Claude in it.
 
 - The first start creates it; later starts reconnect to it, starting or resuming it if needed.
+- How long a start takes, measured on the Linux machine with the Docker driver:
+  - first start in a folder (creates the sandbox): about 30–40 s;
+  - reconnecting to a running sandbox: well under a second;
+  - after `keel stop`: about 10–20 s;
+  - switching account: about 20 s, because OpenShell applies login changes only every 10 s.
+
+  So leaving a sandbox running is usually better than stopping it: an idle one uses about 25–50 MB of memory.
+- While it waits, `keel start` shows a status line on a terminal: what is happening (creating, OpenShell's phase, attaching the login) and how long it has taken. Without a terminal, each step is printed once on its own line.
 - Its name is fixed: `k-<folder>-<hash>`, for example `k-keel-2d017d`. The folder part is shortened to 10 characters, because OpenShell allows at most 19.
 - There is one per folder and broker profile: `keel start --profile recon` in the same folder is a second sandbox.
 - `keel start -- bash` opens a shell in it instead of Claude; any other command works the same way.

@@ -884,6 +884,11 @@ func handleHook(w http.ResponseWriter, req *http.Request) {
 	} else if c, err := loadBrokerConfig(); err == nil && !c.NoRegulator {
 		// The budget allowed the call: the regulator advises on shell commands.
 		ctx := Context{}
+		if g, err := loadGlobalRules(); err != nil {
+			logRequest(name, []string{"hook", "regulator"}, "global rules ignored: "+err.Error())
+		} else {
+			ctx.Global = g
+		}
 		if in.Cwd != "" {
 			if m := sb.mountOf(realPath(in.Cwd, "/"), false); m != nil {
 				pr, err := loadProjectRules(realPath(m.Path, "/"))

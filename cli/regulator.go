@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"path"
 	"regexp"
+	"sort"
 	"strconv"
 	"strings"
 
@@ -41,7 +42,8 @@ type Cmd struct {
 // Context says who runs the command. Role is "" for the main session.
 type Context struct {
 	Role    string
-	Project *ProjectRules // the folder's own rules (.keel/regulator.json), or nil
+	Global  *RuleSet // the user's own rules, for every project, or nil
+	Project *RuleSet // the folder's own rules (.keel/regulator.json), or nil
 }
 
 // Rule is one entry of the ordered list; the first rule that matches a command decides it.
@@ -50,6 +52,7 @@ type Rule struct {
 	Decision Decision
 	Reason   func(c Cmd) string
 	Applies  func(ctx Context) bool
+	Desc     string // what the rule matches, for keel regulate list
 	Match    func(c Cmd) bool
 }
 
@@ -71,7 +74,7 @@ type Verdict struct {
 // Regulate decides a command line. Any deny denies the line; else any ask asks; else the line is
 // allowed when every command was allowed; else there is no decision.
 func Regulate(line string, ctx Context) Verdict {
-	return regulateWith(line, ctx, rulesFor(ctx.Project))
+	return regulateWith(line, ctx, rulesFor(ctx.Global, ctx.Project))
 }
 
 func regulateWith(line string, ctx Context, rules []Rule) Verdict {
@@ -380,6 +383,38 @@ var allowedPrograms = []string{"awk", "basename", "cat", "cd", "cmp", "comm", "c
 	"uname", "uniq", "uptime", "wc", "which", "whoami", "xxd"}
 
 func defaultRules() []Rule {
+	rules := defaultRuleList()
+	for i := range rules {
+		rules[i].Desc = defaultDescs()[rules[i].ID]
+	}
+	return rules
+}
+
+func sortedKeys(m map[string]bool) string {
+	var k []string
+	for x := range m {
+		k = append(k, x)
+	}
+	sort.Strings(k)
+	return strings.Join(k, ", ")
+}
+
+func defaultDescs() map[string]string {
+	return map[string]string{
+		"sudo":                "sudo, doas",
+		"export-env-var":      "export NAME=value",
+		"git-remote":          "git push, pull, fetch, clone",
+		"variable-as-command": "a variable as the command word ($cmd ...)",
+		"long-sleep":          "sleep over 30 seconds",
+		"interpreter-heredoc": "python, ruby, perl or node fed a script on stdin",
+		"git-stash-readonly":  "git stash list, git stash show",
+		"git-mutating-local":  "git " + sortedKeys(gitLocalMutating),
+		"git-readonly":        "git " + sortedKeys(gitReadOnly),
+		"read-and-inspect":    strings.Join(allowedPrograms, ", ") + " (find without -exec or -delete)",
+	}
+}
+
+func defaultRuleList() []Rule {
 	deny := func(id string, match func(Cmd) bool, reason string) Rule {
 		return Rule{ID: id, Decision: DecDeny, Match: match, Reason: func(Cmd) string { return reason }}
 	}

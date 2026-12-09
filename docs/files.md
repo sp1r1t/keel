@@ -15,6 +15,7 @@ Yours to edit. Agents' tool calls that mention this folder are refused.
 - `budget.json`: window, kinds, calibration per account, model prices. Read on every hook call. `KEEL_BUDGET_CONFIG` points Keel at another file, and the rest of this folder moves with it. See [budget](budget.md).
 - `broker.json`: the broker's tools, profiles and limits, written by `keel broker init`. Read on every request. `KEEL_BROKER_CONFIG` overrides it. See [broker](broker.md).
 - `accounts.json`: the accounts, their provider, Claude config folder and the default. Written by `keel account`.
+- `regulator.json`: your own regulator rules, for every project. Written by `keel regulate add --global`. See [regulator](regulator.md).
 - `tokens/<account>`: each account's login token. The folder and files are readable only by you. See [accounts](accounts.md).
 
 ## State: `{{state}}`

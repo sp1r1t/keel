@@ -11,11 +11,16 @@ related: [overview, install, files]
 ## Setup
 
 - `keel init [--account <claude config dir>]`: create or update the shared agent home (managed settings with the budget hooks, `CLAUDE.md`). See [agent homes](agent-homes.md).
+- `keel autocomplete [zsh|bash] [--path <file>]`: install or update the shell completion; says whether it was installed, updated or already up to date. Run it after every new `keel`.
 - `keel completion zsh|bash`: print a shell completion script.
 
 ## Regulator
 
-- `keel regulate explain [--role <role>] [--project <folder>] <command>`: show how the regulator reads a command line and decides it, with the project's rules.
+- `keel regulate list [--global] [--project <folder>]`: every rule in the order it is checked, with its source (project, global, default).
+- `keel regulate add allow|ask|deny <command> [--reason <text>] [--global]`: add a rule; asks for what is left out.
+- `keel regulate remove [allow|ask|deny] <command> [--global]`: remove a rule.
+- `keel regulate edit [--global]`: edit the rules file in `$EDITOR`; saved only if valid.
+- `keel regulate explain [--role <role>] [--project <folder>] <command>`: show how a command line is read and decided.
 - `keel regulate init [<folder>]`: write a starter `.keel/regulator.json`. See [regulator](regulator.md).
 
 ## Accounts

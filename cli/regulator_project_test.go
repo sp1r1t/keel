@@ -58,7 +58,7 @@ func TestProjectRules(t *testing.T) {
 }
 
 func TestProjectCannotAllowDefaultDenies(t *testing.T) {
-	pr := &ProjectRules{Allow: []string{"git", "sudo", "sleep"}}
+	pr := &RuleSet{Allow: []string{"git", "sudo", "sleep"}}
 	for _, line := range []string{"git push origin main", "sudo ls", "sleep 120"} {
 		if got := Regulate(line, Context{Project: pr}).Decision; got != DecDeny {
 			t.Errorf("%q: got %s, want deny", line, got)
@@ -70,7 +70,7 @@ func TestProjectCannotAllowDefaultDenies(t *testing.T) {
 }
 
 func TestProjectRulesWildcardAndDynamic(t *testing.T) {
-	pr := &ProjectRules{Allow: []string{"deploy staging", "run *"}}
+	pr := &RuleSet{Allow: []string{"deploy staging", "run *"}}
 	for line, want := range map[string]Decision{
 		"deploy staging":  DecAllow,
 		"deploy prod":     DecNone,
@@ -143,7 +143,7 @@ func TestRegulatorHookUsesProject(t *testing.T) {
 	if regulatorHook(in, Context{}) != "" {
 		t.Error("no rule without a project")
 	}
-	got := regulatorHook(in, Context{Project: &ProjectRules{Allow: []string{"make"}}})
+	got := regulatorHook(in, Context{Project: &RuleSet{Allow: []string{"make"}}})
 	if !strings.Contains(got, `"permissionDecision":"allow"`) {
 		t.Errorf("project allow: %s", got)
 	}

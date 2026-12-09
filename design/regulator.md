@@ -1,6 +1,6 @@
 # Keel regulator: design
 
-Status: built for Claude Code in sandboxes: the engine (`cli/regulator.go`), `keel regulate explain`, and the check in the broker's hook. Project rules (`.keel/regulator.json`, `keel regulate init`) are built too. Not built yet: roles, wait-loop detection, Codex and Cursor.
+Status: built for Claude Code in sandboxes: the engine (`cli/regulator.go`), `keel regulate explain`, and the check in the broker's hook. Project rules (`.keel/regulator.json`, `keel regulate init`), a user-level file next to the budget config, and the commands `list`, `add`, `remove`, `edit` and `explain` are built too. Not built yet: roles, wait-loop detection, Codex and Cursor.
 
 Differences from the plan above, found while building:
 

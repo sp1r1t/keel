@@ -29,6 +29,7 @@ Usage:
   keel broker init|install|add|list|check ...   run host commands for sandboxes
   keel regulate explain <command>               show how the regulator decides a command
   keel docs [<topic>|search <words>]            documentation: concepts, how things work
+  keel autocomplete [zsh|bash]                  install or update the shell completion
   keel completion zsh|bash                      print a shell completion script
   keel <command> -h                             help for a command
 
@@ -173,6 +174,8 @@ func main() {
 		err = docsCmd(args[1:])
 	case "completion":
 		err = completion(args[1:])
+	case "autocomplete":
+		err = autocomplete(args[1:])
 	case "sessions":
 		if hasHelp(args[1:]) {
 			fmt.Print(sessionsHelp)

@@ -2,7 +2,7 @@
 title: Installing Keel
 summary: Requirements and the setup steps on a new machine, in order
 order: 4
-commands: [make install-cli, keel init, make keel-image, keel broker init, keel broker install, keel account add, keel completion]
+commands: [make install-cli, keel init, make keel-image, keel broker init, keel broker install, keel account add, keel autocomplete]
 related: [budget, broker, accounts, files]
 ---
 
@@ -62,10 +62,12 @@ It asks for a name, the provider (`anthropic`) and the account's Claude config f
 ## 7. Shell completion
 
 ```
-keel completion zsh > ~/.zsh/completions/_keel
+keel autocomplete
 ```
 
-(a folder in your `$fpath`), or `source <(keel completion bash)` in `~/.bashrc`. Session IDs, accounts and topics of `keel docs` complete with descriptions.
+installs the completion for your shell (from `$SHELL`; or name one: `keel autocomplete zsh`). For zsh it writes `~/.zsh/completions/_keel`, or updates the `_keel` you already have in `~/.zfunc` or `~/.local/share/zsh/site-functions`; that folder must be in your `$fpath`. For bash it writes `~/.local/share/bash-completion/completions/keel`. Run it again after every new `keel`: it says whether the completion was installed, updated or already up to date. Open shells keep the old one until you start a new shell, or in zsh run `unfunction _keel; autoload -Uz _keel`.
+
+Session IDs, accounts, topics of `keel docs` and the rules of `keel regulate remove` complete with descriptions. `keel completion zsh|bash` prints the script instead, if you want to put it somewhere yourself.
 
 ## 8. First sandbox
 

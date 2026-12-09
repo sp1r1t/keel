@@ -1,6 +1,7 @@
 package main
 
 import (
+	"bytes"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -21,8 +22,8 @@ import (
 // matches `npm run lint` and `npm run`, and a * matches any one word. A word with an expansion
 // ($x) matches only *. The sandbox mounts .keel read-only, so the agent cannot edit its rules.
 
-// ProjectRules are the rules of one project.
-type ProjectRules struct {
+// RuleSet are the rules of one project.
+type RuleSet struct {
 	Path  string
 	Allow []string
 	Ask   []ProjectRule
@@ -42,9 +43,20 @@ type projectFile struct {
 
 const projectRulesFile = ".keel/regulator.json"
 
+// globalRulesPath is the user's own rules file, for every project: next to the budget config.
+func globalRulesPath() string {
+	return filepath.Join(filepath.Dir(configPath()), "regulator.json")
+}
+
+// loadGlobalRules reads the user's rules. A missing file is no rules and no error.
+func loadGlobalRules() (*RuleSet, error) { return loadRuleFile(globalRulesPath()) }
+
 // loadProjectRules reads a project's rules. A missing file is no rules and no error.
-func loadProjectRules(dir string) (*ProjectRules, error) {
-	p := filepath.Join(dir, projectRulesFile)
+func loadProjectRules(dir string) (*RuleSet, error) {
+	return loadRuleFile(filepath.Join(dir, projectRulesFile))
+}
+
+func loadRuleFile(p string) (*RuleSet, error) {
 	b, err := os.ReadFile(p)
 	if errors.Is(err, os.ErrNotExist) {
 		return nil, nil
@@ -52,13 +64,21 @@ func loadProjectRules(dir string) (*ProjectRules, error) {
 	if err != nil {
 		return nil, err
 	}
+	return parseRuleSet(p, b)
+}
+
+// parseRuleSet checks the content of a rules file.
+func parseRuleSet(p string, b []byte) (*RuleSet, error) {
 	var f projectFile
 	dec := json.NewDecoder(strings.NewReader(string(b)))
 	dec.DisallowUnknownFields()
 	if err := dec.Decode(&f); err != nil {
 		return nil, fmt.Errorf("%s: %w", p, err)
 	}
-	r := &ProjectRules{Path: p, Allow: f.Allow, Ask: f.Ask, Deny: f.Deny}
+	if err := dec.Decode(&struct{}{}); err == nil {
+		return nil, fmt.Errorf("%s: more than one JSON value", p)
+	}
+	r := &RuleSet{Path: p, Allow: f.Allow, Ask: f.Ask, Deny: f.Deny}
 	for _, c := range r.Allow {
 		if len(strings.Fields(c)) == 0 {
 			return nil, fmt.Errorf("%s: an allow entry is empty", p)
@@ -78,7 +98,7 @@ func loadProjectRules(dir string) (*ProjectRules, error) {
 }
 
 // findProjectRules looks for the rules file in dir and its parents.
-func findProjectRules(dir string) (*ProjectRules, error) {
+func findProjectRules(dir string) (*RuleSet, error) {
 	dir, _ = filepath.Abs(dir)
 	for {
 		if r, err := loadProjectRules(dir); r != nil || err != nil {
@@ -109,33 +129,32 @@ func matchCommand(c Cmd, pattern string) bool {
 	return true
 }
 
-// rulesFor returns the rules for a project: its denies and asks first, then the defaults' denies
-// (a project cannot allow what the defaults deny), then its allows, then the other defaults.
-func rulesFor(p *ProjectRules) []Rule {
+// rulesFor returns the rules in the order they are checked: the project's denies and asks, the
+// user's, the defaults' denies (nobody can allow what the defaults deny), the project's allows, the
+// user's, then the other defaults. The first match decides.
+func rulesFor(global, project *RuleSet) []Rule {
 	defs := defaultRules()
-	if p == nil {
-		return defs
-	}
 	var out []Rule
-	add := func(kind Decision, list []ProjectRule) {
-		for i, x := range list {
-			x := x
-			out = append(out, Rule{ID: fmt.Sprintf("project-%s-%d", kind, i+1), Decision: kind,
-				Match:  func(c Cmd) bool { return matchCommand(c, x.Command) },
-				Reason: func(Cmd) string { return x.Reason }})
+	for _, set := range []struct {
+		name string
+		r    *RuleSet
+	}{{"project", project}, {"global", global}} {
+		if set.r != nil {
+			out = append(out, set.r.rules(set.name, DecDeny, DecAsk)...)
 		}
 	}
-	add(DecDeny, p.Deny)
-	add(DecAsk, p.Ask)
 	for _, r := range defs {
 		if r.Decision == DecDeny {
 			out = append(out, r)
 		}
 	}
-	for i, a := range p.Allow {
-		a := a
-		out = append(out, Rule{ID: fmt.Sprintf("project-allow-%d", i+1), Decision: DecAllow,
-			Match: func(c Cmd) bool { return matchCommand(c, a) }})
+	for _, set := range []struct {
+		name string
+		r    *RuleSet
+	}{{"project", project}, {"global", global}} {
+		if set.r != nil {
+			out = append(out, set.r.rules(set.name, DecAllow)...)
+		}
 	}
 	for _, r := range defs {
 		if r.Decision != DecDeny {
@@ -143,6 +162,64 @@ func rulesFor(p *ProjectRules) []Rule {
 		}
 	}
 	return out
+}
+
+// rules turns the entries of the given kinds into rules; source ("project" or "global") names them.
+func (s *RuleSet) rules(source string, kinds ...Decision) []Rule {
+	var out []Rule
+	for _, kind := range kinds {
+		switch kind {
+		case DecAllow:
+			for i, a := range s.Allow {
+				a := a
+				out = append(out, Rule{ID: fmt.Sprintf("%s-allow-%d", source, i+1), Decision: DecAllow, Desc: a,
+					Match: func(c Cmd) bool { return matchCommand(c, a) }})
+			}
+		case DecAsk, DecDeny:
+			list := s.Ask
+			if kind == DecDeny {
+				list = s.Deny
+			}
+			for i, x := range list {
+				x := x
+				out = append(out, Rule{ID: fmt.Sprintf("%s-%s-%d", source, kind, i+1), Decision: kind, Desc: x.Command,
+					Match:  func(c Cmd) bool { return matchCommand(c, x.Command) },
+					Reason: func(Cmd) string { return x.Reason }})
+			}
+		}
+	}
+	return out
+}
+
+// save writes the rule set to its path, atomically.
+func (s *RuleSet) save() error {
+	b, err := json.MarshalIndent(projectFile{Allow: s.Allow, Ask: s.Ask, Deny: s.Deny}, "", "  ")
+	if err != nil {
+		return err
+	}
+	return writeRuleFile(s.Path, b)
+}
+
+func writeRuleFile(path string, b []byte) error {
+	if err := os.MkdirAll(filepath.Dir(path), 0o755); err != nil {
+		return err
+	}
+	tmp, err := os.CreateTemp(filepath.Dir(path), ".regulator-*.json")
+	if err != nil {
+		return err
+	}
+	defer os.Remove(tmp.Name())
+	if _, err := tmp.Write(append(bytes.TrimRight(b, "\n"), '\n')); err != nil {
+		tmp.Close()
+		return err
+	}
+	if err := tmp.Close(); err != nil {
+		return err
+	}
+	if err := os.Chmod(tmp.Name(), 0o644); err != nil {
+		return err
+	}
+	return os.Rename(tmp.Name(), path)
 }
 
 // starterRules suggests an allow list from the files in a project folder.

@@ -2,7 +2,7 @@
 title: Regulator
 summary: How Keel guides the shell commands of a sandboxed agent, and how to see why one was allowed or refused
 order: 15
-commands: [keel regulate explain, keel regulate init]
+commands: [keel regulate list, keel regulate add, keel regulate remove, keel regulate edit, keel regulate explain, keel regulate init]
 related: [layers, security, broker, budget]
 ---
 
@@ -30,13 +30,9 @@ The line is parsed as Bash, so the regulator sees every command in it, also thos
 - **Denied, with advice:** git that uses the remote (`push`, `pull`, `fetch`, `clone`); `sudo`; `export NAME=value`; a variable as the command word; `sleep` over 30 seconds; an interpreter fed a script on stdin.
 - **No rule:** everything else, such as `make`, `jest` and `npm`, until the project says otherwise (next section). Claude Code's own prompt decides those.
 
-## Project rules
+## Your rules: project and global
 
-Commands like `make test`, `jest` or `npm run lint` are specific to a project, so the project lists them in `.keel/regulator.json`:
-
-    keel regulate init
-
-writes a starter file with an allow list guessed from the project's files (`Makefile`, `package.json`, `go.mod`, Gradle). Edit it:
+Commands like `make test`, `jest` or `npm run lint` are specific to a project, so a project lists them in `.keel/regulator.json`. Rules that are about you, such as "never `npx`" or "always allow `gh pr view`", go in your own file, `{{config}}/regulator.json`, which applies to every project. Both files have the same format:
 
     {
       "allow": ["make", "jest", "npm test", "npm run *"],
@@ -46,15 +42,43 @@ writes a starter file with an allow list guessed from the project's files (`Make
 
 - A command is matched word by word from the program on, after wrappers (`timeout 60 jest x` is `jest x`) are removed. `npm run` matches `npm run lint`; a `*` matches any one word. A word with an expansion (`$x`) matches only `*`.
 - `ask` and `deny` entries need a `reason`: it is what the agent is told, so say what to do instead.
-- Order: your denies and asks first, then the default denies, then your allows, then the other defaults. A project cannot allow what the defaults deny (remote git, `sudo`, and so on); it can allow what they only ask about, such as `git commit`.
-- The broker reads the file on every command, so changes apply at once. A file with an error is ignored, with a note in the broker log, and the defaults apply. `keel regulate explain` shows the error.
-- Commit the file. The sandbox mounts `.keel` read-only, so the agent cannot change its own rules; it can ask you to.
+- **Order:** the project's denies and asks, then yours, then the built-in denies, then the project's allows, then yours, then the other built-ins. The first match decides. So a project is more specific than your own file, and neither can allow what the built-ins deny (remote git, `sudo`, and so on). You can allow what they only ask about, such as `git commit`.
+- The broker reads both files on every command, so changes apply at once. A file with an error is ignored, with a note in the broker log, and the other rules apply. `keel regulate explain` shows the error.
+- Commit the project file. The sandbox mounts `.keel` read-only, so the agent cannot change its own rules; it can ask you to.
+
+## Editing the rules
+
+Without `--global`, these work on the project of the current folder (found upward), or on `--project <folder>`. With `--global` they work on your own file.
+
+    keel regulate init
+
+writes a starter project file, with an allow list guessed from the project's files (`Makefile`, `package.json`, `go.mod`, Gradle).
+
+    keel regulate list
+
+shows every rule in the order it is checked, each marked `project`, `global` or `default`. The built-in ones are listed too, and cannot be edited.
+
+    keel regulate add allow "npm run *"
+
+    keel regulate add deny npx --reason "Install the tool and run it directly."
+
+    keel regulate add allow "gh pr view" --global
+
+adds a rule. Anything you leave out is asked for. It tells you when a built-in deny would still win.
+
+    keel regulate remove "npm run *"
+
+removes the entries with that command (`remove deny npx` limits it to one kind).
+
+    keel regulate edit --global
+
+opens the file in `$VISUAL` or `$EDITOR` and saves it only if it is valid; otherwise it offers to edit again and leaves the file as it was.
 
 ## See why
 
     keel regulate explain 'cd app && timeout 60 jest a.test.js && git push origin main'
 
-prints each command found, the rule that decided it, and the decision for the line. It uses the project rules found from the current folder upward (`--project <folder>` names another). It needs no sandbox, so you can test a command before the agent runs it.
+prints each command found, the rule that decided it, and the decision for the line. It uses your rules and the project rules found from the current folder upward (`--project <folder>` names another). It needs no sandbox, so you can test a command before the agent runs it.
 
 ## Where it runs and how to turn it off
 

@@ -52,7 +52,7 @@ Measured on a Mac (Apple Silicon, macOS 15.5) with the VM driver:
    - Files: Landlock rules for read-only and read-write paths. They apply inside mounts too: in a read-write mount, writes outside the paths the policy allows are refused.
    - Network: all traffic goes through OpenShell's proxy, allowed per program and per host. VM sandboxes have no network interface of their own.
    - System calls: seccomp.
-3. **Hooks in the agent:** token budget, agent cap and command rules.
+3. **Hooks in the agent:** token budget and agent cap (hard limits), and command rules (guidance only; see `design/regulator.md`). Layers and their split: `docs/layers.md`.
 
 ## Mounts
 

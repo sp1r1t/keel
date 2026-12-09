@@ -1,7 +1,7 @@
 ---
 title: Installing Keel
 summary: Requirements and the setup steps on a new machine, in order
-order: 3
+order: 4
 commands: [make install-cli, keel init, make keel-image, keel broker init, keel broker install, keel account add, keel completion]
 related: [budget, broker, accounts, files]
 ---

@@ -1,7 +1,7 @@
 ---
 title: Command reference
 summary: Every keel command and option, and the host client inside sandboxes
-order: 13
+order: 14
 commands: [keel, host]
 related: [overview, install, files]
 ---
@@ -12,6 +12,10 @@ related: [overview, install, files]
 
 - `keel init [--account <claude config dir>]`: create or update the shared agent home (managed settings with the budget hooks, `CLAUDE.md`). See [agent homes](agent-homes.md).
 - `keel completion zsh|bash`: print a shell completion script.
+
+## Regulator
+
+- `keel regulate explain [--role <role>] <command>`: show how the regulator reads a command line and decides it. See [regulator](regulator.md).
 
 ## Accounts
 

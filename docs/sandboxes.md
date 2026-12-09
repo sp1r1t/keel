@@ -1,7 +1,7 @@
 ---
 title: Sandboxes
 summary: Main sandboxes per project folder - what they contain, reach and keep, and their life cycle
-order: 4
+order: 5
 commands: [keel start, keel stop, keel delete, keel start --recreate]
 related: [sessions, accounts, agent-homes, security]
 ---

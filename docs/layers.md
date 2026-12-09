@@ -1,0 +1,63 @@
+---
+title: Layers
+summary: The two layers of Keel, hard limits and guidance, and why safety never depends on the second
+order: 3
+related: [overview, concepts, regulator, security, broker, budget]
+---
+
+Keel has two kinds of layers around an agent. They do different jobs, and one must never be mistaken for the other.
+
+## The two layers
+
+**Layer 1: the sandbox. Hard limits.**
+
+- It decides what the agent *can* do: which folders exist, which hosts the network reaches, which host tools run, how much it may spend.
+- The agent cannot change these limits, and it does not need to cooperate with them.
+- If everything in layer 2 failed, the damage would still be contained here.
+- Parts: OpenShell isolation, read-only settings and hooks, network policy, credential placeholder, [broker](broker.md), [budget](budget.md). See [security](security.md).
+
+**Layer 2: the factory. Guidance.**
+
+- It decides how the agent *should* work inside the sandbox, so that it works smoothly, cheaply and well.
+- It is not a security boundary. A rule here may be wrong, or too strict, or skipped, and nothing breaks that the sandbox does not already contain.
+- Parts:
+  - **Regulator** (built, see [regulator](regulator.md)): checks each shell command the agent runs. It allows the safe ones without asking you, asks you about the unusual ones, and refuses the rest with a message that tells the agent what to do instead.
+  - **Quality checks** (planned): deterministic scripts, such as a linter that runs after every edit and sends its errors back to the agent, so repeated mistakes stop reaching you in review.
+  - **Orchestration** (planned): turns a written plan into work done by separate worker agents, with a test gate after each group of steps. The workers run in their own sandboxes, so they cannot step on each other.
+
+## Picture
+
+```mermaid
+flowchart TB
+  subgraph host["Your machine"]
+    broker["Host broker<br/>checked Gradle, adb, nmap"]
+    state["Budget state<br/>and logins"]
+    subgraph sandbox["Layer 1: Sandbox, hard limits"]
+      subgraph factory["Layer 2: Factory, guidance"]
+        orch["Orchestrator<br/>plan, workers, gates"]
+        reg["Regulator<br/>allow, ask, deny + advice"]
+        lint["Quality checks<br/>lint after each edit"]
+        agent["Agent"]
+      end
+    end
+  end
+  orch -->|starts and checks| agent
+  agent -->|shell command| reg
+  agent -->|file edit| lint
+  reg -->|advice or go ahead| agent
+  lint -->|errors to fix| agent
+  sandbox -->|only checked commands| broker
+  sandbox -.->|budget check| state
+```
+
+## Why keep them apart
+
+- **Safety does not depend on guidance.** An agent can ignore advice, find a command no rule foresaw, or be talked into something. The sandbox holds anyway.
+- **Guidance can be strict without being dangerous.** Because a mistake in a rule costs at most a wasted step, rules can be many and opinionated: use the project's own test command, no `npx`, no waiting loops, no commits without asking.
+- **Each layer has one owner.** You decide layer 1 per sandbox. Each project can shape its own layer 2.
+- **Layer 2 makes a sandbox worth running unattended.** With layer 1 alone, you are asked about everything or nothing. With layer 2, routine commands go through, and you are asked only about what is worth your attention.
+
+## Status
+
+- Layer 1: built and in daily use. See [overview](overview.md).
+- Layer 2: the [regulator](regulator.md) is built for Claude Code in sandboxes. Quality checks and orchestration are planned. The design is in `design/regulator.md` in the repository.

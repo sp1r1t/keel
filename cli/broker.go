@@ -112,6 +112,8 @@ type BrokerConfig struct {
 	// HappierTools are the Happier MCP tools sandboxed sessions may call; unset means
 	// defaultHappierTools.
 	HappierTools []string `json:"happier_mcp_tools,omitempty"`
+	// NoRegulator turns the command regulator off (see design/regulator.md).
+	NoRegulator bool `json:"no_regulator,omitempty"`
 }
 
 type Mount struct {
@@ -879,6 +881,19 @@ func handleHook(w http.ResponseWriter, req *http.Request) {
 	}
 	if out.Len() > 0 {
 		logRequest(name, []string{"hook", in.HookEventName, in.ToolName}, "denied")
+	} else if c, err := loadBrokerConfig(); err == nil && !c.NoRegulator {
+		// The budget allowed the call: the regulator advises on shell commands.
+		if r := regulatorHook(in, Context{}); r != "" {
+			out.WriteString(r)
+			var d struct {
+				H struct {
+					D string `json:"permissionDecision"`
+				} `json:"hookSpecificOutput"`
+			}
+			if json.Unmarshal([]byte(r), &d) == nil && d.H.D != "allow" {
+				logRequest(name, []string{"hook", "regulator", d.H.D}, "regulator")
+			}
+		}
 	}
 	w.Header().Set("Content-Type", "application/json")
 	io.WriteString(w, out.String())

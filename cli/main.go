@@ -27,6 +27,7 @@ Usage:
   keel {{b}} set|revoke <session> ...          fix a session's limit, or undo grants
   keel budget hook                              run as a Claude Code hook
   keel broker init|install|add|list|check ...   run host commands for sandboxes
+  keel regulate explain <command>               show how the regulator decides a command
   keel docs [<topic>|search <words>]            documentation: concepts, how things work
   keel completion zsh|bash                      print a shell completion script
   keel <command> -h                             help for a command
@@ -164,6 +165,8 @@ func main() {
 		err = keelStop(args[1:], true)
 	case "broker":
 		err = broker(args[1:])
+	case "regulate":
+		err = regulate(args[1:])
 	case "agent":
 		err = agentCommand(args[1:])
 	case "docs":

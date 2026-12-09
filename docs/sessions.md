@@ -1,7 +1,7 @@
 ---
 title: Sessions
 summary: Listing sessions, resuming them, and what resuming after a pause costs
-order: 5
+order: 6
 commands: [keel sessions, keel resume, keel budget status]
 related: [budget, sandboxes, concepts]
 ---

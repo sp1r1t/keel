@@ -3,7 +3,7 @@ title: Keel overview
 summary: What Keel is, its parts, and where to start
 order: 1
 commands: [keel docs, keel start, keel sessions]
-related: [concepts, install, sandboxes]
+related: [layers, concepts, install, sandboxes]
 ---
 
 Keel runs coding agents in sandboxes and keeps them within limits you set. Claude Code is supported now; Codex and Cursor are planned.
@@ -19,8 +19,11 @@ Keel is built on [OpenShell](https://github.com/ai-openshell/openshell), which p
 
 ## The parts
 
-- **`keel`**: one command (Go, no dependencies) for everything below. It runs on the host.
+Keel has two kinds of layers: hard limits (the sandbox) and guidance inside it. See [layers](layers.md).
+
+- **`keel`**: one command (Go, with one library, a shell parser) for everything below. It runs on the host.
 - **Sandboxes**: one main sandbox per project folder, started with `keel start`. See [sandboxes](sandboxes.md).
+- **Regulator**: guidance for the shell commands of a sandboxed agent. See [regulator](regulator.md).
 - **Budget hook**: `keel budget hook`, run by Claude Code before every tool call. See [budget](budget.md).
 - **Accounts**: the logins sandboxes use, chosen per session. See [accounts](accounts.md).
 - **Broker**: a service on the host that runs approved host commands for sandboxes. See [broker](broker.md).

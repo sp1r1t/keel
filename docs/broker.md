@@ -1,7 +1,7 @@
 ---
 title: Host broker
 summary: How sandboxes run Gradle, adb, device and nmap on the host, and the rules for each
-order: 8
+order: 9
 commands: [keel broker init, keel broker install, keel broker status, keel broker add, keel broker check, host]
 related: [sandboxes, security, files]
 ---

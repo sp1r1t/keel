@@ -1,7 +1,7 @@
 ---
 title: Token budget
 summary: How sessions are limited to a share of the 5-hour window, and how to change limits
-order: 7
+order: 8
 commands: [keel budget hook, keel budget status, keel sessions]
 related: [sessions, accounts, security, files]
 ---

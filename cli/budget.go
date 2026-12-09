@@ -493,8 +493,9 @@ func runHook(data []byte, w io.Writer, kind, accountDir string) error {
 	if usedPct >= limit {
 		deny(w, fmt.Sprintf("Token budget used up: this session used %.1f%% of the %g-hour usage window; its limit is %.1f%%. "+
 			"Do not call any more tools. Reply to the user with a short handoff note: what is done, what is left, and the next step. "+
-			"The budget frees up as usage ages out of the window, or the user can grant more with: keel budget grant %s <percent>",
-			usedPct, c.WindowHours, limit, in.SessionID))
+			"The budget frees up as usage ages out of the window. To give more now, end your reply with this command alone in a fenced code block, "+
+			"so the user can copy it, and tell them to change 10 to the percentage points to add:\n\n```\nkeel %s %s 10\n```",
+			usedPct, c.WindowHours, limit, cmdGrant, in.SessionID))
 		return nil
 	}
 	if in.ToolName == "Agent" || in.ToolName == "Task" {

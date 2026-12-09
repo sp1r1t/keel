@@ -1,7 +1,7 @@
 ---
 title: Happier and other programs
 summary: Steer sandboxed Claude, Cursor and Codex sessions from the Happier app; why Happier stays on the host
-order: 9
+order: 10
 commands: [keel agent claude, keel-claude, keel agent cursor, keel-cursor, keel agent codex, keel-codex]
 related: [sandboxes, broker, security, accounts]
 ---

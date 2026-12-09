@@ -1,9 +1,9 @@
 ---
 title: Security model
 summary: What Keel protects against, the layers that do it, and the known gaps
-order: 11
+order: 12
 commands: [keel start, keel broker check, openshell rule get]
-related: [sandboxes, accounts, broker, budget, agent-homes]
+related: [layers, sandboxes, accounts, broker, budget, agent-homes]
 ---
 
 Keel assumes the agent may make mistakes, or be talked into something by a file, a web page or a dependency it reads. It does not assume the agent is your enemy with unlimited time: some limits below are seatbelts rather than locks, and each page says which.
@@ -17,6 +17,8 @@ Keel assumes the agent may make mistakes, or be talked into something by a file,
 - **Your network:** the sandbox reaches the Claude API and the broker, nothing else.
 
 ## The layers
+
+These are the hard limits of [layer 1](layers.md). Guidance inside the sandbox is a separate, softer layer 2 that this page does not rely on.
 
 1. **Sandbox isolation (OpenShell).** A container with Landlock and seccomp on Linux, a VM on macOS. Only the mounts Keel lists exist inside. Landlock is a hard requirement: on a kernel without it, the sandbox is not created. See [sandboxes](sandboxes.md).
 2. **Read-only project settings.** The project's `.claude`, `.codex` and `.cursor` folders, git hooks and git config are mounted read-only, so the agent cannot change its own permissions or plant a hook that runs later on the host.

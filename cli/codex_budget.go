@@ -105,7 +105,8 @@ func codexHook(w io.Writer, c *Config, st *State, in HookInput, kind string, now
 	if used >= limit {
 		deny(w, fmt.Sprintf("Token budget used up: this session used %.1f%% of Codex's %g-hour usage window; its limit is %.1f%%. "+
 			"Do not call any more tools. Reply to the user with a short handoff note: what is done, what is left, and the next step. "+
-			"The user can grant more with: keel %s %s <percent>",
+			"To give more now, end your reply with this command alone in a fenced code block, "+
+			"so the user can copy it, and tell them to change 10 to the percentage points to add:\n\n```\nkeel %s %s 10\n```",
 			used, win.WindowMinutes/60, limit, cmdGrant, in.SessionID))
 	}
 	return nil

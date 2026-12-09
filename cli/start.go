@@ -85,7 +85,12 @@ enabled by configuration. A refused command says why; do not try to work around 
 refusal, ask the user instead.
 
 Your token budget is checked on every tool call. When it is used up, stop and write
-a short handoff note: what is done, what is left, and the next step.
+a short handoff note: what is done, what is left, and the next step. Then give the
+user the command to give more budget, alone in a fenced code block, as the refusal
+message shows.
+
+Always put every command the user should run in a fenced code block, one command per
+block, so it can be copied.
 `
 
 func keelDataDir() string { return filepath.Join(home(), ".local", "share", "keel") }

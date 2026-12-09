@@ -1,7 +1,7 @@
 ---
 title: Accounts and logins
 summary: Accounts, how logging in works, and how the token is kept away from the agent
-order: 6
+order: 7
 commands: [keel accounts, keel account add, keel account default, keel account remove, keel login, keel start --account, keel resume --account]
 related: [budget, security, sandboxes]
 ---

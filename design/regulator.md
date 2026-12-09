@@ -101,7 +101,7 @@ Kept small. It covers what any project needs; everything else is project configu
 - **Allow, no prompt:** read and inspect tools (`cat`, `ls`, `grep`, `rg`, `find`, `head`, `tail`, `wc`, `diff`, `jq`, `stat`); read-only git (`status`, `diff`, `log`, `show`, `blame`, `grep`, `ls-files`, `stash list`); the project's test and lint commands, named in the project's rules.
 - **Ask:** git that changes local state (`add`, `commit`, `checkout`, `stash`, `revert`, `reset`), package installs.
 - **Deny with advice:**
-  - git that talks to a remote (`push`, `pull`, `fetch`, `clone`): "Ask the user to run it."
+  - git that talks to a remote (`push`, `pull`, `fetch`, `clone`): "Give the user the command to run, in a copy block."
   - `sudo`.
   - A variable as the command word: "Write the command inline."
   - Waits over 30 seconds, and loops that cannot end early: "Run in the foreground with a timeout, or schedule a later check."

@@ -46,6 +46,16 @@ Commands like `make test`, `jest` or `npm run lint` are specific to a project, s
 - The broker reads both files on every command, so changes apply at once. A file with an error is ignored, with a note in the broker log, and the other rules apply. `keel regulate explain` shows the error.
 - Commit the project file. The sandbox mounts `.keel` read-only, so the agent cannot change its own rules; it can ask you to.
 
+## Teaching the regulator
+
+The sandbox instructions tell the agent: follow a refusal's advice and do not try another form of the same command; and when a command it needs was refused, or you had to approve it, end the reply with the command that would allow it, alone in a copy block, with the project folder in it so you can run it from anywhere:
+
+    keel regulate add allow "npm run *" --project /path/to/project
+
+You copy that one line instead of editing JSON. Add `--global` to allow it in every project. Commands that only you can run, such as `git push`, also arrive in a copy block.
+
+These instructions are part of the shared `CLAUDE.md`. Run `keel init` after installing a new `keel` to refresh it (see [agent homes](agent-homes.md)).
+
 ## Editing the rules
 
 Without `--global`, these work on the project of the current folder (found upward), or on `--project <folder>`. With `--global` they work on your own file.

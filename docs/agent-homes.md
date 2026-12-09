@@ -13,7 +13,7 @@ Your own Claude config folders (`~/.claude`, `~/.claude-7bit`, ...) are never mo
 `{{data}}/homes/claude/shared`, mounted read-only at `/etc/claude-code` in every sandbox:
 
 - `managed-settings.json`: Claude Code's managed settings, which take precedence over every other settings file. They hold the budget hooks (`host --hook`). Because the mount is read-only, an agent cannot remove its own hooks. `keel init` rewrites this file.
-- `CLAUDE.md`: instructions for every sandboxed agent: what the sandbox is, how to use `host`, which host commands exist, and to stop with a handoff note when the budget is used up. `keel init` writes it once; after that it is yours to edit.
+- `CLAUDE.md`: instructions for every sandboxed agent: what the sandbox is, how to use `host`, which host commands exist, to stop with a handoff note when the budget is used up, and how to hand you the command that teaches the regulator a new rule. Keel's part sits between two marker lines and is rewritten by every `keel init`, so improvements reach existing sandboxes. Text you write outside the markers is kept. A file from before the markers existed is saved as `CLAUDE.md.bak` and replaced; copy your own text from it back in.
 
 ## Writable part per sandbox
 

@@ -431,7 +431,7 @@ func defaultRuleList() []Rule {
 			s, _ := gitSub(c)
 			return s == "push" || s == "pull" || s == "fetch" || s == "clone"
 		}, Reason: func(c Cmd) string {
-			return "Git operations that use the remote are not done from a sandbox. Ask the user to run `" + c.Original + "` directly."
+			return "Git operations that use the remote are not done from a sandbox. Give the user `" + c.Original + "` to run themselves, alone in a fenced code block so they can copy it."
 		}},
 		deny("variable-as-command", func(c Cmd) bool { return variableWord.MatchString(c.Words[0]) },
 			"A variable that holds the command to run hides that command from every rule. If it is used once, write the command inline. "+

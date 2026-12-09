@@ -27,7 +27,7 @@ Written by Keel; you rarely need to look inside. Also refused to agents.
 
 ## Data: `{{data}}`
 
-- `homes/claude/shared/`: the shared agent home, read-only in sandboxes: `managed-settings.json` (rewritten by `keel init`) and `CLAUDE.md` (written once, then yours).
+- `homes/claude/shared/`: the shared agent home, read-only in sandboxes: `managed-settings.json` (rewritten by `keel init`) and `CLAUDE.md` (Keel's part between marker lines is rewritten by `keel init`; your own text outside the markers is kept).
 - `homes/claude/<sandbox>/`: each sandbox's own agent home: transcripts, to-dos, Claude Code's settings. Kept by `keel delete`; remove it by hand to forget a sandbox's history. See [agent homes](agent-homes.md).
 - `keel-rootfs.tar` (macOS only): the sandbox image for the VM driver. `KEEL_IMAGE` names another image or file.
 

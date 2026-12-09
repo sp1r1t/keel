@@ -91,6 +91,17 @@ message shows.
 
 Always put every command the user should run in a fenced code block, one command per
 block, so it can be copied.
+
+Your shell commands are checked by Keel's regulator. A refused command comes with advice:
+follow it, and do not try another form of the same command. When a command you need is
+refused, or the user had to approve it, end your reply with the command that would allow
+it, alone in a fenced code block, with the project folder you work in so it can be run
+from anywhere, and * for the parts that vary:
+
+    keel regulate add allow "npm run *" --project <your project folder>
+
+Add --global to allow it in every project. Commands that only the user can run, such as
+git push, go in a fenced code block as well.
 `
 
 func keelDataDir() string { return filepath.Join(home(), ".local", "share", "keel") }
@@ -138,14 +149,13 @@ func keelInit(args []string) error {
 		return err
 	}
 	md := filepath.Join(sharedHome(), "CLAUDE.md")
-	if _, err := os.Stat(md); errors.Is(err, os.ErrNotExist) {
-		if err := os.WriteFile(md, []byte(sandboxClaudeMD), 0o644); err != nil {
-			return err
-		}
+	mdStatus, err := installSandboxMD(md)
+	if err != nil {
+		return err
 	}
 	fmt.Printf("agent home, shared part (read-only in sandboxes): %s\n", tilde(sharedHome()))
 	fmt.Printf("  managed-settings.json  budget hooks; rewritten by every keel init\n")
-	fmt.Printf("  CLAUDE.md              instructions for sandboxed agents; yours to edit\n")
+	fmt.Printf("  CLAUDE.md              instructions for sandboxed agents: Keel's part is rewritten by every keel init (%s); text outside it is yours\n", mdStatus)
 
 	// Budget calibration: sandboxes count against the account they log in with.
 	raw := map[string]json.RawMessage{}

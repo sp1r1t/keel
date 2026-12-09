@@ -13,13 +13,15 @@ import (
 	"path/filepath"
 	"strconv"
 	"strings"
+
+	"keel/checks"
 )
 
 const help = `host: run a command on the host through the Keel broker
 
 Usage:
   host [--tail N] <tool> <args>...
-  host --hook          Claude Code hook: budget check on the host (stdin JSON)
+  host --hook          Claude Code hook (stdin JSON): budget and command checks on the host, quality checks here
 
 The broker runs the command in the current folder, on the host, if this
 sandbox's profile allows it. Full output goes to a log file in the project
@@ -77,6 +79,22 @@ func token() string {
 func hook() {
 	data, err := io.ReadAll(os.Stdin)
 	if err != nil {
+		return
+	}
+	var ev struct {
+		Event string `json:"hook_event_name"`
+	}
+	if json.Unmarshal(data, &ev) == nil && ev.Event == "PostToolUse" {
+		// Quality checks run here, in the sandbox, on the file just edited. They need no broker.
+		out, err := checks.Decide(data, checks.Options{
+			SharedFile: envOr("KEEL_CHECKS_SHARED", "/etc/claude-code/checks.json"),
+			StateDir:   filepath.Join(os.TempDir(), "keel-checks"),
+		})
+		if err != nil {
+			fmt.Fprintln(os.Stderr, "host: quality checks skipped:", err)
+			return
+		}
+		fmt.Print(out)
 		return
 	}
 	req, _ := http.NewRequest("POST", strings.TrimSuffix(brokerURL(), "/")+"/v1/hook", bytes.NewReader(data))
@@ -167,4 +185,11 @@ func main() {
 		}
 	}
 	fail(125, "the broker closed the connection before the command finished (HTTP %d)", resp.StatusCode)
+}
+
+func envOr(name, def string) string {
+	if v := os.Getenv(name); v != "" {
+		return v
+	}
+	return def
 }

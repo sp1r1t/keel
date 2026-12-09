@@ -15,6 +15,7 @@ Yours to edit. Agents' tool calls that mention this folder are refused.
 - `budget.json`: window, kinds, calibration per account, model prices. Read on every hook call. `KEEL_BUDGET_CONFIG` points Keel at another file, and the rest of this folder moves with it. See [budget](budget.md).
 - `broker.json`: the broker's tools, profiles and limits, written by `keel broker init`. Read on every request. `KEEL_BROKER_CONFIG` overrides it. See [broker](broker.md).
 - `accounts.json`: the accounts, their provider, Claude config folder and the default. Written by `keel account`.
+- `checks.json`: your own quality checks, for every project. Written by `keel checks add --global`; copied into the shared agent home for sandboxes. See [checks](checks.md).
 - `regulator.json`: your own regulator rules, for every project. Written by `keel regulate add --global`. See [regulator](regulator.md).
 - `tokens/<account>`: each account's login token. The folder and files are readable only by you. See [accounts](accounts.md).
 
@@ -34,6 +35,7 @@ Written by Keel; you rarely need to look inside. Also refused to agents.
 ## In each project
 
 - `.keel/logs/`: the full output of every broker command. Safe to delete; add `.keel/logs/` to `.gitignore`.
+- `.keel/checks.json`: the project's quality checks (see [checks](checks.md)). Commit it.
 - `.keel/regulator.json`: the project's regulator rules (see [regulator](regulator.md)). Commit it. The sandbox mounts `.keel` read-only, so the agent cannot edit it; sandboxes started before this change get the protection when they are recreated.
 
 ## Your Claude config folders

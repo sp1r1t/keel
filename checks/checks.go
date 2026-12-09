@@ -1,0 +1,456 @@
+// Package checks runs a project's quality checks on a file an agent just edited and turns the
+// findings into a hook answer for the agent. It uses only the standard library, because the
+// sandbox's host client links it. See design/quality-checks.md.
+package checks
+
+import (
+	"bytes"
+	"crypto/sha256"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"os"
+	"os/exec"
+	"path"
+	"path/filepath"
+	"strings"
+	"syscall"
+	"time"
+)
+
+// Check is one command that runs on an edited file.
+type Check struct {
+	ID           string   `json:"id"`
+	Files        []string `json:"files"`
+	Exclude      []string `json:"exclude,omitempty"`
+	Run          []string `json:"run"`
+	Fix          []string `json:"fix,omitempty"`
+	FailOnOutput bool     `json:"fail_on_output,omitempty"` // fail when the command prints anything, whatever its exit status
+	Timeout      int      `json:"timeout,omitempty"`        // seconds; 0 means DefaultTimeout
+}
+
+// File is a checks file: the project's .keel/checks.json or the user's.
+type File struct {
+	Path   string  `json:"-"`
+	Checks []Check `json:"checks"`
+}
+
+const (
+	// ProjectFile is where a project's checks live, relative to the project folder.
+	ProjectFile    = ".keel/checks.json"
+	DefaultTimeout = 20
+	maxTimeout     = 300
+	maxLines       = 40
+	maxBytes       = 2048
+	captureBytes   = 64 << 10
+	// RepeatLimit is how many identical failures in a row end the retrying.
+	RepeatLimit = 3
+)
+
+// Parse reads and validates a checks file.
+func Parse(p string, b []byte) (*File, error) {
+	f := &File{Path: p}
+	dec := json.NewDecoder(bytes.NewReader(b))
+	dec.DisallowUnknownFields()
+	if err := dec.Decode(f); err != nil {
+		return nil, fmt.Errorf("%s: %w", p, err)
+	}
+	seen := map[string]bool{}
+	for i, c := range f.Checks {
+		switch {
+		case strings.TrimSpace(c.ID) == "":
+			return nil, fmt.Errorf("%s: check %d has no id", p, i+1)
+		case seen[c.ID]:
+			return nil, fmt.Errorf("%s: two checks have the id %q", p, c.ID)
+		case len(c.Files) == 0:
+			return nil, fmt.Errorf("%s: check %q has no files patterns", p, c.ID)
+		case len(c.Run) == 0 || strings.TrimSpace(c.Run[0]) == "":
+			return nil, fmt.Errorf("%s: check %q has no run command", p, c.ID)
+		case c.Timeout < 0 || c.Timeout > maxTimeout:
+			return nil, fmt.Errorf("%s: check %q: timeout must be 1 to %d seconds", p, c.ID, maxTimeout)
+		}
+		seen[c.ID] = true
+	}
+	return f, nil
+}
+
+// Load reads a checks file. A missing file is no checks and no error.
+func Load(p string) (*File, error) {
+	b, err := os.ReadFile(p)
+	if errors.Is(err, os.ErrNotExist) {
+		return nil, nil
+	}
+	if err != nil {
+		return nil, err
+	}
+	return Parse(p, b)
+}
+
+// Save writes a checks file, atomically.
+func (f *File) Save() error {
+	b, err := json.MarshalIndent(f, "", "  ")
+	if err != nil {
+		return err
+	}
+	if err := os.MkdirAll(filepath.Dir(f.Path), 0o755); err != nil {
+		return err
+	}
+	tmp, err := os.CreateTemp(filepath.Dir(f.Path), ".checks-*.json")
+	if err != nil {
+		return err
+	}
+	defer os.Remove(tmp.Name())
+	if _, err := tmp.Write(append(b, '\n')); err != nil {
+		tmp.Close()
+		return err
+	}
+	if err := tmp.Close(); err != nil {
+		return err
+	}
+	if err := os.Chmod(tmp.Name(), 0o644); err != nil {
+		return err
+	}
+	return os.Rename(tmp.Name(), f.Path)
+}
+
+// FindProject looks for the project's checks file from dir upward. It returns the file (nil when
+// there is none) and the project folder, the one that holds .keel.
+func FindProject(dir string) (*File, string, error) {
+	dir, err := filepath.Abs(dir)
+	if err != nil {
+		return nil, "", err
+	}
+	for {
+		p := filepath.Join(dir, ProjectFile)
+		if _, err := os.Stat(p); err == nil {
+			f, err := Load(p)
+			return f, dir, err
+		}
+		up := filepath.Dir(dir)
+		if up == dir {
+			return nil, "", nil
+		}
+		dir = up
+	}
+}
+
+// Match reports whether the slash-separated relative path matches a glob. A pattern without a
+// slash matches the file name anywhere ("*.go"); with one it matches the whole path, and ** stands
+// for any number of folders ("src/**/*.js").
+func Match(pattern, rel string) bool {
+	rel = filepath.ToSlash(rel)
+	if !strings.Contains(pattern, "/") {
+		ok, _ := path.Match(pattern, path.Base(rel))
+		return ok
+	}
+	return matchSegs(strings.Split(pattern, "/"), strings.Split(rel, "/"))
+}
+
+func matchSegs(pat, name []string) bool {
+	for len(pat) > 0 {
+		if pat[0] == "**" {
+			for len(pat) > 1 && pat[1] == "**" {
+				pat = pat[1:]
+			}
+			if len(pat) == 1 {
+				return true
+			}
+			for i := 0; i <= len(name); i++ {
+				if matchSegs(pat[1:], name[i:]) {
+					return true
+				}
+			}
+			return false
+		}
+		if len(name) == 0 {
+			return false
+		}
+		if ok, _ := path.Match(pat[0], name[0]); !ok {
+			return false
+		}
+		pat, name = pat[1:], name[1:]
+	}
+	return len(name) == 0
+}
+
+// Applies reports whether the check is for the file.
+func (c Check) Applies(rel string) bool {
+	for _, x := range c.Exclude {
+		if Match(x, rel) {
+			return false
+		}
+	}
+	for _, p := range c.Files {
+		if Match(p, rel) {
+			return true
+		}
+	}
+	return false
+}
+
+// Outcome is what running one check on one file gave.
+type Outcome struct {
+	Check   Check
+	Command []string
+	Output  string
+	Failed  bool
+	Skipped string // why the check did not run to a verdict; never a failure
+}
+
+func subst(argv []string, file string) []string {
+	out := make([]string, len(argv))
+	for i, a := range argv {
+		out[i] = strings.ReplaceAll(a, "{file}", file)
+	}
+	return out
+}
+
+// execute runs argv without a shell in dir, stopping its whole process group at the timeout.
+func execute(dir string, argv []string, timeout time.Duration) (out string, exit int, started bool, timedOut bool) {
+	cmd := exec.Command(argv[0], argv[1:]...)
+	cmd.Dir = dir
+	cmd.SysProcAttr = &syscall.SysProcAttr{Setpgid: true}
+	var buf limitedBuffer
+	cmd.Stdout, cmd.Stderr = &buf, &buf
+	if err := cmd.Start(); err != nil {
+		return err.Error(), -1, false, false
+	}
+	done := make(chan error, 1)
+	go func() { done <- cmd.Wait() }()
+	select {
+	case err := <-done:
+		code := 0
+		var ee *exec.ExitError
+		if errors.As(err, &ee) {
+			code = ee.ExitCode()
+		} else if err != nil {
+			code = -1
+		}
+		return buf.String(), code, true, false
+	case <-time.After(timeout):
+		_ = syscall.Kill(-cmd.Process.Pid, syscall.SIGKILL)
+		<-done
+		return buf.String(), -1, true, true
+	}
+}
+
+type limitedBuffer struct{ b bytes.Buffer }
+
+func (l *limitedBuffer) Write(p []byte) (int, error) {
+	if room := captureBytes - l.b.Len(); room > 0 {
+		if len(p) > room {
+			l.b.Write(p[:room])
+		} else {
+			l.b.Write(p)
+		}
+	}
+	return len(p), nil
+}
+func (l *limitedBuffer) String() string { return l.b.String() }
+
+// RunCheck runs one check on a file (rel is relative to root): its fix step first, then the check.
+func RunCheck(root, rel string, c Check) Outcome {
+	o := Outcome{Check: c}
+	timeout := time.Duration(c.Timeout) * time.Second
+	if c.Timeout == 0 {
+		timeout = DefaultTimeout * time.Second
+	}
+	if len(c.Fix) > 0 {
+		execute(root, subst(c.Fix, rel), timeout)
+	}
+	o.Command = subst(c.Run, rel)
+	out, code, started, timedOut := execute(root, o.Command, timeout)
+	switch {
+	case !started:
+		o.Skipped = "could not start: " + out
+	case timedOut:
+		o.Skipped = fmt.Sprintf("timed out after %s", timeout)
+	default:
+		o.Output = out
+		if c.FailOnOutput { // the verdict is the output alone: grep and rg exit 1 when they find nothing
+			o.Failed = strings.TrimSpace(out) != ""
+		} else {
+			o.Failed = code != 0
+		}
+	}
+	return o
+}
+
+// Trim cuts output to the first lines and bytes that fit the agent's attention.
+func Trim(s string) string {
+	s = strings.TrimRight(s, "\n ")
+	lines := strings.Split(s, "\n")
+	cut := 0
+	if len(lines) > maxLines {
+		cut = len(lines) - maxLines
+		lines = lines[:maxLines]
+	}
+	s = strings.Join(lines, "\n")
+	if len(s) > maxBytes {
+		s = s[:maxBytes]
+		if i := strings.LastIndex(s, "\n"); i > 0 {
+			s = s[:i]
+		}
+		cut = max(cut, 1)
+		return s + "\n... (output cut)"
+	}
+	if cut > 0 {
+		return fmt.Sprintf("%s\n... (%d more lines)", s, cut)
+	}
+	return s
+}
+
+// Payload is the part of a PostToolUse hook event the runner reads.
+type Payload struct {
+	SessionID string `json:"session_id"`
+	Cwd       string `json:"cwd"`
+	ToolName  string `json:"tool_name"`
+	ToolInput struct {
+		FilePath string `json:"file_path"`
+	} `json:"tool_input"`
+}
+
+// Options say where the runner finds the user's checks and keeps its repeat counter.
+type Options struct {
+	SharedFile string // the user's checks, mirrored into the sandbox; "" for none
+	StateDir   string // where repeat counters are kept; "" turns them off
+}
+
+// Decide runs the checks that apply to the edited file and returns the hook answer: a block
+// decision with the findings, or "" when everything passes. Errors and missing tools never block.
+func Decide(data []byte, opt Options) (string, error) {
+	var p Payload
+	if err := json.Unmarshal(data, &p); err != nil {
+		return "", err
+	}
+	switch p.ToolName {
+	case "Edit", "MultiEdit", "Write":
+	default:
+		return "", nil
+	}
+	if p.ToolInput.FilePath == "" {
+		return "", nil
+	}
+	cwd := p.Cwd
+	if cwd == "" {
+		cwd, _ = os.Getwd()
+	}
+	project, root, err := FindProject(cwd)
+	if err != nil {
+		return "", err
+	}
+	var shared *File
+	if opt.SharedFile != "" {
+		if shared, err = Load(opt.SharedFile); err != nil {
+			return "", err
+		}
+	}
+	if root == "" {
+		root = cwd
+	}
+	file := p.ToolInput.FilePath
+	if !filepath.IsAbs(file) {
+		file = filepath.Join(cwd, file)
+	}
+	rel, err := filepath.Rel(root, file)
+	if err != nil || rel == "." || strings.HasPrefix(rel, "..") || strings.Contains(filepath.ToSlash(rel), "node_modules/") {
+		return "", nil
+	}
+	var sets []*File
+	for _, f := range []*File{project, shared} {
+		if f != nil {
+			sets = append(sets, f)
+		}
+	}
+	state := newState(opt.StateDir, p.SessionID)
+	var report []string
+	stuck := false
+	for _, set := range sets {
+		for _, c := range set.Checks {
+			if !c.Applies(rel) {
+				continue
+			}
+			o := RunCheck(root, rel, c)
+			key := rel + "\x00" + c.ID
+			if !o.Failed {
+				state.clear(key)
+				continue
+			}
+			n := state.record(key, o.Output)
+			if n >= RepeatLimit {
+				stuck = true
+				report = append(report, fmt.Sprintf("Check %q has failed on %s with the same output %d times in a row.", c.ID, rel, n))
+				continue
+			}
+			report = append(report, fmt.Sprintf("Check %q failed on %s. Command: %s\n\n%s", c.ID, rel, strings.Join(o.Command, " "), Trim(o.Output)))
+		}
+	}
+	state.save()
+	if len(report) == 0 {
+		return "", nil
+	}
+	reason := strings.Join(report, "\n\n---\n\n")
+	if stuck {
+		reason += "\n\nStop retrying. Tell the user what is stuck and what you tried, and ask how to go on."
+	} else {
+		reason += "\n\nFix this before you continue."
+	}
+	out, _ := json.Marshal(map[string]any{"decision": "block", "reason": reason})
+	return string(out) + "\n", nil
+}
+
+// state counts identical failures in a row, per session, in a file the sandbox can write.
+type state struct {
+	path string
+	M    map[string]entry `json:"m"`
+}
+
+type entry struct {
+	Hash  string `json:"hash"`
+	Count int    `json:"count"`
+}
+
+func newState(dir, session string) *state {
+	s := &state{M: map[string]entry{}}
+	if dir == "" || session == "" {
+		return s
+	}
+	s.path = filepath.Join(dir, strings.Map(func(r rune) rune {
+		if r == '/' || r == '\\' || r == 0 {
+			return '_'
+		}
+		return r
+	}, session)+".json")
+	if b, err := os.ReadFile(s.path); err == nil {
+		_ = json.Unmarshal(b, s)
+		if s.M == nil {
+			s.M = map[string]entry{}
+		}
+	}
+	return s
+}
+
+func (s *state) record(key, output string) int {
+	h := fmt.Sprintf("%x", sha256.Sum256([]byte(output)))
+	e := s.M[key]
+	if e.Hash == h {
+		e.Count++
+	} else {
+		e = entry{Hash: h, Count: 1}
+	}
+	s.M[key] = e
+	return e.Count
+}
+
+func (s *state) clear(key string) { delete(s.M, key) }
+
+func (s *state) save() {
+	if s.path == "" {
+		return
+	}
+	if err := os.MkdirAll(filepath.Dir(s.path), 0o755); err != nil {
+		return
+	}
+	b, _ := json.Marshal(s)
+	_ = os.WriteFile(s.path, b, 0o644)
+}

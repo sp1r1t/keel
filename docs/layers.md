@@ -2,7 +2,7 @@
 title: Layers
 summary: The two layers of Keel, hard limits and guidance, and why safety never depends on the second
 order: 3
-related: [overview, concepts, regulator, security, broker, budget]
+related: [overview, concepts, regulator, checks, security, broker, budget]
 ---
 
 Keel has two kinds of layers around an agent. They do different jobs, and one must never be mistaken for the other.
@@ -22,7 +22,7 @@ Keel has two kinds of layers around an agent. They do different jobs, and one mu
 - It is not a security boundary. A rule here may be wrong, or too strict, or skipped, and nothing breaks that the sandbox does not already contain.
 - Parts:
   - **Regulator** (built, see [regulator](regulator.md)): checks each shell command the agent runs. It allows the safe ones without asking you, asks you about the unusual ones, and refuses the rest with a message that tells the agent what to do instead.
-  - **Quality checks** (planned): deterministic scripts, such as a linter that runs after every edit and sends its errors back to the agent, so repeated mistakes stop reaching you in review.
+  - **Quality checks** (built, see [quality checks](checks.md)): deterministic scripts, such as a linter that runs after every edit and sends its errors back to the agent, so repeated mistakes stop reaching you in review.
   - **Orchestration** (planned): turns a written plan into work done by separate worker agents, with a test gate after each group of steps. The workers run in their own sandboxes, so they cannot step on each other.
 
 ## Picture
@@ -60,4 +60,4 @@ flowchart TB
 ## Status
 
 - Layer 1: built and in daily use. See [overview](overview.md).
-- Layer 2: the [regulator](regulator.md) is built for Claude Code in sandboxes. Quality checks and orchestration are planned. The designs are `design/regulator.md` and `design/quality-checks.md` in the repository.
+- Layer 2: the [regulator](regulator.md) is built for Claude Code in sandboxes. Orchestration is planned. The designs are `design/regulator.md` and `design/quality-checks.md` in the repository.

@@ -102,6 +102,13 @@ from anywhere, and * for the parts that vary:
 
 Add --global to allow it in every project. Commands that only the user can run, such as
 git push, go in a fenced code block as well.
+
+After you edit a file, Keel may run quality checks on it. A failed check shows its output:
+fix the file and go on. If the same check fails the same way three times, stop and ask the
+user. When the user repeats a review comment that a script could catch, end your reply with
+the check that would catch it, alone in a fenced code block:
+
+    keel checks add <id> --files "<globs>" --fail-on-output --project <your project folder> -- <command> {file}
 `
 
 func keelDataDir() string { return filepath.Join(home(), ".local", "share", "keel") }
@@ -113,6 +120,7 @@ func managedSettings() []byte {
 	s := map[string]any{
 		"hooks": map[string]any{
 			"PreToolUse":    []any{map[string]any{"matcher": "", "hooks": h}},
+			"PostToolUse":   []any{map[string]any{"matcher": "Edit|MultiEdit|Write", "hooks": []map[string]any{{"type": "command", "command": "/usr/local/bin/host --hook", "timeout": 90}}}},
 			"SubagentStart": []any{map[string]any{"hooks": h}},
 			"SubagentStop":  []any{map[string]any{"hooks": h}},
 		},
@@ -146,6 +154,9 @@ func keelInit(args []string) error {
 		return err
 	}
 	if err := os.WriteFile(filepath.Join(sharedHome(), "managed-settings.json"), managedSettings(), 0o644); err != nil {
+		return err
+	}
+	if err := syncSharedChecks(); err != nil {
 		return err
 	}
 	md := filepath.Join(sharedHome(), "CLAUDE.md")

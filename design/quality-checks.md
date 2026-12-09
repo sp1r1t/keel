@@ -1,6 +1,14 @@
 # Keel quality checks: design
 
-Status: proposal. Nothing here is built.
+Status: the runner, the `keel checks` commands and the hook are built (steps 1 to 3 of the build plan), for Claude Code in sandboxes. Not built: file rules in the regulator for the protect list, host tools through the broker, Codex and Cursor, check-run logging.
+
+Differences from the plan below, found while building:
+
+- The runner is the `keel/checks` package, linked into both `keel` and the sandbox's `host` client; `host --hook` handles `PostToolUse` itself and sends other events to the broker as before.
+- `fail_on_output` decides by the output alone and ignores the exit status, because `grep` and `rg` exit 1 when they find nothing.
+- The user-level checks file is outside the sandbox's view, so `keel` copies it into the shared agent home (`checks.json` next to `CLAUDE.md`) whenever it changes, and `keel init` copies it again.
+- Repeat counters live in the sandbox's temp folder, per session.
+- A missing tool, a timeout and an unreadable file are all skipped without blocking.
 
 ## Purpose
 

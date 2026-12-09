@@ -1,0 +1,531 @@
+package main
+
+import (
+	"bytes"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"os"
+	"os/exec"
+	"path/filepath"
+	"strconv"
+	"strings"
+
+	"keel/checks"
+)
+
+const checksHelpText = `keel checks: quality checks that run on every file an agent edits
+
+  keel checks list [--global] [--project <folder>]
+  keel checks add <id> --files <globs> [--fail-on-output] [--timeout <seconds>]
+                  [--global] [--project <folder>] -- <command> [<args>...]
+  keel checks remove <id> [--global] [--project <folder>]
+  keel checks edit [--global] [--project <folder>]
+  keel checks run <file> [--project <folder>]
+  keel checks init [<folder>]
+
+After an agent in a sandbox edits a file, the checks whose --files globs match it run on that
+file. A check that fails sends its output back to the agent, which fixes the file before going on.
+Checks live in the project's .keel/checks.json, and in your own {{config}}/checks.json (--global),
+which applies to every project; keel copies it into the sandboxes' shared agent home.
+
+  add        adds a check. The command is an argument list, run without a shell, in the project
+             folder; {file} stands for the edited file, relative to the project. Globs: *.go
+             matches the file name anywhere; src/**/*.js matches the path, ** any folders.
+             The check fails when the command exits non-zero. With --fail-on-output it fails
+             when the command prints anything instead, whatever its exit status (for gofmt -l,
+             rg and grep). --timeout defaults to 20 seconds.
+  remove     removes the check with that id.
+  edit       opens the file in $EDITOR and saves it only if it is valid. A check can also have
+             "fix": a command that runs first, for tools that repair what they report, and
+             "exclude": globs of files to skip.
+  run        runs the checks that apply to a file now, and shows each result.
+  init       writes a starter file from the tools it finds in the project.
+
+A check whose tool is missing, or that times out, is skipped and never blocks the agent. After
+3 identical failures in a row the agent is told to stop and ask you.
+See: keel docs checks
+`
+
+func checksHelp() string {
+	return strings.ReplaceAll(checksHelpText, "{{config}}", tilde(filepath.Dir(configPath())))
+}
+
+func globalChecksPath() string { return filepath.Join(filepath.Dir(configPath()), "checks.json") }
+
+func sharedChecksPath() string { return filepath.Join(sharedHome(), "checks.json") }
+
+// syncSharedChecks mirrors the user's checks into the shared agent home, which sandboxes read.
+func syncSharedChecks() error {
+	src, dst := globalChecksPath(), sharedChecksPath()
+	b, err := os.ReadFile(src)
+	if errors.Is(err, os.ErrNotExist) {
+		if err := os.Remove(dst); err != nil && !errors.Is(err, os.ErrNotExist) {
+			return err
+		}
+		return nil
+	}
+	if err != nil {
+		return err
+	}
+	if _, err := os.Stat(sharedHome()); err != nil {
+		return nil // keel init has not run yet; it will copy the file
+	}
+	return writeFileAtomic(dst, b, 0o644)
+}
+
+func checksCmd(args []string) error {
+	if len(args) == 0 || isHelp(args[0]) || args[0] == "help" {
+		fmt.Print(checksHelp())
+		return nil
+	}
+	switch args[0] {
+	case "list":
+		return checksList(args[1:])
+	case "add":
+		return checksAdd(args[1:])
+	case "remove":
+		return checksRemove(args[1:])
+	case "edit":
+		return checksEdit(args[1:])
+	case "run":
+		return checksRun(args[1:])
+	case "init":
+		return checksInit(args[1:])
+	}
+	return fmt.Errorf("unknown checks command %q (see keel checks --help)", args[0])
+}
+
+type checkFlags struct {
+	global       bool
+	project      string
+	files        string
+	failOnOutput bool
+	timeout      int
+	words        []string // positional words before --
+	run          []string // everything after --
+}
+
+func parseCheckFlags(args []string) (checkFlags, error) {
+	var f checkFlags
+	for i := 0; i < len(args); i++ {
+		a := args[i]
+		value := func() (string, error) {
+			if i+1 >= len(args) {
+				return "", fmt.Errorf("%s needs a value", a)
+			}
+			i++
+			return args[i], nil
+		}
+		var err error
+		switch a {
+		case "--":
+			f.run = args[i+1:]
+			return f, nil
+		case "--global":
+			f.global = true
+		case "--fail-on-output":
+			f.failOnOutput = true
+		case "--project":
+			f.project, err = value()
+		case "--files":
+			f.files, err = value()
+		case "--timeout":
+			var v string
+			if v, err = value(); err == nil {
+				if f.timeout, err = strconv.Atoi(v); err != nil {
+					err = fmt.Errorf("--timeout needs a number of seconds")
+				}
+			}
+		default:
+			f.words = append(f.words, a)
+		}
+		if err != nil {
+			return f, err
+		}
+	}
+	return f, nil
+}
+
+func (f checkFlags) projectDir() string {
+	if f.project != "" {
+		return f.project
+	}
+	return "."
+}
+
+// target returns the file a command works on; empty (not nil) when it does not exist yet.
+func (f checkFlags) target() (*checks.File, error) {
+	if f.global {
+		g, err := checks.Load(globalChecksPath())
+		if err != nil {
+			return nil, err
+		}
+		if g == nil {
+			g = &checks.File{Path: globalChecksPath()}
+		}
+		return g, nil
+	}
+	p, root, err := checks.FindProject(f.projectDir())
+	if err != nil {
+		return nil, err
+	}
+	if p == nil {
+		abs, err := filepath.Abs(f.projectDir())
+		if err != nil {
+			return nil, err
+		}
+		root = abs
+		p = &checks.File{Path: filepath.Join(root, checks.ProjectFile)}
+	}
+	return p, nil
+}
+
+func saveChecks(f checkFlags, set *checks.File) error {
+	if err := set.Save(); err != nil {
+		return err
+	}
+	if f.global {
+		return syncSharedChecks()
+	}
+	return nil
+}
+
+func checksList(args []string) error {
+	f, err := parseCheckFlags(args)
+	if err != nil {
+		return err
+	}
+	var sets []*checks.File
+	if f.global {
+		g, err := checks.Load(globalChecksPath())
+		if err != nil {
+			return err
+		}
+		sets = append(sets, g)
+	} else {
+		p, _, err := checks.FindProject(f.projectDir())
+		if err != nil {
+			return err
+		}
+		g, err := checks.Load(globalChecksPath())
+		if err != nil {
+			return err
+		}
+		sets = append(sets, p, g)
+	}
+	n := 0
+	for i, set := range sets {
+		src := "project"
+		if f.global || i == 1 {
+			src = "global"
+		}
+		if set == nil {
+			fmt.Printf("%s file: none\n", src)
+			continue
+		}
+		fmt.Printf("%s file: %s\n", src, tilde(set.Path))
+		for _, c := range set.Checks {
+			n++
+			fmt.Printf("\n%s [%s]\n  files:   %s\n  run:     %s\n", c.ID, src, strings.Join(c.Files, ", "), strings.Join(c.Run, " "))
+			if len(c.Fix) > 0 {
+				fmt.Printf("  fix:     %s\n", strings.Join(c.Fix, " "))
+			}
+			if len(c.Exclude) > 0 {
+				fmt.Printf("  exclude: %s\n", strings.Join(c.Exclude, ", "))
+			}
+			if c.FailOnOutput {
+				fmt.Printf("  fails when the command prints anything\n")
+			}
+		}
+	}
+	if n == 0 {
+		fmt.Println("\nno checks yet. keel checks init writes a starter file; keel checks add adds one.")
+	}
+	return nil
+}
+
+func checksAdd(args []string) error {
+	f, err := parseCheckFlags(args)
+	if err != nil {
+		return err
+	}
+	var id string
+	if len(f.words) > 0 {
+		id = f.words[0]
+	}
+	if id == "" {
+		if id, err = ask("Check id (for example: eslint)", "", nil, false); err != nil {
+			return err
+		}
+	}
+	if f.files == "" {
+		if f.files, err = ask("Files, comma-separated globs (for example: **/*.js)", "", nil, false); err != nil {
+			return err
+		}
+	}
+	if len(f.run) == 0 {
+		line, err := ask("Command, with {file} for the edited file (for example: eslint --quiet {file})", "", nil, false)
+		if err != nil {
+			return err
+		}
+		f.run = strings.Fields(line)
+	}
+	var globs []string
+	for _, g := range strings.Split(f.files, ",") {
+		if g = strings.TrimSpace(g); g != "" {
+			globs = append(globs, g)
+		}
+	}
+	set, err := f.target()
+	if err != nil {
+		return err
+	}
+	for _, c := range set.Checks {
+		if c.ID == id {
+			return fmt.Errorf("a check %q exists in %s; remove it first, or keel checks edit", id, tilde(set.Path))
+		}
+	}
+	c := checks.Check{ID: id, Files: globs, Run: f.run, FailOnOutput: f.failOnOutput, Timeout: f.timeout}
+	set.Checks = append(set.Checks, c)
+	b, _ := json.Marshal(set)
+	if _, err := checks.Parse(set.Path, b); err != nil {
+		return err
+	}
+	if err := saveChecks(f, set); err != nil {
+		return err
+	}
+	fmt.Printf("added check %q to the %s checks (%s)\n", id, scopeName(f.global), tilde(set.Path))
+	if len(f.run) > 0 {
+		if _, err := exec.LookPath(f.run[0]); err != nil {
+			fmt.Printf("note: %q is not on this machine's PATH. It must exist in the sandbox, or the check is skipped there.\n", f.run[0])
+		}
+	}
+	return nil
+}
+
+func checksRemove(args []string) error {
+	f, err := parseCheckFlags(args)
+	if err != nil {
+		return err
+	}
+	if len(f.words) != 1 {
+		return errors.New("usage: keel checks remove <id> [--global] [--project <folder>]")
+	}
+	set, err := f.target()
+	if err != nil {
+		return err
+	}
+	var keep []checks.Check
+	found := false
+	for _, c := range set.Checks {
+		if c.ID == f.words[0] {
+			found = true
+		} else {
+			keep = append(keep, c)
+		}
+	}
+	if !found {
+		return fmt.Errorf("no check %q in %s (keel checks list shows them)", f.words[0], tilde(set.Path))
+	}
+	set.Checks = keep
+	if err := saveChecks(f, set); err != nil {
+		return err
+	}
+	fmt.Printf("removed check %q from the %s checks (%s)\n", f.words[0], scopeName(f.global), tilde(set.Path))
+	return nil
+}
+
+func checksEdit(args []string) error {
+	f, err := parseCheckFlags(args)
+	if err != nil {
+		return err
+	}
+	set, err := f.target()
+	if err != nil {
+		return err
+	}
+	orig, err := os.ReadFile(set.Path)
+	if errors.Is(err, os.ErrNotExist) {
+		orig = []byte("{\n  \"checks\": []\n}\n")
+	} else if err != nil {
+		return err
+	}
+	edited, changed, err := editInEditor(set.Path, orig, func(b []byte) error {
+		_, err := checks.Parse(set.Path, b)
+		return err
+	})
+	if err != nil {
+		return err
+	}
+	if !changed {
+		fmt.Println("no changes")
+		return nil
+	}
+	if err := writeFileAtomicDirs(set.Path, edited); err != nil {
+		return err
+	}
+	if f.global {
+		if err := syncSharedChecks(); err != nil {
+			return err
+		}
+	}
+	fmt.Printf("saved %s\n", tilde(set.Path))
+	return nil
+}
+
+func writeFileAtomicDirs(path string, b []byte) error {
+	if err := os.MkdirAll(filepath.Dir(path), 0o755); err != nil {
+		return err
+	}
+	return writeFileAtomic(path, append(bytes.TrimRight(b, "\n"), '\n'), 0o644)
+}
+
+// editInEditor lets the user edit content in $VISUAL or $EDITOR; the result is returned only when
+// valid. On an invalid result it offers to edit again.
+func editInEditor(name string, orig []byte, validate func([]byte) error) (edited []byte, changed bool, err error) {
+	editor := os.Getenv("VISUAL")
+	if editor == "" {
+		editor = os.Getenv("EDITOR")
+	}
+	if editor == "" {
+		editor = "vi"
+	}
+	tmp, err := os.CreateTemp("", "keel-edit-*.json")
+	if err != nil {
+		return nil, false, err
+	}
+	defer os.Remove(tmp.Name())
+	tmp.Close()
+	content := append(bytes.TrimRight(orig, "\n"), '\n')
+	for {
+		if err := os.WriteFile(tmp.Name(), content, 0o600); err != nil {
+			return nil, false, err
+		}
+		cmd := exec.Command("sh", "-c", editor+` "$1"`, "sh", tmp.Name())
+		cmd.Stdin, cmd.Stdout, cmd.Stderr = os.Stdin, os.Stdout, os.Stderr
+		if err := cmd.Run(); err != nil {
+			return nil, false, fmt.Errorf("editor: %w", err)
+		}
+		b, err := os.ReadFile(tmp.Name())
+		if err != nil {
+			return nil, false, err
+		}
+		if verr := validate(b); verr != nil {
+			fmt.Fprintln(os.Stderr, "keel:", verr)
+			content = b
+			if again, err := confirm("Edit again?", true); err != nil || !again {
+				return nil, false, fmt.Errorf("not saved; %s is unchanged", tilde(name))
+			}
+			continue
+		}
+		return b, !bytes.Equal(bytes.TrimSpace(b), bytes.TrimSpace(orig)), nil
+	}
+}
+
+func checksRun(args []string) error {
+	f, err := parseCheckFlags(args)
+	if err != nil {
+		return err
+	}
+	if len(f.words) != 1 {
+		return errors.New("usage: keel checks run <file> [--project <folder>]")
+	}
+	file, err := filepath.Abs(f.words[0])
+	if err != nil {
+		return err
+	}
+	dir := f.project
+	if dir == "" {
+		dir = filepath.Dir(file)
+	}
+	p, root, err := checks.FindProject(dir)
+	if err != nil {
+		return err
+	}
+	g, err := checks.Load(globalChecksPath())
+	if err != nil {
+		return err
+	}
+	if root == "" {
+		root = dir
+	}
+	rel, err := filepath.Rel(root, file)
+	if err != nil || strings.HasPrefix(rel, "..") {
+		return fmt.Errorf("%s is not inside the project %s", file, tilde(root))
+	}
+	ran := 0
+	for _, set := range []*checks.File{p, g} {
+		if set == nil {
+			continue
+		}
+		for _, c := range set.Checks {
+			if !c.Applies(rel) {
+				continue
+			}
+			ran++
+			o := checks.RunCheck(root, rel, c)
+			switch {
+			case o.Skipped != "":
+				fmt.Printf("skipped  %s: %s\n", c.ID, o.Skipped)
+			case o.Failed:
+				fmt.Printf("FAILED   %s: %s\n", c.ID, strings.Join(o.Command, " "))
+				if out := checks.Trim(o.Output); out != "" {
+					fmt.Println(indent(out))
+				}
+			default:
+				fmt.Printf("passed   %s\n", c.ID)
+			}
+		}
+	}
+	if ran == 0 {
+		fmt.Printf("no check applies to %s\n", rel)
+	}
+	return nil
+}
+
+func indent(s string) string {
+	return "    " + strings.ReplaceAll(s, "\n", "\n    ")
+}
+
+func checksInit(args []string) error {
+	dir := "."
+	if len(args) > 0 {
+		dir = args[0]
+	}
+	dir, err := filepath.Abs(dir)
+	if err != nil {
+		return err
+	}
+	p := filepath.Join(dir, checks.ProjectFile)
+	if _, err := os.Stat(p); err == nil {
+		return fmt.Errorf("%s exists; edit it, or delete it to start over", tilde(p))
+	}
+	has := func(f string) bool { _, err := os.Stat(filepath.Join(dir, f)); return err == nil }
+	set := &checks.File{Path: p, Checks: []checks.Check{}}
+	var found []string
+	if has("node_modules/.bin/eslint") {
+		set.Checks = append(set.Checks, checks.Check{ID: "eslint", Files: []string{"**/*.js", "**/*.mjs", "**/*.cjs"},
+			Run: []string{"node_modules/.bin/eslint", "--quiet", "{file}"}, Fix: []string{"node_modules/.bin/eslint", "--fix", "--quiet", "{file}"}})
+		found = append(found, "ESLint (node_modules/.bin/eslint)")
+	}
+	if has("node_modules/.bin/prettier") {
+		set.Checks = append(set.Checks, checks.Check{ID: "prettier", Files: []string{"**/*.js", "**/*.json", "**/*.css", "**/*.md"},
+			Exclude: []string{"package-lock.json"},
+			Run:     []string{"node_modules/.bin/prettier", "--check", "{file}"}, Fix: []string{"node_modules/.bin/prettier", "--write", "{file}"}})
+		found = append(found, "Prettier (node_modules/.bin/prettier)")
+	}
+	if has("go.mod") {
+		set.Checks = append(set.Checks, checks.Check{ID: "gofmt", Files: []string{"**/*.go"}, Run: []string{"gofmt", "-l", "{file}"}, FailOnOutput: true})
+		found = append(found, "gofmt (go.mod)")
+	}
+	if err := set.Save(); err != nil {
+		return err
+	}
+	if len(found) == 0 {
+		fmt.Printf("wrote %s with no checks: no ESLint, Prettier or Go module found.\nAdd one, for example:\n\n    keel checks add nofoo --files \"**/*.js\" --fail-on-output -- rg -n TODO {file}\n", tilde(p))
+		return nil
+	}
+	fmt.Printf("wrote %s with checks for: %s\n\nTry one on a file:\n\n    keel checks run <file>\n", tilde(p), strings.Join(found, ", "))
+	return nil
+}

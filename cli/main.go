@@ -28,6 +28,7 @@ Usage:
   keel budget hook                              run as a Claude Code hook
   keel broker init|install|add|list|check ...   run host commands for sandboxes
   keel regulate explain <command>               show how the regulator decides a command
+  keel checks list|add|remove|edit|run|init     quality checks run on every file an agent edits
   keel docs [<topic>|search <words>]            documentation: concepts, how things work
   keel autocomplete [zsh|bash]                  install or update the shell completion
   keel completion zsh|bash                      print a shell completion script
@@ -168,6 +169,8 @@ func main() {
 		err = broker(args[1:])
 	case "regulate":
 		err = regulate(args[1:])
+	case "checks":
+		err = checksCmd(args[1:])
 	case "agent":
 		err = agentCommand(args[1:])
 	case "docs":

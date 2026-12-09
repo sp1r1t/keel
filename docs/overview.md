@@ -24,6 +24,7 @@ Keel has two kinds of layers: hard limits (the sandbox) and guidance inside it. 
 - **`keel`**: one command (Go, with one library, a shell parser) for everything below. It runs on the host.
 - **Sandboxes**: one main sandbox per project folder, started with `keel start`. See [sandboxes](sandboxes.md).
 - **Regulator**: guidance for the shell commands of a sandboxed agent. See [regulator](regulator.md).
+- **Quality checks**: commands that run on every file the agent edits and send what they find back to it. See [checks](checks.md).
 - **Budget hook**: `keel budget hook`, run by Claude Code before every tool call. See [budget](budget.md).
 - **Accounts**: the logins sandboxes use, chosen per session. See [accounts](accounts.md).
 - **Broker**: a service on the host that runs approved host commands for sandboxes. See [broker](broker.md).

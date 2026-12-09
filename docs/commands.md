@@ -23,6 +23,12 @@ related: [overview, install, files]
 - `keel regulate explain [--role <role>] [--project <folder>] <command>`: show how a command line is read and decided.
 - `keel regulate init [<folder>]`: write a starter `.keel/regulator.json`. See [regulator](regulator.md).
 
+## Quality checks
+
+- `keel checks list [--global]`: the checks, with their files and commands.
+- `keel checks add <id> --files <globs> [--fail-on-output] [--timeout <s>] [--global] -- <command>`: add a check; `{file}` is the edited file.
+- `keel checks remove <id> [--global]`, `keel checks edit [--global]`, `keel checks run <file>`, `keel checks init [<folder>]`. See [checks](checks.md).
+
 ## Accounts
 
 - `keel accounts`: list accounts: default, provider, config folder, login state, usage in the window. Same as `keel account list`.

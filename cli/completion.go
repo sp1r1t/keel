@@ -90,6 +90,7 @@ _keel() {
         'budget:token budget of Claude Code sessions'
         'broker:run allowlisted host commands for sandboxes'
         'regulate:rules for the shell commands of a sandboxed agent'
+        'checks:quality checks on every file an agent edits'
         'autocomplete:install or update the shell completion'
         'agent:run Claude in the sandbox for programs such as Happier'
         'docs:documentation by topic'
@@ -198,6 +199,34 @@ _keel() {
               ;;
           esac
           ;;
+        checks)
+          _arguments -C '(- *)'{-h,--help}'[show help]' '1: :->sub' '*:: :->subargs' && return 0
+          case $state in
+            sub)
+              local -a subs=(
+                'list:show the checks'
+                'add:add a check'
+                'remove:remove a check'
+                'edit:edit the checks file'
+                'run:run the checks on a file now'
+                'init:write a starter file from the project'
+              )
+              _describe -t commands 'checks command' subs && ret=0
+              ;;
+            subargs)
+              local -a common=(
+                '--global[your own checks, for every project]'
+                '--project[the project folder]:folder:_files -/'
+              )
+              case $words[1] in
+                list|edit|remove) _arguments $common && ret=0 ;;
+                add) _arguments $common '--files[glob patterns, comma-separated]:globs:' '--fail-on-output[fail when the command prints anything]' '--timeout[seconds]:seconds:' && ret=0 ;;
+                run) _arguments '--project[the project folder]:folder:_files -/' '1:file:_files' && ret=0 ;;
+                init) _arguments '1:folder:_files -/' && ret=0 ;;
+              esac
+              ;;
+          esac
+          ;;
         agent)
           _arguments '(- *)'{-h,--help}'[show help]' '1:agent:((claude\:"Claude Code in the folder'"'"'s sandbox" cursor\:"Cursor CLI in the folder'"'"'s sandbox" codex\:"Codex in the folder'"'"'s sandbox"))' && ret=0
           ;;
@@ -295,7 +324,7 @@ _keel() {
   local cur=${COMP_WORDS[COMP_CWORD]}
   COMPREPLY=()
   if [[ $COMP_CWORD == 1 ]]; then
-    COMPREPLY=($(compgen -W "init accounts account login start resume stop delete sessions budget broker regulate agent docs autocomplete completion help --help" -- "$cur"))
+    COMPREPLY=($(compgen -W "init accounts account login start resume stop delete sessions budget broker regulate checks agent docs autocomplete completion help --help" -- "$cur"))
     return
   fi
   case ${COMP_WORDS[1]} in
@@ -328,6 +357,13 @@ _keel() {
         done < <(keel regulate list --entries $flags 2>/dev/null)
       else
         COMPREPLY=($(compgen -W "--global --project --reason --role" -- "$cur"))
+      fi
+      ;;
+    checks)
+      if [[ $COMP_CWORD == 2 ]]; then
+        COMPREPLY=($(compgen -W "list add remove edit run init --help" -- "$cur"))
+      else
+        COMPREPLY=($(compgen -W "--global --project --files --fail-on-output --timeout" -- "$cur"))
       fi
       ;;
     broker)

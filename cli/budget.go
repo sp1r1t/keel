@@ -91,6 +91,7 @@ type HookInput struct {
 	AgentID        string          `json:"agent_id"`
 	AgentTranscr   string          `json:"agent_transcript_path"`
 	ToolInput      json.RawMessage `json:"tool_input"`
+	Cwd            string          `json:"cwd"`
 }
 
 func home() string { h, _ := os.UserHomeDir(); return h }

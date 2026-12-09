@@ -26,7 +26,7 @@ related: [sessions, accounts, agent-homes, security]
 ## What is inside
 
 - **The project folder**, read-write, at the same path as on the host. Paths in logs and messages match inside and outside.
-- **Read-only inside the project:** its `.claude`, `.codex` and `.cursor` folders, git hooks and git config. An agent cannot change its own project settings or plant a git hook that would run on the host.
+- **Read-only inside the project:** its `.claude`, `.codex`, `.cursor` and `.keel` folders, git hooks and git config. An agent cannot change its own project settings or plant a git hook that would run on the host.
 - **The agent home:** the shared part read-only at `/etc/claude-code`, and this sandbox's writable part as `CLAUDE_CONFIG_DIR`. See [agent homes](agent-homes.md).
 - **Tools from the image:** Claude Code, git, ripgrep, fd, jq, curl, python3 and the `host` client. Large toolchains (Android SDK, Gradle, JDKs) are not in the image; they run on the host through the [broker](broker.md).
 - Nothing else from the host: not your home folder, not your SSH keys, not your other projects.

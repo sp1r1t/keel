@@ -40,7 +40,8 @@ type Cmd struct {
 
 // Context says who runs the command. Role is "" for the main session.
 type Context struct {
-	Role string
+	Role    string
+	Project *ProjectRules // the folder's own rules (.keel/regulator.json), or nil
 }
 
 // Rule is one entry of the ordered list; the first rule that matches a command decides it.
@@ -70,7 +71,7 @@ type Verdict struct {
 // Regulate decides a command line. Any deny denies the line; else any ask asks; else the line is
 // allowed when every command was allowed; else there is no decision.
 func Regulate(line string, ctx Context) Verdict {
-	return regulateWith(line, ctx, defaultRules())
+	return regulateWith(line, ctx, rulesFor(ctx.Project))
 }
 
 func regulateWith(line string, ctx Context, rules []Rule) Verdict {
@@ -374,7 +375,7 @@ var gitReadOnly = map[string]bool{"status": true, "diff": true, "log": true, "sh
 // allowedPrograms read or inspect and change nothing outside the project. Project commands (test,
 // build) are not here: they belong to a project's own rules.
 var allowedPrograms = []string{"awk", "basename", "cat", "cd", "cmp", "comm", "cut", "date", "df", "diff", "dirname", "du", "echo",
-	"false", "fd", "file", "find", "free", "grep", "head", "jq", "ls", "md5sum", "nproc", "od", "paste", "printf", "ps", "pwd",
+	"false", "fd", "file", "find", "free", "grep", "head", "jq", "ls", "md5sum", "host", "nproc", "od", "paste", "printf", "ps", "pwd",
 	"readlink", "realpath", "rg", "sha256sum", "shasum", "sleep", "sort", "stat", "strings", "tail", "tee", "test", "[", "[[", "tr", "true",
 	"uname", "uniq", "uptime", "wc", "which", "whoami", "xxd"}
 

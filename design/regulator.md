@@ -1,13 +1,13 @@
 # Keel regulator: design
 
-Status: built for Claude Code in sandboxes: the engine (`cli/regulator.go`), `keel regulate explain`, and the check in the broker's hook. Not built yet: project rules, roles, wait-loop detection, Codex and Cursor.
+Status: built for Claude Code in sandboxes: the engine (`cli/regulator.go`), `keel regulate explain`, and the check in the broker's hook. Project rules (`.keel/regulator.json`, `keel regulate init`) are built too. Not built yet: roles, wait-loop detection, Codex and Cursor.
 
 Differences from the plan above, found while building:
 
 - The parser drops comments, so there is no rule for `#` lines; they are harmless.
 - `export` parses as a declaration, not a command, and is turned into a command by hand.
 - Unterminated heredocs are accepted by the parser, as Bash does.
-- The project rules file will be JSON, not TOML: the standard library reads it, and `mvdan.cc/sh/v3` is already Keel's first dependency.
+- The project rules file is JSON, not TOML: the standard library reads it, and `mvdan.cc/sh/v3` is already Keel's first dependency.
 - `keel regulate explain` is the only trace; there is no per-role flag in the hook yet.
 
 ## Purpose
@@ -111,7 +111,7 @@ Kept small. It covers what any project needs; everything else is project configu
 
 ### Project rules
 
-A project file, for example `.keel/regulator.toml`, adds rules in a small declarative form: a program, optional subcommands and flags, a decision and a reason. It is mounted read-only into the sandbox like the project's other settings, and read by the broker on each hook call, so changes apply at once.
+A project file, `.keel/regulator.json`, adds rules in a small declarative form: `allow`, `ask` and `deny` lists of commands matched word by word (`*` matches one word), with a reason for each ask and deny. The sandbox mounts `.keel` read-only like the project's other settings, and the broker reads the file on each hook call, so changes apply at once. A project cannot allow what the default rules deny.
 
 Because the agent can propose edits to the file but not apply them (the mount is read-only), the loop for adding a rule is: the agent asks you; you add the rule, or the agent drafts it and you apply it. The reference does the same: "ask Claude to add a rule each time it asks you for approval".
 
@@ -159,6 +159,5 @@ Design of this component is a separate document.
 ## Open questions
 
 - Should `ask` in a sandbox reach the user through Happier (so a phone gets the question), or only through the agent's own prompt?
-- Where does the project rules file live so the agent cannot edit it but a user can easily (`.keel/` is read-only for the agent today; `.keel/logs/` must stay writable).
 - Does the Cursor shell hook allow deny with a reason?
 - Should the default allow-list be per broker profile (an `android` project allows `adb` shapes, a `recon` one allows `nmap` shapes)?

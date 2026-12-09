@@ -3,7 +3,7 @@ title: Files and folders
 summary: Every file Keel reads or writes, what it holds, and who may change it
 order: 13
 commands: [keel init, keel broker init, keel account add]
-related: [install, budget, broker, accounts, agent-homes]
+related: [regulator, install, budget, broker, accounts, agent-homes]
 ---
 
 Paths are shown as they are on this machine.
@@ -32,7 +32,8 @@ Written by Keel; you rarely need to look inside. Also refused to agents.
 
 ## In each project
 
-- `.keel/logs/`: the full output of every broker command. Safe to delete; worth adding to `.gitignore`.
+- `.keel/logs/`: the full output of every broker command. Safe to delete; add `.keel/logs/` to `.gitignore`.
+- `.keel/regulator.json`: the project's regulator rules (see [regulator](regulator.md)). Commit it. The sandbox mounts `.keel` read-only, so the agent cannot edit it; sandboxes started before this change get the protection when they are recreated.
 
 ## Your Claude config folders
 

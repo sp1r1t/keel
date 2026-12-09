@@ -883,7 +883,17 @@ func handleHook(w http.ResponseWriter, req *http.Request) {
 		logRequest(name, []string{"hook", in.HookEventName, in.ToolName}, "denied")
 	} else if c, err := loadBrokerConfig(); err == nil && !c.NoRegulator {
 		// The budget allowed the call: the regulator advises on shell commands.
-		if r := regulatorHook(in, Context{}); r != "" {
+		ctx := Context{}
+		if in.Cwd != "" {
+			if m := sb.mountOf(realPath(in.Cwd, "/"), false); m != nil {
+				pr, err := loadProjectRules(realPath(m.Path, "/"))
+				if err != nil {
+					logRequest(name, []string{"hook", "regulator"}, "project rules ignored: "+err.Error())
+				}
+				ctx.Project = pr
+			}
+		}
+		if r := regulatorHook(in, ctx); r != "" {
 			out.WriteString(r)
 			var d struct {
 				H struct {

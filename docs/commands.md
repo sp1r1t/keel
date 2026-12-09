@@ -15,7 +15,8 @@ related: [overview, install, files]
 
 ## Regulator
 
-- `keel regulate explain [--role <role>] <command>`: show how the regulator reads a command line and decides it. See [regulator](regulator.md).
+- `keel regulate explain [--role <role>] [--project <folder>] <command>`: show how the regulator reads a command line and decides it, with the project's rules.
+- `keel regulate init [<folder>]`: write a starter `.keel/regulator.json`. See [regulator](regulator.md).
 
 ## Accounts
 

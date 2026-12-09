@@ -31,7 +31,7 @@ profile, with a fixed name (k-<folder>-<hash>).
 
 What the sandbox gets:
   - the folder, read-write, at the same path as on the host; its .claude,
-    .codex and .cursor folders, git hooks and git config read-only
+    .codex, .cursor and .keel folders, git hooks and git config read-only
   - the agent home: shared read-only part at /etc/claude-code (managed
     settings with the budget hooks, CLAUDE.md) and a writable part for
     this sandbox (settings, history); the login is attached per session
@@ -266,7 +266,7 @@ func describeSandbox(project, profile string) (*sandboxSpec, error) {
 		return nil, err
 	}
 	rw(project)
-	for _, d := range []string{".claude", ".cursor", ".codex"} {
+	for _, d := range []string{".claude", ".cursor", ".codex", ".keel"} {
 		os.MkdirAll(filepath.Join(project, d), 0o755)
 		ro(filepath.Join(project, d))
 	}

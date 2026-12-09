@@ -42,8 +42,10 @@ Measured on a Mac (Apple Silicon, macOS 15.5) with the VM driver:
 
 - Base: Debian slim, built for amd64 and arm64 from one Dockerfile.
 - The image is published to a registry. Linux runs it as a container; the macOS VM driver boots its files as the VM's root filesystem. The Mac needs no engine to build or run it.
-- Contents: the agent CLIs and a generous set of general command-line tools (for example `git`, `fd`, `ripgrep`, `jq`, `curl`). Tools are added as needs come up.
+- Contents: the agent CLIs, a generous set of general command-line tools (for example `git`, `fd`, `ripgrep`, `jq`, `curl`) and the small language runtimes: Node with npm, Go and Python with pip and venv. Node and Go come from their official releases, pinned and checked by SHA-256, because the distribution's versions are older than projects need.
+- Rule for what goes in: a runtime of a few hundred MB is fine, one of gigabytes is not.
 - Not in the image: large toolchains such as the Android SDK, JDKs, Gradle and `adb`. These run on the host through the broker.
+- The sandbox has no package network, so packages (`npm install`, `go get`, `pip install`) are installed on the host, in the project folder. See the open questions.
 
 ## Protection layers
 

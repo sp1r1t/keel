@@ -137,7 +137,7 @@ Every decision on the broker is logged like other broker requests (`allowed`, `a
 - No rule matches: no decision for the main session; deny for workflow roles.
 - Broker unreachable: the existing hook behaviour applies.
 
-## Quality checks (separate component)
+## Quality checks (separate component, see `design/quality-checks.md`)
 
 The linter hook is its own piece, not part of the regulator, but it shares the plumbing:
 

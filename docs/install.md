@@ -37,7 +37,7 @@ make keel-image
 ```
 
 - `keel init` creates the shared part of the sandbox agent home: managed settings with the budget hooks, and a `CLAUDE.md` for sandboxed agents. Run it again after updating Keel. See [agent homes](agent-homes.md).
-- `make keel-image` builds the sandbox image `keel:latest` (Debian slim with Claude Code, git, ripgrep, fd, jq, python3 and the `host` client).
+- `make keel-image` builds the sandbox image `keel:latest` (Debian slim with Claude Code, git, ripgrep, fd, jq, Node, Go, Python and the `host` client).
 
 ## 5. Broker
 

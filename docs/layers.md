@@ -60,4 +60,4 @@ flowchart TB
 ## Status
 
 - Layer 1: built and in daily use. See [overview](overview.md).
-- Layer 2: the [regulator](regulator.md) is built for Claude Code in sandboxes. Quality checks and orchestration are planned. The design is in `design/regulator.md` in the repository.
+- Layer 2: the [regulator](regulator.md) is built for Claude Code in sandboxes. Quality checks and orchestration are planned. The designs are `design/regulator.md` and `design/quality-checks.md` in the repository.

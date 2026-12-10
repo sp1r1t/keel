@@ -1,14 +1,14 @@
 ---
 title: Sandboxes
-summary: Main sandboxes per project folder - what they contain, reach and keep, and their life cycle
+summary: Planning rooms per project folder - what they contain, reach and keep, and their life cycle
 order: 5
 commands: [keel start, keel stop, keel delete, keel start --recreate]
 related: [sessions, accounts, agent-homes, orchestrator, security]
 ---
 
-## One main sandbox per folder
+## One planning room per folder
 
-`keel start [<folder>]` starts the main sandbox of a project folder (default: the current folder) and runs Claude in it.
+`keel start [<folder>]` starts the planning room of a project folder (default: the current folder) and runs Claude in it.
 
 - The first start creates it; later starts reconnect to it, starting or resuming it if needed.
 - How long a start takes, measured on the Linux machine with the Docker driver:
@@ -51,14 +51,14 @@ related: [sessions, accounts, agent-homes, orchestrator, security]
 
 ## Not built yet
 
-- **One sandbox per worker:** a run uses one worker sandbox for all its agents, by design. Worker sandboxes for single briefs outside a plan exist only as the development tool `keel worker run`.
-- **Idle stop:** stopping a main sandbox automatically after a period without activity. Until then, use `keel stop`.
+- **One sandbox per worker:** not planned. All agents of a project share its production floor; a sandbox of their own for a single brief outside a plan exists only as the development tool `keel worker run`.
+- **Idle stop:** stopping a planning room automatically after a period without activity. Until then, use `keel stop`.
 
-## Worker sandbox
+## Production floor
 
 `keel run` (see [plans and runs](orchestrator.md)) uses a second sandbox of each project, for the agents that execute plans:
 
-- One for each project and profile, kept between plans, like the main sandbox. It mounts the project's worker worktree (`<repo>-keel-runs/<repo>`, a fixed folder) instead of your project folder, with the same protections: `.keel`, `.claude` and git hooks read-only, the same network policy, the same regulator rules. Every agent of every run is a separate process in it, so a plan starts its workers in seconds.
+- One for each project and profile, kept between plans, like the planning room. It mounts the project's production worktree (`<repo>-keel-runs/<repo>`, a fixed folder) instead of your project folder, with the same protections: `.keel`, `.claude` and git hooks read-only, the same network policy, the same regulator rules. Every agent of every run is a separate process in it, so a plan starts its workers in seconds.
 - The budget kind is `worker`: a smaller share of the usage window and fewer subagents than a main session (see [budget](budget.md)).
 - The logins of every account a run uses are attached together, and each agent chooses its account when it starts.
 - `keel run clean` deletes it, together with the worktree, when you want a fresh one (a new image, new mounts).

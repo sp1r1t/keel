@@ -12,7 +12,7 @@ Differences from the plan above, found while building:
 
 ## Purpose
 
-The regulator is layer 2 of Keel (see `docs/layers.md`): guidance inside the sandbox. It makes an agent work smoothly by deciding, for each shell command it runs, whether to let it through, ask the user, or refuse it with advice.
+The regulator is layer 2 of Keel (see `docs/layers.md`): part of the factory inside the sandbox. It makes an agent work smoothly by deciding, for each shell command it runs, whether to let it through, ask the user, or refuse it with advice.
 
 It is **not** a security boundary. The sandbox (layer 1) already contains the damage. A rule that is wrong, too loose or bypassed must cost at most a wasted step. This sets the design:
 

@@ -15,7 +15,7 @@ Usage:
   keel init [--account <dir>]                   create the agent homes for sandboxes
   keel accounts | account add|default|remove    the logins sandboxes use
   keel login [<account>]                        store an account's login
-  keel start [--account <a>] [<folder>]         start a folder's main sandbox, run claude
+  keel start [--account <a>] [<folder>]         start a folder's planning room, run claude
   keel stop|delete [<folder>]                   stop or delete it
   keel agent claude [args]                      Claude in the sandbox, for Happier (keel-claude)
   keel agent cursor [args]                      Cursor CLI in the sandbox, for Happier (keel-cursor)
@@ -31,7 +31,7 @@ Usage:
   keel checks list|add|remove|edit|run|init     quality checks run on every file an agent edits
   keel plan check|stages <plan>                 check an implementation plan for faults
   keel run <plan>|status <plan>                 execute a plan with worker agents; see where it stands
-  keel worker run [options] -- <prompt>         run one orchestrator agent in a worker sandbox (dev tool)
+  keel worker run [options] -- <prompt>         run one orchestrator agent in a production floor (dev tool)
   keel docs [<topic>|search <words>]            documentation: concepts, how things work
   keel autocomplete [zsh|bash]                  install or update the shell completion
   keel completion zsh|bash                      print a shell completion script

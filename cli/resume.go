@@ -17,7 +17,7 @@ const resumeHelp = `keel resume: continue a Claude session of a Keel sandbox
 
 Usage:
   keel resume [--account <a>] <session> [--yes]   continue that session in its sandbox and folder
-  keel resume [--account <a>] [<folder>]          pick a session in the folder's main sandbox
+  keel resume [--account <a>] [<folder>]          pick a session in the folder's planning room
   keel resume --ids                list sandbox sessions (for shell completion)
 
 The sandbox is started or resumed first if needed. Session IDs complete in
@@ -185,7 +185,7 @@ func keelResume(args []string) error {
 		}
 	}
 
-	// A folder (or none): Claude's own session picker in the folder's main sandbox.
+	// A folder (or none): Claude's own session picker in the folder's planning room.
 	project, profile, _, _, err := parseStartArgs(rest, false)
 	if err != nil {
 		return err

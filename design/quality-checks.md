@@ -14,7 +14,7 @@ Differences from the plan below, found while building:
 
 Quality checks are the second part of layer 2 (see `docs/layers.md`), next to the regulator. They are deterministic scripts that run after the agent edits a file and send what they find back to the agent, so it fixes its own mistakes before you see them.
 
-The regulator guides what the agent *runs*. Quality checks guide what the agent *writes*. Both are guidance inside the sandbox, not a security boundary.
+The regulator guides what the agent *runs*. Quality checks guide what the agent *writes*. Both are part of the factory inside the sandbox, not a security boundary.
 
 ## Why
 

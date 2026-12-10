@@ -31,7 +31,7 @@ nothing reaches your agent session while it runs.
   1. the plan is checked; steps the progress file records as complete are left out
   2. a git worktree on the branch keel/<name> is made next to the repository
   3. each group runs in order; the steps of a stage run at the same time, one worker agent each,
-     in a worker sandbox, and may write only the files of their step
+     in a production floor, and may write only the files of their step
   4. after each group a gate runs: a make goal, run by this program. A red gate starts one repair
      agent; steps it names are sent back; at most two rounds, then the run halts
   5. when a gate is green the group is committed to the branch
@@ -41,7 +41,7 @@ nothing reaches your agent session while it runs.
 
 Keel never merges and never pushes: the branch is yours to review.
 
-The worker worktree (<repo>-keel-runs/<repo>) and the worker sandbox belong to the project and stay
+The production worktree (<repo>-keel-runs/<repo>) and the production floor belong to the project and stay
 between plans: every plan is run in the same sandbox with the same mounts and permissions. Each plan
 uses its own branch in that worktree. keel run clean removes both, for example to pick up a new image.
 
@@ -55,7 +55,7 @@ Options:
   --gate <command>     gate between groups (default: make workflow-serial-gate)
   --final-gate <cmd>   gate after the last group (default: make workflow-final-gate)
   --max-usd <n>        stop starting agents once this much was spent, at list price (default: no limit)
-  --clean              afterwards delete the worker worktree and the worker sandbox (default: keep both)
+  --clean              afterwards delete the production worktree and the production floor (default: keep both)
 
 A worker has nobody to ask: a shell command that no rule allows is refused. Allow the project's own
 test and lint commands first (keel regulate add allow "go test *" --project <folder>). The run
@@ -270,16 +270,16 @@ func runPlan(ctx context.Context, o runOpts) error {
 	return nil
 }
 
-// runsDir is the folder next to a repository that holds its worker worktree.
+// runsDir is the folder next to a repository that holds its production worktree.
 func runsDir(repo string) string {
 	return filepath.Join(filepath.Dir(repo), filepath.Base(repo)+"-keel-runs")
 }
 
-// workDir is the one worktree of a project. Its path never changes, so the worker sandbox that mounts
+// workDir is the one worktree of a project. Its path never changes, so the production floor that mounts
 // it stays the same sandbox, with the same mounts and permissions, from plan to plan.
 func workDir(repo string) string { return filepath.Join(runsDir(repo), filepath.Base(repo)) }
 
-// prepareWorktree puts the project's worker worktree on the plan's branch.
+// prepareWorktree puts the project's production worktree on the plan's branch.
 func (r *planRun) prepareWorktree() error {
 	r.branch = "keel/" + r.name
 	r.worktree = workDir(r.repo)
@@ -328,7 +328,7 @@ func switchWorktree(repo, dir, branch string) error {
 		if cur == "HEAD" {
 			label = "no branch"
 		}
-		return fmt.Errorf("the worker worktree %s holds uncommitted work (%s, on %s, for example %s). Continue that run with keel run, or discard it with keel run clean", dir, fmt.Sprint(len(dirty), " files"), label, dirty[0])
+		return fmt.Errorf("the production worktree %s holds uncommitted work (%s, on %s, for example %s). Continue that run with keel run, or discard it with keel run clean", dir, fmt.Sprint(len(dirty), " files"), label, dirty[0])
 	}
 	args := []string{"switch", branch}
 	if _, err := gitIn(repo, "rev-parse", "--verify", "--quiet", branch); err != nil {
@@ -359,7 +359,7 @@ func (r *planRun) agentPlanPath(ext string) string {
 	return filepath.Join(".keel", "plan", r.name+ext)
 }
 
-// pool returns the run's worker sandbox, created on first use with the accounts of the workers and
+// pool returns the run's production floor, created on first use with the accounts of the workers and
 // of the check agent attached together.
 func (r *planRun) pool() (*workerPool, error) {
 	r.mu.Lock()
@@ -541,7 +541,7 @@ func (r *planRun) runStep(ctx context.Context, group, num string, siblings []str
 	p, err := r.pool()
 	if err != nil {
 		finish(ProgressLine{Status: "notDone", Error: err.Error()}, err.Error())
-		r.logf("step %s: no worker sandbox: %v", num, err)
+		r.logf("step %s: no production floor: %v", num, err)
 		return
 	}
 	r.logf("step %s: worker started (%s)", num, st.Title)
@@ -840,7 +840,7 @@ func runStatus(args []string) error {
 	return nil
 }
 
-// cleanProject removes a project's worker worktree and deletes its worker sandbox.
+// cleanProject removes a project's production worktree and deletes its production floor.
 func cleanProject(repo, profile string) error {
 	wd := workDir(repo)
 	if _, err := os.Stat(wd); err == nil {
@@ -885,6 +885,6 @@ func runClean(args []string) error {
 	if err := cleanProject(repo, profile); err != nil {
 		return err
 	}
-	fmt.Printf("removed the worker worktree and sandbox of %s; branches keel/* stay\n", repo)
+	fmt.Printf("removed the production worktree and sandbox of %s; branches keel/* stay\n", repo)
 	return nil
 }

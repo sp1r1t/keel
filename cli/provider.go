@@ -230,11 +230,11 @@ func useCursorLogin(sandbox string) error {
 	return attachProvider(sandbox, cursorProviderName, "the Cursor login")
 }
 
-// ---- Worker sandboxes: several accounts at once ----
+// ---- Production floors: several accounts at once ----
 //
-// A main sandbox has one Claude login, whose variable is CLAUDE_CODE_OAUTH_TOKEN. When two providers
+// A planning room has one Claude login, whose variable is CLAUDE_CODE_OAUTH_TOKEN. When two providers
 // claim the same variable the proxy cannot tell which token an agent means, so keel start detaches
-// the others. A worker sandbox instead gets one provider for each account, each with a variable of
+// the others. A production floor instead gets one provider for each account, each with a variable of
 // its own (KEEL_CLAUDE_TOKEN_<ACCOUNT>), all attached together. The sandbox then sees one
 // placeholder for each account, and an agent picks its account by passing that account's placeholder
 // as its login: CLAUDE_CODE_OAUTH_TOKEN="$KEEL_CLAUDE_TOKEN_<ACCOUNT>" claude ... The proxy puts the
@@ -252,9 +252,9 @@ func workerProfileID(account string) string {
 }
 
 func workerProfile(account string) string {
-	return fmt.Sprintf(`# Keel: a Claude subscription login for agents in worker sandboxes, one variable for each account.
+	return fmt.Sprintf(`# Keel: a Claude subscription login for agents in production floors, one variable for each account.
 id: %s
-display_name: Claude subscription %s (Keel worker sandboxes)
+display_name: Claude subscription %s (Keel production floors)
 description: Claude Code OAuth token of account %s
 category: agent
 inference_capable: false

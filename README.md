@@ -1,6 +1,10 @@
 # Keel
 
+**Ship better software.**
+
 Keel runs coding agents in sandboxes and keeps them within limits you set: a token budget per session, logins the agent cannot read, only its own project folder, only the Claude API on the network, and host tools (Gradle, `adb`, `nmap`) only through a broker that checks every command. Claude Code is supported now; Codex and Cursor are planned. Keel is built on [OpenShell](https://github.com/ai-openshell/openshell).
+
+Keel has two layers. The sandbox is layer 1: hard limits that do not depend on the agent's cooperation. The **factory** is layer 2: a planning room where you and an agent write a plan, and a production floor where `keel run` turns the plan into code with worker agents, gates between the stations and a check at the end, leaving a branch for you to review. See `keel docs layers` and `keel docs orchestrator`.
 
 ## Quick start
 

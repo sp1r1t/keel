@@ -6,7 +6,7 @@ commands: [keel checks list, keel checks add, keel checks remove, keel checks ed
 related: [layers, regulator, sandboxes, files]
 ---
 
-A quality check is a command that runs on a file right after a sandboxed agent edits it. If it fails, its output goes back to the agent, which fixes the file before going on. It is guidance, not protection: the sandbox contains the agent, and a check only helps it write better code (see [layers](layers.md)).
+A quality check is a command that runs on a file right after a sandboxed agent edits it. If it fails, its output goes back to the agent, which fixes the file before going on. It is part of the factory, not a protection: the sandbox contains the agent, and a check only helps it write better code (see [layers](layers.md)).
 
 Typical checks are the tools you already run: ESLint, Prettier, `gofmt`, a banned-word search. Any command that takes a file can be a check.
 

@@ -11,7 +11,7 @@ import (
 	"strings"
 )
 
-const regulateHelpText = `keel regulate: the regulator, guidance for the shell commands an agent runs
+const regulateHelpText = `keel regulate: the regulator, which checks the shell commands an agent runs
 
   keel regulate list [--global] [--project <folder>]
   keel regulate add allow|ask|deny <command> [--reason <text>] [--global]
@@ -39,7 +39,7 @@ a command works on the project of the current folder (found upward), or --projec
 Order: the project's denies and asks, yours, the built-in denies (nobody can allow remote
 git or sudo), the project's allows, yours, then the other built-ins.
 
-The regulator is guidance, not a security boundary: the sandbox and the broker are.
+The regulator is part of the factory, not a security boundary: the sandbox and the broker are.
 See: keel docs regulator
 `
 

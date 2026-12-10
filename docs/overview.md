@@ -19,11 +19,11 @@ Keel is built on [OpenShell](https://github.com/ai-openshell/openshell), which p
 
 ## The parts
 
-Keel has two kinds of layers: hard limits (the sandbox) and guidance inside it. See [layers](layers.md).
+Keel has two layers: hard limits (the sandbox) and the factory inside it, where agents plan and build. See [layers](layers.md).
 
 - **`keel`**: one command (Go, with one library, a shell parser) for everything below. It runs on the host.
-- **Sandboxes**: one main sandbox per project folder, started with `keel start`. See [sandboxes](sandboxes.md).
-- **Regulator**: guidance for the shell commands of a sandboxed agent. See [regulator](regulator.md).
+- **Sandboxes**: one planning room per project folder, started with `keel start`. See [sandboxes](sandboxes.md).
+- **Regulator**: part of the factory; it checks the shell commands of a sandboxed agent. See [regulator](regulator.md).
 - **Quality checks**: commands that run on every file the agent edits and send what they find back to it. See [checks](checks.md).
 - **Budget hook**: `keel budget hook`, run by Claude Code before every tool call. See [budget](budget.md).
 - **Accounts**: the logins sandboxes use, chosen per session. See [accounts](accounts.md).
@@ -41,6 +41,7 @@ Keel has two kinds of layers: hard limits (the sandbox) and guidance inside it. 
 
 ## Status
 
-- Built and in daily use on Linux: budget hook, accounts, main sandboxes, broker.
+- Built and in daily use on Linux: budget hook, accounts, planning rooms, broker.
 - macOS (Apple Silicon): the code supports OpenShell's VM driver and the broker is tested there, but a sandbox image for arm64 is not published yet.
-- Planned: worker sandboxes, automatic stop of idle sandboxes, Keel profiles, Codex and Cursor.
+- Built, newer: the factory: planning commands, `keel run` with its production floor (see [plans and runs](orchestrator.md)).
+- Planned: automatic stop of idle sandboxes, Keel profiles, Codex and Cursor.

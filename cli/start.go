@@ -17,7 +17,7 @@ import (
 	"time"
 )
 
-const startHelp = `keel start: start the main sandbox of a project folder and run Claude in it
+const startHelp = `keel start: start the planning room of a project folder and run Claude in it
 
 Usage:
   keel start [--account <a>] [--profile <p>] [--recreate] [<folder>] [-- <command>...]
@@ -26,7 +26,7 @@ Usage:
                                              home (settings, history) is kept
 
 <folder> defaults to the current folder. The first start creates the
-sandbox, later starts reconnect to it. One main sandbox per folder and
+sandbox, later starts reconnect to it. One planning room per folder and
 profile, with a fixed name (k-<folder>-<hash>).
 
 What the sandbox gets:
@@ -365,7 +365,7 @@ func describeSandbox(project, profile string) (*sandboxSpec, error) {
 	return s, nil
 }
 
-// sandboxName is the fixed name of a folder's main sandbox for a profile.
+// sandboxName is the fixed name of a folder's planning room for a profile.
 func sandboxName(project, profile string) string {
 	slug := regexp.MustCompile(`[^a-z0-9]+`).ReplaceAllString(strings.ToLower(filepath.Base(project)), "-")
 	slug = strings.Trim(slug, "-")
@@ -693,12 +693,12 @@ func keelStart(args []string) error {
 	return execIn(sb, project, login, command)
 }
 
-// ensureSandbox creates, starts or resumes a folder's main sandbox and waits until it is ready.
+// ensureSandbox creates, starts or resumes a folder's planning room and waits until it is ready.
 func ensureSandbox(project, profile string, recreate bool) (string, error) {
 	return ensureSandboxKind(project, profile, recreate, "main")
 }
 
-// ensureSandboxKind is ensureSandbox for a sandbox of the given budget kind: a worker sandbox gets
+// ensureSandboxKind is ensureSandbox for a sandbox of the given budget kind: a production floor gets
 // the worker's budget and subagent limits.
 func ensureSandboxKind(project, profile string, recreate bool, kind string) (string, error) {
 	bc, err := loadBrokerConfig()

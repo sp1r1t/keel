@@ -6,7 +6,7 @@ commands: [keel plan check, keel plan stages, keel run, keel run status, keel ru
 related: [layers, regulator, checks, sandboxes, accounts, budget, files, agent-homes]
 ---
 
-For a change bigger than one sitting, Keel splits the work in two. You and an agent **plan** the change in an ordinary interactive session. Then `keel run` **executes** the plan on the host with several worker agents and leaves a git branch for you to review. This is the orchestration part of layer 2 (see [layers](layers.md)): it is guidance for how agents work together, not a security boundary. The sandbox still contains every agent.
+For a change bigger than one sitting, Keel splits the work in two. You and an agent **plan** the change in an ordinary interactive session. Then `keel run` **executes** the plan on the host with several worker agents and leaves a git branch for you to review. This is the orchestration part of layer 2 (see [layers](layers.md)): it is the factory at work, not a security boundary. The sandbox still contains every agent.
 
 ## Why two phases
 
@@ -62,10 +62,10 @@ keel run <plan>
 `<plan>` is a path or a name for `plans/<name>.md`. The run:
 
 1. checks the plan, and leaves out steps the progress file records as complete;
-2. puts the project's **worker worktree** (`<repo>-keel-runs/<repo>`, next to your repository) on the branch `keel/<name>`, and copies the project's `.keel/regulator.json` and `.keel/checks.json` and the plan into it (the plan under `.keel/plan`, read-only for agents). The worktree is the same folder for every plan; a plan only changes its branch;
-3. uses the project's **worker sandbox** (see [sandboxes](sandboxes.md)), creating it the first time, with the logins of the accounts it needs attached together;
+2. puts the project's **production worktree** (`<repo>-keel-runs/<repo>`, next to your repository) on the branch `keel/<name>`, and copies the project's `.keel/regulator.json` and `.keel/checks.json` and the plan into it (the plan under `.keel/plan`, read-only for agents). The worktree is the same folder for every plan; a plan only changes its branch;
+3. uses the project's **production floor** (see [sandboxes](sandboxes.md)), creating it the first time, with the logins of the accounts it needs attached together;
 4. runs each group's stages in order: one worker agent per step, at the same time up to `--parallel`, each allowed to edit only its step's files;
-5. after each group runs the **gate**, a makefile goal, started by the program in the worker sandbox. Green: the group is committed to the branch. Red: one repair agent is started, steps it names are sent back, and the gate runs again, twice at most, then the run halts;
+5. after each group runs the **gate**, a makefile goal, started by the program in the production floor. Green: the group is committed to the branch. Red: one repair agent is started, steps it names are sent back, and the gate runs again, twice at most, then the run halts;
 6. after the last group runs the **final gate**, then the **check agent**: a read-only agent that tries to refute the claim of every step ("held", "not held", "not provable") and checks that the plan agrees with itself;
 7. prints a report and writes it to `plans/<name>.report.md`, and detaches the worktree from the branch so that you can check the branch out or merge it.
 
@@ -73,11 +73,11 @@ Keel never merges and never pushes. Review with `git log keel/<name>` and `git d
 
 ### One sandbox for the project
 
-The worker sandbox and the worktree belong to the project and stay between plans. Nothing is recreated for each plan: the second plan starts its workers in seconds, with the same mounts, policy, accounts and regulator rules as the first. Only the files under test change, and each plan keeps to its own branch, so nothing piles up.
+The production floor and the worktree belong to the project and stay between plans. Nothing is recreated for each plan: the second plan starts its workers in seconds, with the same mounts, policy, accounts and regulator rules as the first. Only the files under test change, and each plan keeps to its own branch, so nothing piles up.
 
 - A new plan starts its branch at the repository's current commit. A branch that exists is continued.
 - A halted run leaves uncommitted work in the worktree. Keel will not switch the worktree to another plan over it: run the halted plan again to continue, or discard the work with `keel run clean`.
-- `keel run clean [<folder>]` removes the worktree and deletes the worker sandbox, for example to pick up a new image. The branches stay. `keel run <plan> --clean` does the same after a completed run.
+- `keel run clean [<folder>]` removes the worktree and deletes the production floor, for example to pick up a new image. The branches stay. `keel run <plan> --clean` does the same after a completed run.
 
 ### What the project needs
 
@@ -97,7 +97,7 @@ Workers that find their files already written (after a halt) verify them and say
 
 ### Accounts
 
-Several accounts can be attached to one worker sandbox, and each agent picks its account per call:
+Several accounts can be attached to one production floor, and each agent picks its account per call:
 
 ```
 keel run <plan> --account work --check-account personal
@@ -122,7 +122,7 @@ shows which steps are complete and how the last run ended.
 - `--model <m>`, `--check-model <m>`, `--effort <e>`.
 - `--gate <command>`, `--final-gate <command>`.
 - `--max-usd <n>`: stop starting agents once this much was spent, at list price. A subscription is not charged that; it is a measure of size.
-- `--clean`: afterwards delete the worker worktree and the worker sandbox. The default is to keep both.
+- `--clean`: afterwards delete the production worktree and the production floor. The default is to keep both.
 
 ## Reading the result
 

@@ -54,7 +54,7 @@ Measured on a Mac (Apple Silicon, macOS 15.5) with the VM driver:
    - Files: Landlock rules for read-only and read-write paths. They apply inside mounts too: in a read-write mount, writes outside the paths the policy allows are refused.
    - Network: all traffic goes through OpenShell's proxy, allowed per program and per host. VM sandboxes have no network interface of their own.
    - System calls: seccomp.
-3. **Hooks in the agent:** token budget and agent cap (hard limits), and command rules (guidance only; see `design/regulator.md`). Layers and their split: `docs/layers.md`.
+3. **Hooks in the agent:** token budget and agent cap (hard limits), and command rules (factory only, no security boundary; see `design/regulator.md`). Layers and their split: `docs/layers.md`.
 
 ## Mounts
 
@@ -181,8 +181,8 @@ A Keel profile bundles everything one kind of work needs:
 
 ## Sandbox kinds
 
-- **Main sandbox** (`kind: main`), started with `keel start [<folder>]`: one per folder and profile, with a fixed name, so the user reconnects to the same sandbox. Interactive. Holds the main agent across many sessions. Keel stops it after the profile's `idle_stop` time without activity (OpenShell has no idle stop of its own); it restarts in seconds. Its history lives in the mounted home, so it survives a rebuilt sandbox.
-- **Worker sandbox** (`kind: worker`): many can exist at once, with generated names. Started with a brief and runs on its own (`claude -p`). Created with OpenShell's `--no-keep`, so it is deleted when its session ends. Usually mounts only its own git worktree.
+- **Planning room** (`kind: main`), started with `keel start [<folder>]`: one per folder and profile, with a fixed name, so the user reconnects to the same sandbox. Interactive. Holds the main agent across many sessions. Keel stops it after the profile's `idle_stop` time without activity (OpenShell has no idle stop of its own); it restarts in seconds. Its history lives in the mounted home, so it survives a rebuilt sandbox.
+- **Production floor** (`kind: worker`): many can exist at once, with generated names. Started with a brief and runs on its own (`claude -p`). Created with OpenShell's `--no-keep`, so it is deleted when its session ends. Usually mounts only its own git worktree.
 
 Resuming a session after a long pause loads its whole context again at full price. Long-lived workers that get resumed are avoided.
 
@@ -196,9 +196,9 @@ Resuming a session after a long pause loads its whole context again at full pric
 
 ## Open questions
 
-- A budget across all sessions of one main sandbox, so that many sessions together cannot use up the usage window.
+- A budget across all sessions of one planning room, so that many sessions together cannot use up the usage window.
 - Whether OpenShell sandbox templates can hold the OpenShell part of a Keel profile (image, policy, mounts).
-- Whether a main agent may start worker sandboxes itself (needs gateway access from inside a sandbox).
+- Whether a main agent may start production floors itself (needs gateway access from inside a sandbox).
 - How Happier starts sandboxed sessions instead of plain `claude`.
 - Whether `adb` through the broker requires a device claimed by the calling sandbox now, or with the later move of device locking into the broker.
 - The macOS gateway's `config preflight` rejects a valid VM configuration although the gateway runs with it.
@@ -208,6 +208,6 @@ Resuming a session after a long pause loads its whole context again at full pric
 1. Token budget hook for Claude (built; active for `~/.claude-7bit` and `~/.claude-work`; `keel` CLI with zsh and bash completion).
 2. Host reachability test (done: `tests/host-reach.sh` passes on macOS with the VM driver and on Linux).
 3. Host broker with `gradle`, `adb`, `device` and `nmap` (built and tested on both platforms; running as a service on the Linux host).
-4. Main sandbox: `keel init`, accounts (`keel account`, `keel login`), `keel start|stop|delete|resume` with the Debian slim image (`image/Dockerfile`, `make keel-image`), agent homes and budget through the broker (done on Linux; `tests/start-e2e.sh`). Not yet: `idle_stop`, macOS (needs an arm64 image), Keel profiles beyond the broker profile.
+4. Planning room: `keel init`, accounts (`keel account`, `keel login`), `keel start|stop|delete|resume` with the Debian slim image (`image/Dockerfile`, `make keel-image`), agent homes and budget through the broker (done on Linux; `tests/start-e2e.sh`). Not yet: `idle_stop`, macOS (needs an arm64 image), Keel profiles beyond the broker profile.
 5. Setup repository: Debian slim image in a registry, Podman on Linux, VM driver on macOS, `make install-host`, `make init`, profiles.
 6. Codex, then Cursor.

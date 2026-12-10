@@ -6,7 +6,7 @@ commands: [keel regulate list, keel regulate add, keel regulate remove, keel reg
 related: [layers, security, broker, budget]
 ---
 
-The regulator checks each shell command a sandboxed Claude Code agent runs. It is guidance, not protection: the sandbox and the broker are what contain the agent (see [layers](layers.md)). A wrong or missing rule costs at most a wasted step.
+The regulator checks each shell command a sandboxed Claude Code agent runs. It is part of the factory, not a protection: the sandbox and the broker are what contain the agent (see [layers](layers.md)). A wrong or missing rule costs at most a wasted step.
 
 ## What it does
 

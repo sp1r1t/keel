@@ -42,6 +42,29 @@ Keel already has the hard parts, so the orchestrator is smaller than the referen
 - **Quality checks run inside workers already.** The per-edit checks (formatting, lint) mean a worker rarely finishes with a lint failure, so gates mostly find integration problems.
 - **Progress file** is the same idea: append-only JSONL, written by the orchestrator only, one line per agent result, last line wins.
 
+## Accounts and agents per role
+
+The orchestrator is the natural place to use Keel's accounts. Each worker sandbox mounts the agent home of the account chosen for it, so:
+
+- a run, a role or a single step can name an account (`--account`, or a `roles` section in a run config): workers on one, the check agent on another;
+- a parallel stage can spread its workers over several accounts, and a worker that hits an account's usage window can be retried on another;
+- a role can use another model or another agent CLI (Codex has budget hooks already), for example a cheap model for workers and a strong one for the check.
+
+Defaults: one account for the whole run, the one `keel start` would use. Spreading is opt-in and your choice; Keel does not judge it.
+
+### The launcher
+
+Checked against Claude Code 2.1.339: `claude -p` accepts everything a worker launch needs.
+
+- `--output-format json` with `--json-schema` for the structured answer (worker, gate repair and check schemas);
+- `--agent` or `--agents` to load a role definition, or `--append-system-prompt` for the role text;
+- `--model`, `--effort`, `--permission-mode`, `--allowed-tools` and `--disallowed-tools` per role;
+- `--max-budget-usd` as a second cap next to Keel's token budget hook;
+- `--session-id` so the orchestrator knows each worker's session for the report;
+- `--no-session-persistence` for throwaway agents such as gate repairs.
+
+Keel still validates the answer itself and retries once on a malformed one.
+
 ## The plan format
 
 Keep the reference's format nearly as is, so its commands and plans stay usable:
@@ -92,7 +115,6 @@ A halt is a normal outcome: the progress file lets `keel run <plan>` resume with
 ## Open questions
 
 - Can `keel` start worker sandboxes without a main agent's help? Yes from the host, since the CLI already creates sandboxes; the open question in `DESIGN.md` (a main agent starting workers itself) is a different feature and is not needed here.
-- How does a worker return a structured answer? Options: `claude -p --output-format json` with a schema in the prompt, or the worker writes a file in a writable per-worker folder. The first is simpler.
 - Where does the gate run? In a sandbox with the toolchain (consistent with the checks) or on the host through the broker (has the real dependencies, but runs project code on the host, which Keel avoids). Leaning to a sandbox, which needs the dependency question from the quality checks solved.
 - Is one shared tree enough? Workers on disjoint files rarely collide, but `package.json`, lockfiles and generated files are shared by nature. The validator already refuses two steps in one stage writing the same file; lockfiles need a rule.
 - Does a plan format written for Node projects fit Go and Android work? The format is language-neutral; the gate goals are the project's own makefile.

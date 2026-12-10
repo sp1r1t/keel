@@ -30,6 +30,7 @@ Usage:
   keel regulate explain <command>               show how the regulator decides a command
   keel checks list|add|remove|edit|run|init     quality checks run on every file an agent edits
   keel plan check|stages <plan>                 check an implementation plan for faults
+  keel run <plan>|status <plan>                 execute a plan with worker agents; see where it stands
   keel worker run [options] -- <prompt>         run one orchestrator agent in a worker sandbox (dev tool)
   keel docs [<topic>|search <words>]            documentation: concepts, how things work
   keel autocomplete [zsh|bash]                  install or update the shell completion
@@ -175,6 +176,8 @@ func main() {
 		err = checksCmd(args[1:])
 	case "plan":
 		err = planCmd(args[1:])
+	case "run":
+		err = planRunCmd(args[1:])
 	case "worker":
 		err = workerCmd(args[1:])
 	case "agent":

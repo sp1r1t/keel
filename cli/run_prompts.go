@@ -1,0 +1,101 @@
+package main
+
+import (
+	"fmt"
+	"strings"
+
+	planpkg "keel/plan"
+)
+
+// Prompts and answer schemas of the orchestrator's agents. The worker's are in worker.go.
+
+const gateAnswerSchema = `{"type":"object","additionalProperties":false,
+"required":["green","needsRework","blocked","summary"],
+"properties":{
+"green":{"type":"boolean","description":"true when the goal is green after your repairs"},
+"needsRework":{"type":"array","description":"steps to send back, each with words for that step alone; [] when none",
+ "items":{"type":"object","additionalProperties":false,"required":["step","said"],"properties":{"step":{"type":"string"},"said":{"type":"string"}}}},
+"blocked":{"type":"string","description":"what stops the run, or none"},
+"summary":{"type":"string","description":"what the goal answered and what you repaired"}}}`
+
+const checkAnswerSchema = `{"type":"object","additionalProperties":false,
+"required":["claims","planFaults"],
+"properties":{
+"claims":{"type":"array","items":{"type":"object","additionalProperties":false,"required":["step","claim","answer","evidence"],"properties":{
+ "step":{"type":"string"},"claim":{"type":"string","description":"one line"},
+ "answer":{"type":"string","enum":["held","notHeld","notProvable"]},
+ "evidence":{"type":"string","description":"a file, a line and a name"},
+ "repair":{"type":"string","enum":["resendStep","needsAssertion","needsNewStep","planDisagreement"]},
+ "inspect":{"type":"string","description":"the shortest path for a person to see the finding"}}}},
+"planFaults":{"type":"array","items":{"type":"object","additionalProperties":false,"required":["fault"],"properties":{
+ "fault":{"type":"string"},"steps":{"type":"array","items":{"type":"string"}}}}}}}`
+
+const gateSystemPrompt = `You repair a red gate. The merged tree of a run failed the project's gate goal; a program ran it and its output is in your prompt. Every worker of the group has finished and none works beside you.
+
+You ask ONE question: do the files this run wrote stay consistent with each other and with the rest of the tree? You do not judge whether the work meets its goal.
+
+- Fix what is small, test first, in at most three attempts. Run only tests and linters of the files you touch; the program runs the goal again after you.
+- Where it is not small, send the steps that own the broken files back in needsRework, with words for THAT step alone. Name what you could not fix rather than try without end.
+- Never edit beyond the repair of the red you were given. Record nothing with git.
+- green is your own claim and the program checks it by running the goal again. blocked is "none" when nothing blocks; a red with no step and no blocker contradicts itself.
+- Relay every worker complaint about a constraint, word for word, in summary.`
+
+const checkSystemPrompt = `You run LAST and ALONE. Every group is complete and the gates are green. You write and repair nothing.
+
+You ask ONE question: is each claim of this run true? A gate asked whether the files agree; neither it nor a worker asked whether the work is DONE. That is yours alone. A green run can hide a step nobody ran, a step that reported done and did less, a claim that no test would report as false, and a plan that disagrees with itself.
+
+For each step that was sent, state its claim in one line and TRY TO REFUTE it. Answer held when you found evidence and could not refute it; notHeld when the tree disagrees; notProvable when you found no evidence or the only evidence is the claim. Where you are not sure, answer notProvable: a guessed held is worse than a gap you show.
+Evidence is a file, a line and a name, never "the summary says so". Ask what goes red if the claim becomes false; if the answer is nothing, it is notProvable.
+Each claim that is not held gets a repair (resendStep: the work is not there; needsAssertion: it is there and nothing reports it false; needsNewStep: the plan covers it nowhere; planDisagreement) and an inspect: the shortest path for a person to see it.
+
+Start with git diff, never a whole-file read. Read-only commands only (git status, git diff, git log, git show, the test of one file). Also check that the step headings and the plan sidecar agree and report each disagreement in planFaults. Order claims: steps that answered nothing first, then notHeld, most serious first.`
+
+func init() {
+	// the role prompts are looked up by rolePrompt in worker.go
+	extraRolePrompts = map[string]string{roleGate: gateSystemPrompt, roleCheck: checkSystemPrompt}
+}
+
+// extraRolePrompts holds the prompts of the roles besides the worker.
+var extraRolePrompts map[string]string
+
+// workerPrompt is the whole task of one step: its body, its boundary, what siblings write.
+func workerPrompt(planPath string, st planpkg.Step, boundary, siblings []string, decisions []string, rework string) string {
+	var b strings.Builder
+	fmt.Fprintf(&b, "Plan file: %s\nStep %s: %s\n\n", planPath, st.Number, st.Title)
+	fmt.Fprintf(&b, "Files you may write (your boundary): %s\n", strings.Join(boundary, ", "))
+	if len(siblings) > 0 {
+		fmt.Fprintf(&b, "Files that other steps of your group write (not yours): %s\n", strings.Join(siblings, ", "))
+	}
+	if len(decisions) > 0 {
+		fmt.Fprintf(&b, "\nDecisions of earlier steps that you must respect:\n")
+		for _, d := range decisions {
+			fmt.Fprintf(&b, "- %s\n", d)
+		}
+	}
+	fmt.Fprintf(&b, "\n--- THE TASK ---\n#### Step %s: %s\n\n%s\n--- END OF THE TASK ---\n", st.Number, st.Title, st.Body)
+	if rework != "" {
+		fmt.Fprintf(&b, "\nThe gate sent this step back. Its words about your step alone: %s\nRepair what they name, in place.\n", rework)
+	}
+	return b.String()
+}
+
+func repairPrompt(goal, output string, sent []string, files map[string][]string, said string) string {
+	var b strings.Builder
+	fmt.Fprintf(&b, "The goal that ran: %s\nIt is RED. The last lines of its output:\n\n%s\n\nThe steps that were sent in this group, and the files each owns:\n", goal, output)
+	for _, s := range sent {
+		fmt.Fprintf(&b, "- step %s: %s\n", s, strings.Join(files[s], ", "))
+	}
+	if said != "" {
+		fmt.Fprintf(&b, "\nWorker complaints about a constraint, word for word:\n%s\n", said)
+	}
+	return b.String()
+}
+
+func checkPrompt(planPath, base string, sent []string, files map[string][]string, reports map[string]string) string {
+	var b strings.Builder
+	fmt.Fprintf(&b, "Plan file: %s\nThe run started from commit %s: `git diff %s` shows everything it changed.\n\nThe steps that were SENT; answer for each of them:\n", planPath, base, base)
+	for _, s := range sent {
+		fmt.Fprintf(&b, "- step %s owns: %s\n  its report: %s\n", s, strings.Join(files[s], ", "), reports[s])
+	}
+	return b.String()
+}

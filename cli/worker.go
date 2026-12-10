@@ -22,15 +22,16 @@ import (
 
 // WorkerSpec is one agent run.
 type WorkerSpec struct {
-	Role         string   // worker, gate or check: sets KEEL_ROLE for the regulator
-	Prompt       string   // the whole task
-	System       string   // appended to Claude's system prompt; empty: the role's default
-	Schema       string   // JSON Schema of the answer; empty: the worker answer
-	AllowedFiles []string // files the agent may write (worker); empty: any
-	Model        string
-	Effort       string
-	MaxUSD       float64       // second cap next to Keel's token budget; 0: none
-	Timeout      time.Duration // 0: 30 minutes
+	Role            string   // worker, gate or check: sets KEEL_ROLE for the regulator
+	Prompt          string   // the whole task
+	System          string   // appended to Claude's system prompt; empty: the role's default
+	Schema          string   // JSON Schema of the answer; empty: the worker answer
+	AllowedFiles    []string // files the agent may write (worker); empty: any
+	DisallowedTools []string // Claude tools the agent does not get, for example Edit and Write for a reader
+	Model           string
+	Effort          string
+	MaxUSD          float64       // second cap next to Keel's token budget; 0: none
+	Timeout         time.Duration // 0: 30 minutes
 }
 
 // Usage counts the tokens of one run, as Claude reports them.
@@ -84,7 +85,7 @@ func rolePrompt(role string) string {
 	if role == roleWorker {
 		return workerSystemPrompt
 	}
-	return ""
+	return extraRolePrompts[role]
 }
 
 func newUUID() string {
@@ -105,8 +106,12 @@ func claudeArgv(spec WorkerSpec, sessionID string) []string {
 	if system == "" {
 		system = rolePrompt(spec.Role)
 	}
-	argv := []string{"claude", "-p", "--output-format", "json", "--json-schema", compactJSON(schema),
+	// The prompt comes first: some flags take several values and would swallow a prompt after them.
+	argv := []string{"claude", "-p", spec.Prompt, "--output-format", "json", "--json-schema", compactJSON(schema),
 		"--session-id", sessionID, "--permission-mode", "acceptEdits"}
+	if len(spec.DisallowedTools) > 0 {
+		argv = append(argv, "--disallowed-tools="+strings.Join(spec.DisallowedTools, ","))
+	}
 	if system != "" {
 		argv = append(argv, "--append-system-prompt", system)
 	}
@@ -119,7 +124,7 @@ func claudeArgv(spec WorkerSpec, sessionID string) []string {
 	if spec.MaxUSD > 0 {
 		argv = append(argv, "--max-budget-usd", fmt.Sprintf("%g", spec.MaxUSD))
 	}
-	return append(argv, spec.Prompt)
+	return argv
 }
 
 func compactJSON(s string) string {
@@ -291,6 +296,33 @@ func tail(s string, n int) string {
 		return "..." + s[len(s)-n:]
 	}
 	return s
+}
+
+// Exec runs a command in the sandbox's working folder and returns its exit code and combined output.
+// It is how the orchestrator runs a gate: a program runs the goal, no model reads its output.
+func (p *workerPool) Exec(ctx context.Context, command []string, timeout time.Duration) (int, string, error) {
+	if timeout == 0 {
+		timeout = 30 * time.Minute
+	}
+	ctx, cancel := context.WithTimeout(ctx, timeout)
+	defer cancel()
+	bin, err := exec.LookPath("openshell")
+	if err != nil {
+		return 0, "", err
+	}
+	argv := append([]string{"sandbox", "exec", "--name", p.name, "--workdir", p.dir, "--"}, command...)
+	cmd := exec.CommandContext(ctx, bin, argv...)
+	var out bytes.Buffer
+	cmd.Stdout, cmd.Stderr = &out, &out
+	err = cmd.Run()
+	if ctx.Err() != nil {
+		return 124, out.String(), fmt.Errorf("%s did not finish within %s", strings.Join(command, " "), timeout)
+	}
+	var ee *exec.ExitError
+	if errors.As(err, &ee) {
+		return ee.ExitCode(), out.String(), nil
+	}
+	return 0, out.String(), err
 }
 
 // Close deletes the worker sandbox and its broker registration. Its agent home stays.

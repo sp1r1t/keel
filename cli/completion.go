@@ -92,6 +92,7 @@ _keel() {
         'regulate:rules for the shell commands of a sandboxed agent'
         'checks:quality checks on every file an agent edits'
         'plan:check and inspect an implementation plan'
+        'run:execute an implementation plan with worker agents'
         'worker:run one orchestrator agent in a worker sandbox'
         'autocomplete:install or update the shell completion'
         'agent:run Claude in the sandbox for programs such as Happier'
@@ -339,7 +340,7 @@ _keel() {
   local cur=${COMP_WORDS[COMP_CWORD]}
   COMPREPLY=()
   if [[ $COMP_CWORD == 1 ]]; then
-    COMPREPLY=($(compgen -W "init accounts account login start resume stop delete sessions budget broker regulate checks plan worker agent docs autocomplete completion help --help" -- "$cur"))
+    COMPREPLY=($(compgen -W "init accounts account login start resume stop delete sessions budget broker regulate checks plan run worker agent docs autocomplete completion help --help" -- "$cur"))
     return
   fi
   case ${COMP_WORDS[1]} in

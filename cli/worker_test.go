@@ -85,8 +85,11 @@ func TestClaudeArgv(t *testing.T) {
 			t.Errorf("missing %q in %q", want, argv)
 		}
 	}
-	if argv[len(argv)-1] != "do it" {
-		t.Error("the prompt must come last")
+	if argv[2] != "do it" {
+		t.Error("the prompt must come right after -p")
+	}
+	if d := strings.Join(claudeArgv(WorkerSpec{Prompt: "p", DisallowedTools: []string{"Edit", "Write"}}, "s"), " "); !strings.Contains(d, "--disallowed-tools=Edit,Write") {
+		t.Error(d)
 	}
 	plain := claudeArgv(WorkerSpec{Role: "check", Prompt: "p", Schema: `{"type":"object"}`}, "s")
 	if strings.Contains(strings.Join(plain, " "), "--append-system-prompt") || !strings.Contains(strings.Join(plain, " "), `{"type":"object"}`) {

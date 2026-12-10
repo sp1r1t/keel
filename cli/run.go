@@ -1,0 +1,771 @@
+package main
+
+import (
+	"context"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"os"
+	"os/exec"
+	"os/signal"
+	"path/filepath"
+	"sort"
+	"strings"
+	"sync"
+	"syscall"
+	"time"
+
+	planpkg "keel/plan"
+)
+
+const runHelpText = `keel run: execute an implementation plan with worker agents
+
+  keel run <plan> [options]
+  keel run status <plan>
+
+<plan> is a path, or a name for plans/<name>.md. Plan it first with an agent, check it with
+keel plan check. The run happens here, on the host, in this program: it costs no tokens itself and
+nothing reaches your agent session while it runs.
+
+  1. the plan is checked; steps the progress file records as complete are left out
+  2. a git worktree on the branch keel/<name> is made next to the repository
+  3. each group runs in order; the steps of a stage run at the same time, one worker agent each,
+     in a worker sandbox, and may write only the files of their step
+  4. after each group a gate runs: a make goal, run by this program. A red gate starts one repair
+     agent; steps it names are sent back; at most two rounds, then the run halts
+  5. when a gate is green the group is committed to the branch
+  6. after the last group the final gate runs, then a read-only check agent tries to refute the
+     claim of every step
+  7. a report is printed and written to <plan>.report.md; progress goes to <plan>.progress.jsonl
+
+Keel never merges and never pushes: the branch is yours to review.
+
+Options:
+  --account <a>        account of the workers and the repair agent (default account)
+  --check-account <a>  account of the check agent (default: --account)
+  --profile <p>        broker profile of the sandboxes (default android)
+  --parallel <n>       workers at the same time (default 3)
+  --model <m>          model of the workers; --check-model <m> for the check agent
+  --effort <e>         effort of the workers
+  --gate <command>     gate between groups (default: make workflow-serial-gate)
+  --final-gate <cmd>   gate after the last group (default: make workflow-final-gate)
+  --max-usd <n>        stop starting agents once this much was spent, at list price (default: no limit)
+  --keep               keep the worktree and the worker sandboxes after a completed run
+
+A worker has nobody to ask: a shell command that no rule allows is refused. Allow the project's own
+test and lint commands first (keel regulate add allow "go test *" --project <folder>). The run
+copies the project's .keel/regulator.json and .keel/checks.json into the worktree.
+`
+
+type runOpts struct {
+	planPath                       string
+	account, checkAccount, profile string
+	model, effort, checkModel      string
+	parallel                       int
+	gate, finalGate                []string
+	maxUSD                         float64
+	keep                           bool
+}
+
+type stepRecord struct {
+	answer *WorkerAnswer
+	report string // one line for the check agent
+}
+
+type planRun struct {
+	opts           runOpts
+	id, name       string
+	text           string
+	sc             *planpkg.Sidecar
+	steps          map[string]planpkg.Step
+	files          map[string][]string
+	repo, branch   string
+	worktree, base string
+	progress       string
+
+	mu        sync.Mutex
+	pools     map[string]*workerPool
+	totals    map[string]*Usage // by agent kind
+	cost      float64
+	decisions []string
+	records   map[string]*stepRecord
+	sent      []string // steps sent in this run, in order
+}
+
+func planRunCmd(args []string) error {
+	if len(args) == 0 || isHelp(args[0]) || args[0] == "help" {
+		fmt.Print(runHelpText)
+		return nil
+	}
+	if args[0] == "status" {
+		return runStatus(args[1:])
+	}
+	o := runOpts{profile: "android", parallel: 3, gate: []string{"make", "workflow-serial-gate"}, finalGate: []string{"make", "workflow-final-gate"}}
+	for i := 0; i < len(args); i++ {
+		next := func() (string, error) {
+			if i+1 >= len(args) {
+				return "", fmt.Errorf("%s needs a value", args[i])
+			}
+			i++
+			return args[i], nil
+		}
+		var v string
+		var err error
+		switch args[i] {
+		case "--account":
+			o.account, err = next()
+		case "--check-account":
+			o.checkAccount, err = next()
+		case "--profile":
+			o.profile, err = next()
+		case "--model":
+			o.model, err = next()
+		case "--check-model":
+			o.checkModel, err = next()
+		case "--effort":
+			o.effort, err = next()
+		case "--parallel":
+			if v, err = next(); err == nil {
+				if _, e := fmt.Sscanf(v, "%d", &o.parallel); e != nil || o.parallel < 1 {
+					return errors.New("--parallel needs a positive number")
+				}
+			}
+		case "--gate":
+			if v, err = next(); err == nil {
+				o.gate = strings.Fields(v)
+			}
+		case "--final-gate":
+			if v, err = next(); err == nil {
+				o.finalGate = strings.Fields(v)
+			}
+		case "--max-usd":
+			if v, err = next(); err == nil {
+				if _, e := fmt.Sscanf(v, "%g", &o.maxUSD); e != nil || o.maxUSD < 0 {
+					return errors.New("--max-usd needs an amount")
+				}
+			}
+		case "--keep":
+			o.keep = true
+		default:
+			if strings.HasPrefix(args[i], "-") {
+				return fmt.Errorf("unknown option %s (see keel run --help)", args[i])
+			}
+			if o.planPath != "" {
+				return errors.New("one plan only")
+			}
+			o.planPath = args[i]
+		}
+		if err != nil {
+			return err
+		}
+	}
+	if o.checkAccount == "" {
+		o.checkAccount = o.account
+	}
+	path, err := planPathArg([]string{o.planPath})
+	if err != nil {
+		return err
+	}
+	if o.planPath, err = filepath.Abs(path); err != nil {
+		return err
+	}
+	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
+	defer stop()
+	return runPlan(ctx, o)
+}
+
+func (r *planRun) logf(format string, a ...any) {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	fmt.Printf("%s  %s\n", time.Now().Format("15:04:05"), fmt.Sprintf(format, a...))
+}
+
+func gitIn(dir string, args ...string) (string, error) {
+	out, err := exec.Command("git", append([]string{"-C", dir}, args...)...).CombinedOutput()
+	return strings.TrimSpace(string(out)), err
+}
+
+func runPlan(ctx context.Context, o runOpts) error {
+	text, sc, err := loadPlan(o.planPath)
+	if err != nil {
+		return err
+	}
+	if faults := planpkg.Validate(text, sc); len(faults) > 0 {
+		for _, f := range faults {
+			fmt.Printf("%s: step %s: %s\n", o.planPath, f.Step, f.Fault)
+		}
+		return fmt.Errorf("the plan has %d fault(s); keel plan check shows them", len(faults))
+	}
+	r := &planRun{opts: o, text: text, sc: sc, steps: map[string]planpkg.Step{}, files: map[string][]string{},
+		pools: map[string]*workerPool{}, totals: map[string]*Usage{}, records: map[string]*stepRecord{},
+		name: strings.TrimSuffix(filepath.Base(o.planPath), filepath.Ext(o.planPath)), progress: planpkg.ProgressPath(o.planPath),
+		id: "r-" + time.Now().Format("20060102-150405")}
+	for _, s := range planpkg.ReadSteps(text) {
+		r.steps[s.Number] = s
+		r.files[s.Number], _ = planpkg.StepFiles(s.Body)
+	}
+	repo, err := gitIn(filepath.Dir(o.planPath), "rev-parse", "--show-toplevel")
+	if err != nil {
+		return fmt.Errorf("the plan is not inside a git repository: %s", repo)
+	}
+	r.repo = repo
+	for _, g := range [][]string{o.gate, o.finalGate} {
+		if len(g) == 2 && g[0] == "make" {
+			if out, err := exec.Command("make", "-n", "-C", repo, g[1]).CombinedOutput(); err != nil {
+				return fmt.Errorf("the project has no make goal %q (%s); name another gate with --gate and --final-gate", g[1], strings.TrimSpace(string(out)))
+			}
+		}
+	}
+	complete := completedSteps(readProgress(r.progress))
+	total, pending := 0, 0
+	for _, g := range sc.Groups {
+		for _, s := range g.Steps {
+			total++
+			if !complete[s] {
+				pending++
+			}
+		}
+	}
+	if pending == 0 {
+		fmt.Printf("%s: all %d steps are complete; nothing to run (keel run status shows the record)\n", o.planPath, total)
+		return nil
+	}
+	if err := r.prepareWorktree(); err != nil {
+		return err
+	}
+	r.logf("run %s: %d of %d steps to do, branch %s, worktree %s", r.id, pending, total, r.branch, r.worktree)
+	appendProgress(r.progress, ProgressLine{Run: r.id, Kind: "runStarted", Branch: r.branch, Base: r.base, Groups: sc.Groups})
+
+	ended, said := "completed", ""
+	if err := r.execute(ctx, complete); err != nil {
+		ended, said = "halted", err.Error()
+		if ctx.Err() != nil {
+			ended = "stopped"
+		}
+	}
+	appendProgress(r.progress, ProgressLine{Run: r.id, Kind: "runEnded", Ended: ended, Said: said})
+	for acct, p := range r.pools {
+		if ended == "completed" && !o.keep {
+			r.logf("deleting the worker sandbox %s", p.name)
+			p.Close()
+		} else if ended != "completed" {
+			r.logf("the worker sandbox %s is kept for a restart (account %q)", p.name, acct)
+		}
+	}
+	rep := r.report(ended, said)
+	fmt.Print("\n" + rep)
+	os.WriteFile(strings.TrimSuffix(o.planPath, filepath.Ext(o.planPath))+".report.md", []byte(rep), 0o644)
+	if ended == "completed" && !o.keep {
+		gitIn(repo, "worktree", "remove", "--force", r.worktree)
+	}
+	if ended != "completed" {
+		os.Exit(1)
+	}
+	return nil
+}
+
+// prepareWorktree makes (or reuses) the worktree on the plan's branch.
+func (r *planRun) prepareWorktree() error {
+	r.branch = "keel/" + r.name
+	r.worktree = filepath.Join(filepath.Dir(r.repo), filepath.Base(r.repo)+"-keel-runs", r.name)
+	if _, err := os.Stat(filepath.Join(r.worktree, ".git")); err != nil {
+		if err := os.MkdirAll(filepath.Dir(r.worktree), 0o755); err != nil {
+			return err
+		}
+		args := []string{"worktree", "add", "-b", r.branch, r.worktree, "HEAD"}
+		if _, err := gitIn(r.repo, "rev-parse", "--verify", "--quiet", r.branch); err == nil {
+			args = []string{"worktree", "add", r.worktree, r.branch}
+		}
+		if out, err := gitIn(r.repo, args...); err != nil {
+			return fmt.Errorf("git %s: %s", strings.Join(args, " "), out)
+		}
+	}
+	r.base, _ = gitIn(r.worktree, "rev-parse", "HEAD")
+	// The project's rules are not part of the branch: give the worktree the repository's own.
+	os.MkdirAll(filepath.Join(r.worktree, ".keel"), 0o755)
+	for _, f := range []string{"regulator.json", "checks.json"} {
+		if b, err := os.ReadFile(filepath.Join(r.repo, ".keel", f)); err == nil {
+			os.WriteFile(filepath.Join(r.worktree, ".keel", f), b, 0o644)
+		}
+	}
+	return nil
+}
+
+func (r *planRun) pool(account string) (*workerPool, error) {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	if p := r.pools[account]; p != nil {
+		return p, nil
+	}
+	p, err := newWorkerPool(r.worktree, r.opts.profile, account)
+	if err != nil {
+		return nil, err
+	}
+	r.pools[account] = p
+	return p, nil
+}
+
+// account adds the usage of one agent to the totals, and says whether the run may go on.
+func (r *planRun) account(kind string, res *WorkerResult) {
+	if res == nil {
+		return
+	}
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	t := r.totals[kind]
+	if t == nil {
+		t = &Usage{}
+		r.totals[kind] = t
+	}
+	t.Input += res.Usage.Input
+	t.CacheWrite += res.Usage.CacheWrite
+	t.CacheRead += res.Usage.CacheRead
+	t.Output += res.Usage.Output
+	r.cost += res.CostUSD
+}
+
+func (r *planRun) overBudget() bool {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	return r.opts.maxUSD > 0 && r.cost >= r.opts.maxUSD
+}
+
+func (r *planRun) execute(ctx context.Context, complete map[string]bool) error {
+	var lastGroup string
+	for gi, g := range r.sc.Groups {
+		stages, err := planpkg.DeriveStages(g, r.sc.Dependencies)
+		if err != nil {
+			return err
+		}
+		var todo []string
+		for _, st := range stages {
+			var stage []string
+			for _, s := range st {
+				if !complete[s] {
+					stage = append(stage, s)
+				}
+			}
+			if len(stage) == 0 {
+				continue
+			}
+			todo = append(todo, stage...)
+			r.logf("group %s, stage of %d: %s", g.Name, len(stage), strings.Join(stage, ", "))
+			if err := r.runStage(ctx, g.Name, stage, todo); err != nil {
+				return err
+			}
+		}
+		if len(todo) == 0 {
+			r.logf("group %s: already complete", g.Name)
+			continue
+		}
+		lastGroup = g.Name
+		last := gi == len(r.sc.Groups)-1
+		if last {
+			break // the final gate below stands in for the gate after the last group
+		}
+		if err := r.gateWithRepair(ctx, g.Name, r.opts.gate, false, todo); err != nil {
+			return err
+		}
+		r.commit("group " + g.Name)
+	}
+	if lastGroup == "" {
+		return nil
+	}
+	if err := r.gateWithRepair(ctx, lastGroup, r.opts.finalGate, true, r.sent); err != nil {
+		return err
+	}
+	r.commit("group " + lastGroup)
+	return r.runCheck(ctx)
+}
+
+func (r *planRun) commit(what string) {
+	gitIn(r.worktree, "add", "-A", "--", ".", ":!.keel")
+	if _, err := gitIn(r.worktree, "diff", "--cached", "--quiet"); err == nil {
+		return
+	}
+	if out, err := gitIn(r.worktree, "commit", "--no-verify", "-m", "keel run "+r.name+": "+what); err != nil {
+		r.logf("could not commit %s: %s", what, out)
+		return
+	}
+	r.logf("committed %s to %s", what, r.branch)
+}
+
+// runStage runs the steps of one stage at the same time, then retries the ones that did not finish once.
+func (r *planRun) runStage(ctx context.Context, group string, stage, groupSoFar []string) error {
+	siblings := func(self string) []string {
+		var out []string
+		for _, s := range stage {
+			if s != self {
+				out = append(out, r.files[s]...)
+			}
+		}
+		return out
+	}
+	runMany := func(steps []string, rework map[string]string) {
+		sem := make(chan struct{}, r.opts.parallel)
+		var wg sync.WaitGroup
+		for _, s := range steps {
+			s := s
+			wg.Add(1)
+			go func() {
+				defer wg.Done()
+				sem <- struct{}{}
+				defer func() { <-sem }()
+				r.runStep(ctx, group, s, siblings(s), rework[s])
+			}()
+		}
+		wg.Wait()
+	}
+	runMany(stage, nil)
+	for attempt := 0; attempt < 1; attempt++ {
+		rework := map[string]string{}
+		var again []string
+		for _, s := range stage {
+			if a := r.records[s].answer; a == nil || (a.Status != "done" && a.Status != "doneWithDeviation") {
+				again = append(again, s)
+				rework[s] = "your previous attempt did not finish: " + r.records[s].report
+			}
+		}
+		if len(again) == 0 || ctx.Err() != nil {
+			break
+		}
+		r.logf("group %s: sending %s again once", group, strings.Join(again, ", "))
+		runMany(again, rework)
+	}
+	for _, s := range stage {
+		if a := r.records[s].answer; a == nil || (a.Status != "done" && a.Status != "doneWithDeviation") {
+			return fmt.Errorf("step %s did not finish: %s", s, r.records[s].report)
+		}
+	}
+	return nil
+}
+
+func (r *planRun) runStep(ctx context.Context, group, num string, siblings []string, rework string) {
+	st := r.steps[num]
+	r.mu.Lock()
+	decisions := append([]string(nil), r.decisions...)
+	known := false
+	for _, s := range r.sent {
+		if s == num {
+			known = true
+		}
+	}
+	if !known {
+		r.sent = append(r.sent, num)
+	}
+	r.mu.Unlock()
+	rec := &stepRecord{}
+	finish := func(line ProgressLine, rep string) {
+		line.Run, line.Kind, line.Group, line.Step = r.id, "step", group, num
+		appendProgress(r.progress, line)
+		rec.report = rep
+		r.mu.Lock()
+		r.records[num] = rec
+		r.mu.Unlock()
+	}
+	if r.overBudget() {
+		finish(ProgressLine{Status: "notDone", Error: "the run's --max-usd was reached"}, "not started: the run's --max-usd was reached")
+		r.logf("step %s: not started, --max-usd reached", num)
+		return
+	}
+	p, err := r.pool(r.opts.account)
+	if err != nil {
+		finish(ProgressLine{Status: "notDone", Error: err.Error()}, err.Error())
+		r.logf("step %s: no worker sandbox: %v", num, err)
+		return
+	}
+	r.logf("step %s: worker started (%s)", num, st.Title)
+	spec := WorkerSpec{Role: roleWorker, Prompt: workerPrompt(r.opts.planPath, st, r.files[num], siblings, decisions, rework),
+		AllowedFiles: r.files[num], Model: r.opts.model, Effort: r.opts.effort}
+	res, err := p.Run(ctx, spec)
+	r.account("worker", res)
+	line := ProgressLine{}
+	if res != nil {
+		u := res.Usage
+		line.Session, line.Usage, line.CostUSD, line.Turns, line.Denials = res.SessionID, &u, res.CostUSD, res.Turns, res.Denials
+	}
+	var answer *WorkerAnswer
+	if err == nil {
+		answer, err = ParseWorkerAnswer(res.Answer)
+	}
+	if err != nil {
+		line.Status, line.Error = "notDone", err.Error()
+		finish(line, err.Error())
+		r.logf("step %s: failed: %v", num, err)
+		return
+	}
+	line.Status, line.Answer = answer.Status, res.Answer
+	rec.answer = answer
+	rep := answer.Status + ": " + answer.Summary
+	for _, x := range []struct{ k, v string }{{"deviation", answer.Deviation}, {"blocker", answer.Blocker}, {"carry-forward defect", answer.CarryForwardDefect}} {
+		if x.v != "" && strings.ToLower(x.v) != "none" {
+			rep += " | " + x.k + ": " + x.v
+		}
+	}
+	if d := answer.DecisionForLaterSteps; d != "" && strings.ToLower(d) != "none" {
+		r.mu.Lock()
+		r.decisions = append(r.decisions, "step "+num+": "+d)
+		r.mu.Unlock()
+	}
+	finish(line, rep)
+	r.logf("step %s: %s (%d turns, %d refused tool calls, $%.2f)", num, answer.Status, res.Turns, res.Denials, res.CostUSD)
+}
+
+type gateAnswer struct {
+	Green       bool `json:"green"`
+	NeedsRework []struct {
+		Step string `json:"step"`
+		Said string `json:"said"`
+	} `json:"needsRework"`
+	Blocked string `json:"blocked"`
+	Summary string `json:"summary"`
+}
+
+// gateWithRepair runs a gate goal. A red goal starts one repair agent, sends back the steps it
+// names, and runs the goal again; after two rounds the run halts.
+func (r *planRun) gateWithRepair(ctx context.Context, group string, goal []string, barrier bool, sent []string) error {
+	label := "gate"
+	if barrier {
+		label = "final gate"
+	}
+	for round := 0; ; round++ {
+		if ctx.Err() != nil {
+			return ctx.Err()
+		}
+		p, err := r.pool(r.opts.account)
+		if err != nil {
+			return err
+		}
+		r.logf("group %s: %s: running %s", group, label, strings.Join(goal, " "))
+		code, out, err := p.Exec(ctx, goal, 0)
+		if err != nil {
+			return err
+		}
+		green := code == 0
+		appendProgress(r.progress, ProgressLine{Run: r.id, Kind: "gate", Group: group, Green: &green, Barrier: barrier, Tail: lastLines(out, 40)})
+		if green {
+			r.logf("group %s: %s is green", group, label)
+			return nil
+		}
+		r.logf("group %s: %s is RED (exit %d)", group, label, code)
+		if round >= 2 {
+			return fmt.Errorf("the %s of group %s is still red after %d repair rounds:\n%s", label, group, round, lastLines(out, 15))
+		}
+		if r.overBudget() {
+			return errors.New("the gate is red and the run's --max-usd was reached")
+		}
+		var complaints []string
+		for _, s := range sent {
+			if rec := r.records[s]; rec != nil && rec.answer != nil && rec.answer.Blocker != "" && strings.ToLower(rec.answer.Blocker) != "none" {
+				complaints = append(complaints, "step "+s+": "+rec.answer.Blocker)
+			}
+		}
+		r.logf("group %s: repair agent started (round %d)", group, round+1)
+		res, err := p.Run(ctx, WorkerSpec{Role: roleGate, Schema: gateAnswerSchema, Model: r.opts.model, Effort: r.opts.effort,
+			Prompt: repairPrompt(strings.Join(goal, " "), lastLines(out, 80), sent, r.files, strings.Join(complaints, "\n"))})
+		r.account("repair", res)
+		line := ProgressLine{Run: r.id, Kind: "repair", Group: group}
+		if res != nil {
+			u := res.Usage
+			line.Session, line.Usage, line.CostUSD, line.Turns, line.Denials, line.Answer = res.SessionID, &u, res.CostUSD, res.Turns, res.Denials, res.Answer
+		}
+		var ans gateAnswer
+		if err == nil {
+			err = json.Unmarshal(res.Answer, &ans)
+		}
+		if err != nil {
+			line.Error = err.Error()
+			appendProgress(r.progress, line)
+			return fmt.Errorf("the repair agent of group %s gave no usable answer: %v", group, err)
+		}
+		appendProgress(r.progress, line)
+		r.logf("group %s: repair agent: %s", group, oneLine(ans.Summary))
+		if !ans.Green && len(ans.NeedsRework) == 0 && ans.Blocked != "" && strings.ToLower(ans.Blocked) != "none" {
+			return fmt.Errorf("the repair agent of group %s is blocked: %s", group, ans.Blocked)
+		}
+		for _, nr := range ans.NeedsRework {
+			if _, ok := r.steps[nr.Step]; !ok {
+				continue
+			}
+			r.logf("step %s: sent back by the gate", nr.Step)
+			r.runStep(ctx, group, nr.Step, nil, nr.Said)
+		}
+	}
+}
+
+type checkAnswer struct {
+	Claims     []Claim     `json:"claims"`
+	PlanFaults []PlanFault `json:"planFaults"`
+}
+
+func (r *planRun) runCheck(ctx context.Context) error {
+	if len(r.sent) == 0 {
+		return nil
+	}
+	if r.overBudget() {
+		r.logf("the check agent was not started: --max-usd reached")
+		return nil
+	}
+	p, err := r.pool(r.opts.checkAccount)
+	if err != nil {
+		return err
+	}
+	reports := map[string]string{}
+	for _, s := range r.sent {
+		if rec := r.records[s]; rec != nil {
+			reports[s] = rec.report
+		}
+	}
+	r.logf("check agent started: %d claim(s) to refute", len(r.sent))
+	model := r.opts.checkModel
+	if model == "" {
+		model = r.opts.model
+	}
+	res, err := p.Run(ctx, WorkerSpec{Role: roleCheck, Schema: checkAnswerSchema, Model: model, Effort: r.opts.effort,
+		DisallowedTools: []string{"Edit", "MultiEdit", "Write", "NotebookEdit"},
+		Prompt:          checkPrompt(r.opts.planPath, r.base, r.sent, r.files, reports)})
+	r.account("check", res)
+	line := ProgressLine{Run: r.id, Kind: "check"}
+	if res != nil {
+		u := res.Usage
+		line.Session, line.Usage, line.CostUSD, line.Turns, line.Denials = res.SessionID, &u, res.CostUSD, res.Turns, res.Denials
+	}
+	var ans checkAnswer
+	if err == nil {
+		err = json.Unmarshal(res.Answer, &ans)
+	}
+	if err != nil {
+		line.Error = err.Error()
+		appendProgress(r.progress, line)
+		r.logf("check agent: no usable answer: %v", err)
+		return nil // a missing check is reported, it does not undo a green run
+	}
+	line.Claims, line.PlanFaults = ans.Claims, ans.PlanFaults
+	appendProgress(r.progress, line)
+	held := 0
+	for _, c := range ans.Claims {
+		if c.Answer == "held" {
+			held++
+		}
+	}
+	r.logf("check agent: %d of %d claims held", held, len(ans.Claims))
+	return nil
+}
+
+func lastLines(s string, n int) string {
+	lines := strings.Split(strings.TrimRight(s, "\n"), "\n")
+	if len(lines) > n {
+		lines = lines[len(lines)-n:]
+	}
+	return strings.Join(lines, "\n")
+}
+
+func oneLine(s string) string {
+	s = strings.Join(strings.Fields(s), " ")
+	if len(s) > 200 {
+		s = s[:200] + "..."
+	}
+	return s
+}
+
+// report is the text printed at the end of a run and written next to the plan.
+func (r *planRun) report(ended, said string) string {
+	var b strings.Builder
+	fmt.Fprintf(&b, "# Run %s of %s: %s\n\n", r.id, r.name, ended)
+	if said != "" {
+		fmt.Fprintf(&b, "Stopped because: %s\n\n", said)
+	}
+	fmt.Fprintf(&b, "Branch: %s (never merged or pushed by Keel)\n\n## Steps\n\n", r.branch)
+	sent := append([]string(nil), r.sent...)
+	sort.Slice(sent, func(i, j int) bool { return sent[i] < sent[j] })
+	for _, s := range r.sent {
+		rec := r.records[s]
+		if rec == nil {
+			continue
+		}
+		fmt.Fprintf(&b, "- step %s (%s): %s\n", s, r.steps[s].Title, rec.report)
+	}
+	last := lastOfKind(readProgress(r.progress), r.id, "check")
+	if last != nil {
+		fmt.Fprintf(&b, "\n## Check agent\n\n")
+		if last.Error != "" {
+			fmt.Fprintf(&b, "No usable answer: %s\n", last.Error)
+		}
+		for _, c := range last.Claims {
+			fmt.Fprintf(&b, "- step %s: %s. %s\n  evidence: %s\n", c.Step, c.Answer, c.Claim, c.Evidence)
+			if c.Repair != "" {
+				fmt.Fprintf(&b, "  repair: %s; to see it: %s\n", c.Repair, c.Inspect)
+			}
+		}
+		for _, f := range last.PlanFaults {
+			fmt.Fprintf(&b, "- plan fault: %s\n", f.Fault)
+		}
+	}
+	fmt.Fprintf(&b, "\n## Cost\n\nTokens by kind of agent (a cache read costs a tenth of an input token; the cost is the list price, not what a subscription is charged):\n\n")
+	kinds := make([]string, 0, len(r.totals))
+	for k := range r.totals {
+		kinds = append(kinds, k)
+	}
+	sort.Strings(kinds)
+	var all Usage
+	for _, k := range kinds {
+		u := r.totals[k]
+		fmt.Fprintf(&b, "- %s: input %d, cache write %d, cache read %d, output %d\n", k, u.Input, u.CacheWrite, u.CacheRead, u.Output)
+		all.Input += u.Input
+		all.CacheWrite += u.CacheWrite
+		all.CacheRead += u.CacheRead
+		all.Output += u.Output
+	}
+	fmt.Fprintf(&b, "- total: input %d, cache write %d, cache read %d, output %d, about $%.2f\n", all.Input, all.CacheWrite, all.CacheRead, all.Output, r.cost)
+	if ended == "completed" {
+		fmt.Fprintf(&b, "\nReview: git log %s, git diff %s..%s\n", r.branch, r.base[:min(8, len(r.base))], r.branch)
+	} else {
+		fmt.Fprintf(&b, "\nThe worktree %s is kept; keel run %s continues from the progress file.\n", r.worktree, r.name)
+	}
+	return b.String()
+}
+
+func lastOfKind(lines []ProgressLine, run, kind string) *ProgressLine {
+	for i := len(lines) - 1; i >= 0; i-- {
+		if lines[i].Run == run && lines[i].Kind == kind {
+			return &lines[i]
+		}
+	}
+	return nil
+}
+
+func runStatus(args []string) error {
+	path, err := planPathArg(args)
+	if err != nil {
+		return err
+	}
+	text, sc, err := loadPlan(path)
+	if err != nil {
+		return err
+	}
+	lines := readProgress(planpkg.ProgressPath(path))
+	done := completedSteps(lines)
+	titles := map[string]string{}
+	for _, s := range planpkg.ReadSteps(text) {
+		titles[s.Number] = s.Title
+	}
+	n := 0
+	for _, g := range sc.Groups {
+		fmt.Printf("group %s\n", g.Name)
+		for _, s := range g.Steps {
+			mark := "to do"
+			if done[s] {
+				mark, n = "complete", n+1
+			}
+			fmt.Printf("  step %s  %s  %s\n", s, mark, titles[s])
+		}
+	}
+	fmt.Printf("%d steps complete\n", n)
+	for i := len(lines) - 1; i >= 0; i-- {
+		if lines[i].Kind == "runEnded" {
+			fmt.Printf("last run %s: %s %s\n", lines[i].Run, lines[i].Ended, lines[i].Said)
+			break
+		}
+	}
+	return nil
+}

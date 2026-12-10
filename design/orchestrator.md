@@ -1,6 +1,6 @@
 # Keel orchestrator: design
 
-Status: design only, nothing built. Written after reading the Software Factory Workshop's workflow tooling (`factory-setup/ORCHESTRATOR.md`, `WORKFLOW.md`, `workspace/.claude/workflow/README.md`, the `/execute` and `/plan-execution` commands and the three `workflow-*` agent definitions) and surveying open-source orchestrators.
+Status: step 1 of the build plan is built: the `keel/plan` package (step reader, sidecar reader, stage derivation, all 13 checks of the reference validator) and `keel plan check|stages <plan>`. Nothing else is built. Written after reading the Software Factory Workshop's workflow tooling (`factory-setup/ORCHESTRATOR.md`, `WORKFLOW.md`, `workspace/.claude/workflow/README.md`, the `/execute` and `/plan-execution` commands and the three `workflow-*` agent definitions) and surveying open-source orchestrators.
 
 ## Purpose
 

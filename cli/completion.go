@@ -91,6 +91,7 @@ _keel() {
         'broker:run allowlisted host commands for sandboxes'
         'regulate:rules for the shell commands of a sandboxed agent'
         'checks:quality checks on every file an agent edits'
+        'plan:check and inspect an implementation plan'
         'autocomplete:install or update the shell completion'
         'agent:run Claude in the sandbox for programs such as Happier'
         'docs:documentation by topic'
@@ -197,6 +198,19 @@ _keel() {
                 init) _arguments '1:folder:_files -/' && ret=0 ;;
               esac
               ;;
+          esac
+          ;;
+        plan)
+          _arguments -C '(- *)'{-h,--help}'[show help]' '1: :->sub' '*:: :->subargs' && return 0
+          case $state in
+            sub)
+              local -a subs=(
+                'check:report every fault of a plan'
+                'stages:show the groups and stages of a run'
+              )
+              _describe -t commands 'plan command' subs && ret=0
+              ;;
+            subargs) _arguments '1:plan:_files -g "*.md"' && ret=0 ;;
           esac
           ;;
         checks)
@@ -324,7 +338,7 @@ _keel() {
   local cur=${COMP_WORDS[COMP_CWORD]}
   COMPREPLY=()
   if [[ $COMP_CWORD == 1 ]]; then
-    COMPREPLY=($(compgen -W "init accounts account login start resume stop delete sessions budget broker regulate checks agent docs autocomplete completion help --help" -- "$cur"))
+    COMPREPLY=($(compgen -W "init accounts account login start resume stop delete sessions budget broker regulate checks plan agent docs autocomplete completion help --help" -- "$cur"))
     return
   fi
   case ${COMP_WORDS[1]} in
@@ -357,6 +371,13 @@ _keel() {
         done < <(keel regulate list --entries $flags 2>/dev/null)
       else
         COMPREPLY=($(compgen -W "--global --project --reason --role" -- "$cur"))
+      fi
+      ;;
+    plan)
+      if [[ $COMP_CWORD == 2 ]]; then
+        COMPREPLY=($(compgen -W "check stages --help" -- "$cur"))
+      else
+        COMPREPLY=($(compgen -f -X '!*.md' -- "$cur"))
       fi
       ;;
     checks)

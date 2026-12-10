@@ -91,7 +91,7 @@ func TestClaudeArgv(t *testing.T) {
 	if d := strings.Join(claudeArgv(WorkerSpec{Prompt: "p", DisallowedTools: []string{"Edit", "Write"}}, "s"), " "); !strings.Contains(d, "--disallowed-tools=Edit,Write") {
 		t.Error(d)
 	}
-	plain := claudeArgv(WorkerSpec{Role: "check", Prompt: "p", Schema: `{"type":"object"}`}, "s")
+	plain := claudeArgv(WorkerSpec{Role: "", Prompt: "p", Schema: `{"type":"object"}`}, "s")
 	if strings.Contains(strings.Join(plain, " "), "--append-system-prompt") || !strings.Contains(strings.Join(plain, " "), `{"type":"object"}`) {
 		t.Errorf("%q", plain)
 	}

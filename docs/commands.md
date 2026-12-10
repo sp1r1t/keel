@@ -32,7 +32,7 @@ related: [overview, install, files]
 ## Plans and runs
 
 - `keel plan check <plan>`: report every structural fault of a plan; exit 1 if there is one. `keel plan stages <plan>` shows the groups and stages of a run. A plan is a path or a name for `plans/<name>.md`.
-- `keel run <plan> [--account <a>] [--check-account <a>] [--parallel <n>] [--model <m>] [--gate <cmd>] [--final-gate <cmd>] [--max-usd <n>] [--keep]`: execute a plan with worker agents on a branch `keel/<name>`; `keel run status <plan>` shows what is complete. See [plans and runs](orchestrator.md).
+- `keel run <plan> [--account <a>] [--check-account <a>] [--parallel <n>] [--model <m>] [--gate <cmd>] [--final-gate <cmd>] [--max-usd <n>] [--clean]`: execute a plan with worker agents on a branch `keel/<name>`, in the project's worker sandbox, which stays; `keel run status <plan>` shows what is complete; `keel run clean [<folder>]` removes the worker worktree and sandbox. See [plans and runs](orchestrator.md).
 - `keel worker run [--worktree <folder>] [--role worker|gate|check] [--allow <files>] -- <prompt>`: run one agent in a worker sandbox; a development tool.
 
 ## Accounts

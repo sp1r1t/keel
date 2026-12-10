@@ -259,6 +259,9 @@ func newWorkerPool(dir, profile string, accounts ...string) (*workerPool, error)
 			p.first = l.name
 		}
 	}
+	if existing := sandboxName(dir, profile); sandboxPhase(existing) != "" {
+		prog.Log("reusing the worker sandbox %s of this project", existing)
+	}
 	if p.name, err = ensureSandboxKind(dir, profile, false, "worker"); err != nil {
 		return nil, err
 	}

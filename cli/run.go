@@ -22,6 +22,7 @@ const runHelpText = `keel run: execute an implementation plan with worker agents
 
   keel run <plan> [options]
   keel run status <plan>
+  keel run clean [--profile <p>] [<folder>]
 
 <plan> is a path, or a name for plans/<name>.md. Plan it first with an agent, check it with
 keel plan check. The run happens here, on the host, in this program: it costs no tokens itself and
@@ -40,6 +41,10 @@ nothing reaches your agent session while it runs.
 
 Keel never merges and never pushes: the branch is yours to review.
 
+The worker worktree (<repo>-keel-runs/<repo>) and the worker sandbox belong to the project and stay
+between plans: every plan is run in the same sandbox with the same mounts and permissions. Each plan
+uses its own branch in that worktree. keel run clean removes both, for example to pick up a new image.
+
 Options:
   --account <a>        account of the workers and the repair agent (default account)
   --check-account <a>  account of the check agent (default: --account)
@@ -50,7 +55,7 @@ Options:
   --gate <command>     gate between groups (default: make workflow-serial-gate)
   --final-gate <cmd>   gate after the last group (default: make workflow-final-gate)
   --max-usd <n>        stop starting agents once this much was spent, at list price (default: no limit)
-  --keep               keep the worktree and the worker sandboxes after a completed run
+  --clean              afterwards delete the worker worktree and the worker sandbox (default: keep both)
 
 A worker has nobody to ask: a shell command that no rule allows is refused. Allow the project's own
 test and lint commands first (keel regulate add allow "go test *" --project <folder>). The run
@@ -65,7 +70,7 @@ type runOpts struct {
 	parallel                       int
 	gate, finalGate                []string
 	maxUSD                         float64
-	keep                           bool
+	clean                          bool
 }
 
 type stepRecord struct {
@@ -100,6 +105,9 @@ func planRunCmd(args []string) error {
 	}
 	if args[0] == "status" {
 		return runStatus(args[1:])
+	}
+	if args[0] == "clean" {
+		return runClean(args[1:])
 	}
 	o := runOpts{profile: "android", parallel: 3, gate: []string{"make", "workflow-serial-gate"}, finalGate: []string{"make", "workflow-final-gate"}}
 	for i := 0; i < len(args); i++ {
@@ -145,8 +153,8 @@ func planRunCmd(args []string) error {
 					return errors.New("--max-usd needs an amount")
 				}
 			}
-		case "--keep":
-			o.keep = true
+		case "--clean":
+			o.clean = true
 		default:
 			if strings.HasPrefix(args[i], "-") {
 				return fmt.Errorf("unknown option %s (see keel run --help)", args[i])
@@ -245,19 +253,16 @@ func runPlan(ctx context.Context, o runOpts) error {
 		}
 	}
 	appendProgress(r.progress, ProgressLine{Run: r.id, Kind: "runEnded", Ended: ended, Said: said})
-	if p := r.workers; p != nil {
-		if ended == "completed" && !o.keep {
-			r.logf("deleting the worker sandbox %s", p.name)
-			p.Close()
-		} else if ended != "completed" {
-			r.logf("the worker sandbox %s is kept for a restart", p.name)
-		}
-	}
 	rep := r.report(ended, said)
 	fmt.Print("\n" + rep)
 	os.WriteFile(strings.TrimSuffix(o.planPath, filepath.Ext(o.planPath))+".report.md", []byte(rep), 0o644)
-	if ended == "completed" && !o.keep {
-		gitIn(repo, "worktree", "remove", "--force", r.worktree)
+	if ended == "completed" && o.clean {
+		if err := cleanProject(repo, o.profile); err != nil {
+			r.logf("cleaning up: %v", err)
+		}
+	} else if ended == "completed" {
+		// Free the branch for you to check out or merge; the worktree and the sandbox stay for the next plan.
+		gitIn(r.worktree, "switch", "--detach")
 	}
 	if ended != "completed" {
 		os.Exit(1)
@@ -265,21 +270,21 @@ func runPlan(ctx context.Context, o runOpts) error {
 	return nil
 }
 
-// prepareWorktree makes (or reuses) the worktree on the plan's branch.
+// runsDir is the folder next to a repository that holds its worker worktree.
+func runsDir(repo string) string {
+	return filepath.Join(filepath.Dir(repo), filepath.Base(repo)+"-keel-runs")
+}
+
+// workDir is the one worktree of a project. Its path never changes, so the worker sandbox that mounts
+// it stays the same sandbox, with the same mounts and permissions, from plan to plan.
+func workDir(repo string) string { return filepath.Join(runsDir(repo), filepath.Base(repo)) }
+
+// prepareWorktree puts the project's worker worktree on the plan's branch.
 func (r *planRun) prepareWorktree() error {
 	r.branch = "keel/" + r.name
-	r.worktree = filepath.Join(filepath.Dir(r.repo), filepath.Base(r.repo)+"-keel-runs", r.name)
-	if _, err := os.Stat(filepath.Join(r.worktree, ".git")); err != nil {
-		if err := os.MkdirAll(filepath.Dir(r.worktree), 0o755); err != nil {
-			return err
-		}
-		args := []string{"worktree", "add", "-b", r.branch, r.worktree, "HEAD"}
-		if _, err := gitIn(r.repo, "rev-parse", "--verify", "--quiet", r.branch); err == nil {
-			args = []string{"worktree", "add", r.worktree, r.branch}
-		}
-		if out, err := gitIn(r.repo, args...); err != nil {
-			return fmt.Errorf("git %s: %s", strings.Join(args, " "), out)
-		}
+	r.worktree = workDir(r.repo)
+	if err := switchWorktree(r.repo, r.worktree, r.branch); err != nil {
+		return err
 	}
 	r.base, _ = gitIn(r.worktree, "rev-parse", "HEAD")
 	// The project's rules are not part of the branch: give the worktree the repository's own.
@@ -291,6 +296,7 @@ func (r *planRun) prepareWorktree() error {
 	}
 	// The plan and its sidecar may be uncommitted, so the branch does not have them. Give agents a copy
 	// they can read: .keel is read-only in a sandbox, so nobody can edit the plan under a run.
+	os.RemoveAll(filepath.Join(r.worktree, ".keel", "plan"))
 	os.MkdirAll(filepath.Join(r.worktree, ".keel", "plan"), 0o755)
 	for _, ext := range []string{".md", ".plan.json"} {
 		if b, err := os.ReadFile(strings.TrimSuffix(r.opts.planPath, filepath.Ext(r.opts.planPath)) + ext); err == nil {
@@ -298,6 +304,53 @@ func (r *planRun) prepareWorktree() error {
 		}
 	}
 	return nil
+}
+
+// switchWorktree makes dir a worktree of repo with branch checked out, creating either as needed. A
+// branch that exists is continued; a new one starts at the repository's current commit. A worktree
+// with uncommitted work of another branch (a halted run) is never overwritten.
+func switchWorktree(repo, dir, branch string) error {
+	if _, err := os.Stat(filepath.Join(dir, ".git")); err != nil {
+		if err := os.MkdirAll(filepath.Dir(dir), 0o755); err != nil {
+			return err
+		}
+		args := []string{"worktree", "add", "--detach", dir, "HEAD"}
+		if out, err := gitIn(repo, args...); err != nil {
+			return fmt.Errorf("git %s: %s", strings.Join(args, " "), out)
+		}
+	}
+	cur, _ := gitIn(dir, "rev-parse", "--abbrev-ref", "HEAD")
+	if cur == branch {
+		return nil
+	}
+	if dirty := dirtyFiles(dir); len(dirty) > 0 {
+		label := cur
+		if cur == "HEAD" {
+			label = "no branch"
+		}
+		return fmt.Errorf("the worker worktree %s holds uncommitted work (%s, on %s, for example %s). Continue that run with keel run, or discard it with keel run clean", dir, fmt.Sprint(len(dirty), " files"), label, dirty[0])
+	}
+	args := []string{"switch", branch}
+	if _, err := gitIn(repo, "rev-parse", "--verify", "--quiet", branch); err != nil {
+		head, _ := gitIn(repo, "rev-parse", "HEAD")
+		args = []string{"switch", "-c", branch, head}
+	}
+	if out, err := gitIn(dir, args...); err != nil {
+		return fmt.Errorf("git %s: %s", strings.Join(args, " "), out)
+	}
+	return nil
+}
+
+// dirtyFiles lists changed and untracked files of a worktree, leaving out .keel, which Keel fills.
+func dirtyFiles(dir string) []string {
+	out, _ := gitIn(dir, "status", "--porcelain", "--untracked-files=all")
+	var files []string
+	for _, l := range strings.Split(out, "\n") {
+		if len(l) > 3 && !strings.HasPrefix(l[3:], ".keel/") {
+			files = append(files, l[3:])
+		}
+	}
+	return files
 }
 
 // agentPlanPath is where agents find the plan (ext ".md") or its sidecar (".plan.json"), relative to
@@ -784,5 +837,54 @@ func runStatus(args []string) error {
 			break
 		}
 	}
+	return nil
+}
+
+// cleanProject removes a project's worker worktree and deletes its worker sandbox.
+func cleanProject(repo, profile string) error {
+	wd := workDir(repo)
+	if _, err := os.Stat(wd); err == nil {
+		if out, err := gitIn(repo, "worktree", "remove", "--force", wd); err != nil {
+			return fmt.Errorf("git worktree remove: %s", out)
+		}
+	}
+	os.Remove(runsDir(repo))
+	name := sandboxName(wd, profile)
+	if sandboxPhase(name) != "" {
+		if err := openshellRun("sandbox", "delete", name); err != nil {
+			return err
+		}
+	}
+	if reg, err := loadRegistry(); err == nil && reg.Sandboxes[name] != nil {
+		return brokerRemove([]string{name})
+	}
+	return nil
+}
+
+func runClean(args []string) error {
+	profile, folder := "android", "."
+	for i := 0; i < len(args); i++ {
+		switch {
+		case args[i] == "--profile" && i+1 < len(args):
+			profile = args[i+1]
+			i++
+		case strings.HasPrefix(args[i], "-"):
+			return fmt.Errorf("unknown option %s (see keel run --help)", args[i])
+		default:
+			folder = args[i]
+		}
+	}
+	abs, err := filepath.Abs(folder)
+	if err != nil {
+		return err
+	}
+	repo, err := gitIn(abs, "rev-parse", "--show-toplevel")
+	if err != nil {
+		return fmt.Errorf("%s is not inside a git repository", abs)
+	}
+	if err := cleanProject(repo, profile); err != nil {
+		return err
+	}
+	fmt.Printf("removed the worker worktree and sandbox of %s; branches keel/* stay\n", repo)
 	return nil
 }

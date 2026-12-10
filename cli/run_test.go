@@ -1,6 +1,8 @@
 package main
 
 import (
+	"os"
+	"path/filepath"
 	"strings"
 	"testing"
 
@@ -49,5 +51,69 @@ func TestAgentPlanPath(t *testing.T) {
 	r := &planRun{name: "text"}
 	if r.agentPlanPath(".md") != ".keel/plan/text.md" || r.agentPlanPath(".plan.json") != ".keel/plan/text.plan.json" {
 		t.Fatal(r.agentPlanPath(".md"))
+	}
+}
+
+func gitT(t *testing.T, dir string, args ...string) string {
+	t.Helper()
+	out, err := gitIn(dir, append([]string{"-c", "user.name=t", "-c", "user.email=t@t"}, args...)...)
+	if err != nil {
+		t.Fatalf("git %v: %s", args, out)
+	}
+	return out
+}
+
+func TestSwitchWorktree(t *testing.T) {
+	repo := t.TempDir()
+	gitT(t, repo, "init", "-q", "-b", "main")
+	os.WriteFile(filepath.Join(repo, "a.txt"), []byte("a"), 0o644)
+	gitT(t, repo, "add", "-A")
+	gitT(t, repo, "commit", "-q", "-m", "one")
+	wd := filepath.Join(t.TempDir(), "runs", "work")
+
+	// a new plan: the worktree is made and the branch starts at the repository's commit
+	if err := switchWorktree(repo, wd, "keel/one"); err != nil {
+		t.Fatal(err)
+	}
+	if b := gitT(t, wd, "rev-parse", "--abbrev-ref", "HEAD"); b != "keel/one" {
+		t.Fatal(b)
+	}
+	os.WriteFile(filepath.Join(wd, "new.go"), []byte("x"), 0o644)
+	gitT(t, wd, "add", "-A")
+	gitT(t, wd, "commit", "-q", "-m", "work of one")
+
+	// a second plan in the same worktree: same path, other branch, nothing carried over
+	if err := switchWorktree(repo, wd, "keel/two"); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := os.Stat(filepath.Join(wd, "new.go")); err == nil {
+		t.Fatal("work of plan one leaked into plan two")
+	}
+
+	// uncommitted work of a halted run is never overwritten
+	os.WriteFile(filepath.Join(wd, "wip.go"), []byte("wip"), 0o644)
+	err := switchWorktree(repo, wd, "keel/one")
+	if err == nil || !strings.Contains(err.Error(), "uncommitted work") {
+		t.Fatalf("a dirty worktree was switched: %v", err)
+	}
+	// .keel is Keel's own and never counts as work
+	os.Remove(filepath.Join(wd, "wip.go"))
+	os.MkdirAll(filepath.Join(wd, ".keel"), 0o755)
+	os.WriteFile(filepath.Join(wd, ".keel", "regulator.json"), []byte("{}"), 0o644)
+	if err := switchWorktree(repo, wd, "keel/one"); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := os.Stat(filepath.Join(wd, "new.go")); err != nil {
+		t.Fatal("the branch of plan one lost its work")
+	}
+	// the same branch again: nothing to do
+	if err := switchWorktree(repo, wd, "keel/one"); err != nil {
+		t.Fatal(err)
+	}
+}
+
+func TestWorkDirIsStable(t *testing.T) {
+	if workDir("/p/demo") != "/p/demo-keel-runs/demo" {
+		t.Fatal(workDir("/p/demo"))
 	}
 }

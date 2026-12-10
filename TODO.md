@@ -4,7 +4,7 @@ Order of importance: it runs, it works, it is good, it delivers. Publishing come
 
 ## Make it solid
 
-- Measure tokens: run a real plan with `keel run` and the same change in one long session, and compare. The 80% claim of the reference is unverified with Keel.
+- Measure tokens: first result (2026-12-11, 6-step plan, Sonnet, ~600 lines changed): `keel run` cost $0.80, one session $0.21; both passed all hidden acceptance tests. Each worker pays ~18k tokens of fixed start-up context. Next: cut the per-worker overhead (tool list, worker-only instructions), then measure a plan of 15+ steps, where one session's growing context should start to cost more.
 - Test live: `--max-usd`, Ctrl-C, a halted run and its restart, `keel run clean`, and `/impact-analysis` with real `AskUserQuestion` rounds.
 - A leading gate on a restart after a halt (prove the tree the stopped run left behind before sending steps).
 - A timeout stops the `openshell` client; check that the agent process inside the sandbox stops too.

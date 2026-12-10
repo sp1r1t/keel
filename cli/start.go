@@ -103,6 +103,9 @@ from anywhere, and * for the parts that vary:
 Add --global to allow it in every project. Commands that only the user can run, such as
 git push, go in a fenced code block as well.
 
+To plan a larger change, use /impact-analysis, then /plan-execution. They write a plan the user runs
+on the host with keel run; you never run a plan. Check a plan with keel-plan check <plan>.
+
 After you edit a file, Keel may run quality checks on it. A failed check shows its output:
 fix the file and go on. If the same check fails the same way three times, stop and ask the
 user. When the user repeats a review comment that a script could catch, end your reply with
@@ -166,6 +169,11 @@ func keelInit(args []string) error {
 	}
 	fmt.Printf("agent home, shared part (read-only in sandboxes): %s\n", tilde(sharedHome()))
 	fmt.Printf("  managed-settings.json  budget hooks; rewritten by every keel init\n")
+	cmdStatus, err := installSandboxCommands(filepath.Join(sharedHome(), ".claude", "commands"))
+	if err != nil {
+		return err
+	}
+	fmt.Printf("  .claude/commands/      slash commands for planning (%s): /impact-analysis, /plan-execution; rewritten by every keel init\n", cmdStatus)
 	fmt.Printf("  CLAUDE.md              instructions for sandboxed agents: Keel's part is rewritten by every keel init (%s); text outside it is yours\n", mdStatus)
 
 	// Budget calibration: sandboxes count against the account they log in with.

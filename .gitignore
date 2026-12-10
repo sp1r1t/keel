@@ -1,4 +1,5 @@
 design/excalidraw/viewer/
 *.log
 image/host-linux-*
+image/keel-plan-linux-*
 docs/site/

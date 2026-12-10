@@ -378,7 +378,7 @@ var gitReadOnly = map[string]bool{"status": true, "diff": true, "log": true, "sh
 // allowedPrograms read or inspect and change nothing outside the project. Project commands (test,
 // build) are not here: they belong to a project's own rules.
 var allowedPrograms = []string{"awk", "basename", "cat", "cd", "cmp", "comm", "cut", "date", "df", "diff", "dirname", "du", "echo",
-	"false", "fd", "file", "find", "free", "grep", "head", "jq", "ls", "md5sum", "host", "nproc", "od", "paste", "printf", "ps", "pwd",
+	"false", "fd", "file", "find", "free", "grep", "head", "jq", "keel-plan", "ls", "md5sum", "host", "nproc", "od", "paste", "printf", "ps", "pwd",
 	"readlink", "realpath", "rg", "sha256sum", "shasum", "sleep", "sort", "stat", "strings", "tail", "tee", "test", "[", "[[", "tr", "true",
 	"uname", "uniq", "uptime", "wc", "which", "whoami", "xxd"}
 

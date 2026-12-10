@@ -44,3 +44,10 @@ func TestRunStatus(t *testing.T) {
 		}
 	}
 }
+
+func TestAgentPlanPath(t *testing.T) {
+	r := &planRun{name: "text"}
+	if r.agentPlanPath(".md") != ".keel/plan/text.md" || r.agentPlanPath(".plan.json") != ".keel/plan/text.plan.json" {
+		t.Fatal(r.agentPlanPath(".md"))
+	}
+}

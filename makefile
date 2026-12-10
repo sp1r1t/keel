@@ -30,6 +30,7 @@ install-cli:
 keel-image:
 	mkdir -p $(GOTMPDIR)
 	CGO_ENABLED=0 GOOS=linux GOARCH=$(ARCH) go build -o image/host-linux-$(ARCH) ./cli/host
+	CGO_ENABLED=0 GOOS=linux GOARCH=$(ARCH) go build -o image/keel-plan-linux-$(ARCH) ./plan/keel-plan
 	docker build --pull --build-arg TARGETARCH=$(ARCH) --build-arg AGENT_UID=$$(id -u) --build-arg AGENT_GID=$$(id -g) -t keel:latest image
 
 docs:

@@ -93,7 +93,7 @@ func repairPrompt(goal, output string, sent []string, files map[string][]string,
 
 func checkPrompt(planPath, base string, sent []string, files map[string][]string, reports map[string]string) string {
 	var b strings.Builder
-	fmt.Fprintf(&b, "Plan file: %s\nThe run started from commit %s: `git diff %s` shows everything it changed.\n\nThe steps that were SENT; answer for each of them:\n", planPath, base, base)
+	fmt.Fprintf(&b, "Plan file: %s (its sidecar is beside it, with .plan.json instead of .md)\nThe run started from commit %s: `git diff %s` shows everything it changed.\n\nThe steps that were SENT; answer for each of them:\n", planPath, base, base)
 	for _, s := range sent {
 		fmt.Fprintf(&b, "- step %s owns: %s\n  its report: %s\n", s, strings.Join(files[s], ", "), reports[s])
 	}

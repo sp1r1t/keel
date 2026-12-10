@@ -10,6 +10,7 @@ import (
 	"bytes"
 	"encoding/json"
 	"fmt"
+	"os"
 	"path/filepath"
 	"regexp"
 	"sort"
@@ -52,6 +53,71 @@ func SidecarPath(planPath string) string {
 // ProgressPath is the progress file of a plan file.
 func ProgressPath(planPath string) string {
 	return strings.TrimSuffix(planPath, filepath.Ext(planPath)) + ".progress.jsonl"
+}
+
+// Resolve turns the argument of a command into a plan path: a path as given, or a bare name for
+// plans/<name>.md.
+func Resolve(arg string) string {
+	if strings.ContainsAny(arg, "/.") {
+		return arg
+	}
+	return filepath.Join("plans", arg+".md")
+}
+
+// Load reads a plan file and its sidecar. A missing sidecar is an error that names the path.
+func Load(path string) (string, *Sidecar, error) {
+	text, err := os.ReadFile(path)
+	if err != nil {
+		return "", nil, err
+	}
+	sp := SidecarPath(path)
+	data, err := os.ReadFile(sp)
+	if err != nil {
+		return "", nil, fmt.Errorf("%s: the sidecar is missing; the plan needs %s (groups and dependencies)", path, sp)
+	}
+	sc, err := ParseSidecar(sp, data)
+	if err != nil {
+		return "", nil, err
+	}
+	return string(text), sc, nil
+}
+
+// FaultLines formats faults as one line each: "<path>: step <n>: <fault>", or without the step.
+func FaultLines(path string, faults []Fault) []string {
+	var out []string
+	for _, f := range faults {
+		if f.Step == "" {
+			out = append(out, path+": "+f.Fault)
+		} else {
+			out = append(out, path+": step "+f.Step+": "+f.Fault)
+		}
+	}
+	return out
+}
+
+// StageLines describes the run of a plan: its groups, their stages and the gates.
+func StageLines(text string, sc *Sidecar) ([]string, error) {
+	titles := map[string]string{}
+	for _, s := range ReadSteps(text) {
+		titles[s.Number] = s.Title
+	}
+	var out []string
+	for _, g := range sc.Groups {
+		out = append(out, "group "+g.Name)
+		stages, err := DeriveStages(g, sc.Dependencies)
+		if err != nil {
+			return nil, err
+		}
+		for i, st := range stages {
+			var parts []string
+			for _, s := range st {
+				parts = append(parts, s+" "+titles[s])
+			}
+			out = append(out, fmt.Sprintf("  stage %d (parallel): %s", i+1, strings.Join(parts, "; ")))
+		}
+		out = append(out, "  gate")
+	}
+	return append(out, "final gate, then check"), nil
 }
 
 var (

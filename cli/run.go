@@ -288,7 +288,21 @@ func (r *planRun) prepareWorktree() error {
 			os.WriteFile(filepath.Join(r.worktree, ".keel", f), b, 0o644)
 		}
 	}
+	// The plan and its sidecar may be uncommitted, so the branch does not have them. Give agents a copy
+	// they can read: .keel is read-only in a sandbox, so nobody can edit the plan under a run.
+	os.MkdirAll(filepath.Join(r.worktree, ".keel", "plan"), 0o755)
+	for _, ext := range []string{".md", ".plan.json"} {
+		if b, err := os.ReadFile(strings.TrimSuffix(r.opts.planPath, filepath.Ext(r.opts.planPath)) + ext); err == nil {
+			os.WriteFile(filepath.Join(r.worktree, r.agentPlanPath(ext)), b, 0o644)
+		}
+	}
 	return nil
+}
+
+// agentPlanPath is where agents find the plan (ext ".md") or its sidecar (".plan.json"), relative to
+// the worktree.
+func (r *planRun) agentPlanPath(ext string) string {
+	return filepath.Join(".keel", "plan", r.name+ext)
 }
 
 // pool returns the run's worker sandbox, created on first use with the accounts of the workers and
@@ -477,7 +491,7 @@ func (r *planRun) runStep(ctx context.Context, group, num string, siblings []str
 		return
 	}
 	r.logf("step %s: worker started (%s)", num, st.Title)
-	spec := WorkerSpec{Role: roleWorker, Account: r.opts.account, Prompt: workerPrompt(r.opts.planPath, st, r.files[num], siblings, decisions, rework),
+	spec := WorkerSpec{Role: roleWorker, Account: r.opts.account, Prompt: workerPrompt(r.agentPlanPath(".md"), st, r.files[num], siblings, decisions, rework),
 		AllowedFiles: r.files[num], Model: r.opts.model, Effort: r.opts.effort}
 	res, err := p.Run(ctx, spec)
 	r.account("worker", res)
@@ -625,7 +639,7 @@ func (r *planRun) runCheck(ctx context.Context) error {
 	}
 	res, err := p.Run(ctx, WorkerSpec{Role: roleCheck, Account: r.opts.checkAccount, Schema: checkAnswerSchema, Model: model, Effort: r.opts.effort,
 		DisallowedTools: []string{"Edit", "MultiEdit", "Write", "NotebookEdit"},
-		Prompt:          checkPrompt(r.opts.planPath, r.base, r.sent, r.files, reports)})
+		Prompt:          checkPrompt(r.agentPlanPath(".md"), r.base, r.sent, r.files, reports)})
 	r.account("check", res)
 	line := ProgressLine{Run: r.id, Kind: "check"}
 	if res != nil {

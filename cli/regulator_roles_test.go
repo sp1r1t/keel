@@ -50,3 +50,9 @@ func TestRoleDenyBeatsProjectAllow(t *testing.T) {
 		t.Fatalf("the main session lost its project allow: %v", got)
 	}
 }
+
+func TestKeelPlanIsRoutine(t *testing.T) {
+	if got := Regulate("keel-plan check plans/x.md", Context{}).Decision; got != DecAllow {
+		t.Fatalf("keel-plan: %v", got)
+	}
+}

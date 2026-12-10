@@ -49,6 +49,8 @@ RUN groupadd --non-unique --gid "$AGENT_GID" agent \
 
 # The host client: the only program the network policy lets reach the broker.
 COPY host-linux-${TARGETARCH} /usr/local/bin/host
+# keel-plan: the plan checker, so an agent that writes a plan can validate it (keel is not here).
+COPY keel-plan-linux-${TARGETARCH} /usr/local/bin/keel-plan
 
 WORKDIR /sandbox
 USER ${AGENT_UID}:${AGENT_GID}

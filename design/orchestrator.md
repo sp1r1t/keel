@@ -1,6 +1,6 @@
 # Keel orchestrator: design
 
-Status: step 1 of the build plan is built: the `keel/plan` package (step reader, sidecar reader, stage derivation, all 13 checks of the reference validator) and `keel plan check|stages <plan>`. Step 2 is built too: regulator roles (`KEEL_ROLE`: worker, gate, check) and the file-boundary hook (`KEEL_ALLOWED_FILES`, package `keel/boundary`). Nothing else is built. Written after reading the Software Factory Workshop's workflow tooling (`factory-setup/ORCHESTRATOR.md`, `WORKFLOW.md`, `workspace/.claude/workflow/README.md`, the `/execute` and `/plan-execution` commands and the three `workflow-*` agent definitions) and surveying open-source orchestrators.
+Status: step 1 of the build plan is built: the `keel/plan` package (step reader, sidecar reader, stage derivation, all 13 checks of the reference validator) and `keel plan check|stages <plan>`. Step 2 is built too: regulator roles (`KEEL_ROLE`: worker, gate, check) and the file-boundary hook (`KEEL_ALLOWED_FILES`, package `keel/boundary`). Step 3 is built too (`cli/worker.go`, `keel worker run`): not yet tried in a live sandbox. Nothing else is built. Written after reading the Software Factory Workshop's workflow tooling (`factory-setup/ORCHESTRATOR.md`, `WORKFLOW.md`, `workspace/.claude/workflow/README.md`, the `/execute` and `/plan-execution` commands and the three `workflow-*` agent definitions) and surveying open-source orchestrators.
 
 ## Purpose
 
@@ -76,6 +76,15 @@ Keep the reference's format nearly as is, so its commands and plans stay usable:
 The validator is ported to Go with the same faults (11 in the reference). It runs in `keel run` before anything starts and as `keel plan check <plan>`.
 
 Writing plans (`/impact-analysis`, `/plan-execution`) is conversational and model-driven; it stays as slash commands in the shared agent home, adapted to Keel. The orchestrator only consumes the result.
+
+## The launcher (built)
+
+Differences from the plan above, found while building:
+
+- **One worker sandbox for each working folder, not for each step.** The sandbox is created once (budget kind `worker`, registered with the broker) and every agent of the run is a separate `openshell sandbox exec` in it, each with its own `KEEL_ROLE`, `KEEL_ALLOWED_FILES` and session. That saves a sandbox start for every step. The consequence is one account for each sandbox; two accounts in one run need two sandboxes.
+- The agent is `claude -p --output-format json --json-schema <schema> --session-id <uuid> --permission-mode acceptEdits --append-system-prompt <role text>`. The result carries `structured_output`, `session_id`, `usage`, `total_cost_usd`, `num_turns` and `permission_denials`; the launcher returns them with the answer, and the answer is validated again by Keel.
+- A run has no person to ask, so a shell command that no rule allows is refused. A project must allow its own test and lint commands (`keel regulate add allow ...`) before a worker can verify anything; the number of refused tool calls is part of the result.
+- A timeout stops the `openshell` client; whether the agent process inside the sandbox stops with it is not verified.
 
 ## The run
 

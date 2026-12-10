@@ -1,0 +1,114 @@
+package main
+
+import (
+	"encoding/json"
+	"strings"
+	"testing"
+)
+
+// A trimmed copy of what `claude -p --output-format json --json-schema` printed (Claude Code 2.1.339).
+const sampleResult = `{"duration_api_ms":6066,"stop_reason":"tool_use","session_id":"899a5a6f-0ec8-4955-8116-4a97744a5b4d",
+"total_cost_usd":0.00575014,"usage":{"input_tokens":6,"cache_creation_input_tokens":24710,"cache_read_input_tokens":24344,"output_tokens":598},
+"permission_denials":[{"tool_name":"Bash"}],"terminal_reason":"completed","is_error":false,"num_turns":3,"subtype":"success",
+"result":"{\"status\":\"done\",\"summary\":\"ok\"}","structured_output":{"step":"1.1","status":"done","summary":"ok","filesWritten":["a.go"]},
+"type":"result","duration_ms":4200}`
+
+func TestParseClaudeResult(t *testing.T) {
+	r, err := parseClaudeResult([]byte(sampleResult))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if r.SessionID != "899a5a6f-0ec8-4955-8116-4a97744a5b4d" || r.Usage.CacheRead != 24344 || r.Usage.Output != 598 || r.Turns != 3 || r.Denials != 1 || r.DurationMS != 4200 {
+		t.Fatalf("%+v", r)
+	}
+	a, err := ParseWorkerAnswer(r.Answer)
+	if err != nil || a.Step != "1.1" || a.Status != "done" || len(a.FilesWritten) != 1 {
+		t.Fatalf("%+v %v", a, err)
+	}
+}
+
+func TestParseClaudeResultFallsBackToResultText(t *testing.T) {
+	raw := `{"is_error":false,"subtype":"success","result":"{\"step\":\"2\",\"status\":\"notDone\",\"summary\":\"s\"}","session_id":"x"}`
+	r, err := parseClaudeResult([]byte(raw))
+	if err != nil {
+		t.Fatal(err)
+	}
+	a, err := ParseWorkerAnswer(r.Answer)
+	if err != nil || a.Status != "notDone" || a.FilesWritten == nil {
+		t.Fatalf("%+v %v", a, err)
+	}
+}
+
+func TestParseClaudeResultErrors(t *testing.T) {
+	cases := map[string]string{
+		"not json":      `oops`,
+		"error result":  `{"is_error":true,"subtype":"error_max_budget_usd","result":"budget","terminal_reason":"x"}`,
+		"no object":     `{"is_error":false,"subtype":"success","result":"just words"}`,
+		"error subtype": `{"is_error":false,"subtype":"error_during_execution","result":""}`,
+	}
+	for name, raw := range cases {
+		if _, err := parseClaudeResult([]byte(raw)); err == nil {
+			t.Errorf("%s: accepted", name)
+		}
+	}
+	// the usage of a failed run is still reported
+	r, _ := parseClaudeResult([]byte(`{"is_error":true,"subtype":"error_max_turns","usage":{"output_tokens":7},"total_cost_usd":0.5}`))
+	if r == nil || r.Usage.Output != 7 || r.CostUSD != 0.5 {
+		t.Fatalf("%+v", r)
+	}
+}
+
+func TestParseWorkerAnswerRefusals(t *testing.T) {
+	for _, bad := range []string{`{"step":"1","status":"great","summary":"s"}`, `{"step":"","status":"done","summary":"s"}`, `{"step":"1","status":"done"}`, `[]`} {
+		if _, err := ParseWorkerAnswer(json.RawMessage(bad)); err == nil {
+			t.Errorf("accepted %s", bad)
+		}
+	}
+}
+
+func TestSchemaIsJSON(t *testing.T) {
+	var v map[string]any
+	if err := json.Unmarshal([]byte(workerAnswerSchema), &v); err != nil {
+		t.Fatal(err)
+	}
+	if strings.Contains(compactJSON(workerAnswerSchema), "\n") {
+		t.Fatal("not compact")
+	}
+}
+
+func TestClaudeArgv(t *testing.T) {
+	argv := claudeArgv(WorkerSpec{Role: "worker", Prompt: "do it", Model: "sonnet", Effort: "high", MaxUSD: 2.5}, "sid")
+	joined := strings.Join(argv, "\x00")
+	for _, want := range []string{"claude\x00-p", "--output-format\x00json", "--json-schema", "--session-id\x00sid", "--permission-mode\x00acceptEdits",
+		"--append-system-prompt\x00You carry out ONE step", "--model\x00sonnet", "--effort\x00high", "--max-budget-usd\x002.5"} {
+		if !strings.Contains(joined, want) {
+			t.Errorf("missing %q in %q", want, argv)
+		}
+	}
+	if argv[len(argv)-1] != "do it" {
+		t.Error("the prompt must come last")
+	}
+	plain := claudeArgv(WorkerSpec{Role: "check", Prompt: "p", Schema: `{"type":"object"}`}, "s")
+	if strings.Contains(strings.Join(plain, " "), "--append-system-prompt") || !strings.Contains(strings.Join(plain, " "), `{"type":"object"}`) {
+		t.Errorf("%q", plain)
+	}
+}
+
+func TestAgentEnv(t *testing.T) {
+	env := strings.Join(agentEnv(WorkerSpec{Role: "worker", AllowedFiles: []string{"a.go", "b/*.go"}}, "/w"), " ")
+	for _, want := range []string{"KEEL_BOUNDARY_ROOT=/w", "KEEL_ROLE=worker", "KEEL_ALLOWED_FILES=a.go,b/*.go"} {
+		if !strings.Contains(env, want) {
+			t.Errorf("missing %s in %s", want, env)
+		}
+	}
+	if strings.Contains(strings.Join(agentEnv(WorkerSpec{}, "/w"), " "), "KEEL_ROLE") {
+		t.Error("no role, no KEEL_ROLE")
+	}
+}
+
+func TestNewUUID(t *testing.T) {
+	u := newUUID()
+	if len(u) != 36 || u[14] != '4' || u == newUUID() {
+		t.Fatal(u)
+	}
+}

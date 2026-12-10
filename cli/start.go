@@ -206,6 +206,7 @@ type mountSpec struct {
 
 type sandboxSpec struct {
 	name, project, profile, driver, image string
+	kind                                  string // budget kind of the sandbox: main (default) or worker
 	mounts                                []mountSpec
 	writable                              []string
 	readable                              []string // host folders outside the system dirs the agent may read
@@ -365,6 +366,13 @@ func sandboxName(project, profile string) string {
 	}
 	sum := sha256.Sum256([]byte(profile + ":" + project))
 	return "k-" + slug + "-" + hex.EncodeToString(sum[:])[:6]
+}
+
+func (s *sandboxSpec) kindOrMain() string {
+	if s.kind == "" {
+		return "main"
+	}
+	return s.kind
 }
 
 func (s *sandboxSpec) agentHome() string { return filepath.Join(homesRoot(), s.name) }
@@ -679,6 +687,12 @@ func keelStart(args []string) error {
 
 // ensureSandbox creates, starts or resumes a folder's main sandbox and waits until it is ready.
 func ensureSandbox(project, profile string, recreate bool) (string, error) {
+	return ensureSandboxKind(project, profile, recreate, "main")
+}
+
+// ensureSandboxKind is ensureSandbox for a sandbox of the given budget kind: a worker sandbox gets
+// the worker's budget and subagent limits.
+func ensureSandboxKind(project, profile string, recreate bool, kind string) (string, error) {
 	bc, err := loadBrokerConfig()
 	if err != nil {
 		return "", fmt.Errorf("%w (run keel broker init and keel broker install first)", err)
@@ -696,6 +710,7 @@ func ensureSandbox(project, profile string, recreate bool) (string, error) {
 	if err != nil {
 		return "", err
 	}
+	s.kind = kind
 	lockSandbox(s.name)
 	reg, _ := loadRegistry()
 	prog.Quick("looking up the sandbox")
@@ -876,7 +891,7 @@ func createSandbox(s *sandboxSpec, bc *BrokerConfig) error {
 	tmp.WriteString(s.policy(port))
 	tmp.Close()
 
-	token, err := registerSandbox(s.name, s.profile, "main", s.brokerMounts(), s.features)
+	token, err := registerSandbox(s.name, s.profile, s.kindOrMain(), s.brokerMounts(), s.features)
 	if err != nil {
 		return err
 	}

@@ -115,3 +115,17 @@ func TestNewUUID(t *testing.T) {
 		t.Fatal(u)
 	}
 }
+
+func TestAsAccount(t *testing.T) {
+	got := asAccount("my-acct", []string{"claude", "-p", "x y"})
+	want := []string{"sh", "-c", `CLAUDE_CODE_OAUTH_TOKEN="$KEEL_CLAUDE_TOKEN_MY_ACCT" exec "$@"`, "sh", "claude", "-p", "x y"}
+	if strings.Join(got, "\x00") != strings.Join(want, "\x00") {
+		t.Fatalf("%q", got)
+	}
+	if workerTokenVar("7bit") != "KEEL_CLAUDE_TOKEN_7BIT" || workerProviderName("Work") != "keel-w-work" || workerProfileID("a.b") != "keel-claude-w-a-b" {
+		t.Fatal("names")
+	}
+	if !strings.Contains(workerProfile("work"), "env_vars: [KEEL_CLAUDE_TOKEN_WORK]") || !strings.Contains(workerProfile("work"), "id: keel-claude-w-work") {
+		t.Fatal(workerProfile("work"))
+	}
+}

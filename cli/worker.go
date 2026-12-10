@@ -23,6 +23,7 @@ import (
 // WorkerSpec is one agent run.
 type WorkerSpec struct {
 	Role            string   // worker, gate or check: sets KEEL_ROLE for the regulator
+	Account         string   // keel account the agent runs as; empty: the first account of the pool
 	Prompt          string   // the whole task
 	System          string   // appended to Claude's system prompt; empty: the role's default
 	Schema          string   // JSON Schema of the answer; empty: the worker answer
@@ -222,14 +223,17 @@ func ParseWorkerAnswer(raw json.RawMessage) (*WorkerAnswer, error) {
 	return &a, nil
 }
 
-// workerPool is a worker sandbox for one working folder. Several agents can run in it at once.
+// workerPool is a worker sandbox for one working folder. Several agents can run in it at once, each
+// as any of the accounts attached to it (see provider.go).
 type workerPool struct {
 	name, dir string
-	login     *sessionAccount
+	logins    map[string]*sessionAccount
+	first     string
 }
 
-// newWorkerPool creates (or reuses) the worker sandbox of a folder, with the account's login.
-func newWorkerPool(dir, profile, account string) (*workerPool, error) {
+// newWorkerPool creates (or reuses) the worker sandbox of a folder and attaches the logins of the
+// accounts. An empty account name is the default account. The first account is the pool's default.
+func newWorkerPool(dir, profile string, accounts ...string) (*workerPool, error) {
 	dir, err := filepath.Abs(dir)
 	if err == nil {
 		dir, err = filepath.EvalSymlinks(dir)
@@ -237,19 +241,50 @@ func newWorkerPool(dir, profile, account string) (*workerPool, error) {
 	if err != nil {
 		return nil, err
 	}
-	login, err := sessionLogin(account)
-	if err != nil {
-		return nil, err
+	p := &workerPool{dir: dir, logins: map[string]*sessionAccount{}}
+	var logins []*sessionAccount
+	if len(accounts) == 0 {
+		accounts = []string{""}
 	}
-	name, err := ensureSandboxKind(dir, profile, false, "worker")
-	if err != nil {
+	for _, a := range accounts {
+		l, err := sessionLogin(a)
+		if err != nil {
+			return nil, err
+		}
+		if p.logins[l.name] == nil {
+			p.logins[l.name] = l
+			logins = append(logins, l)
+		}
+		if p.first == "" {
+			p.first = l.name
+		}
+	}
+	if p.name, err = ensureSandboxKind(dir, profile, false, "worker"); err != nil {
 		return nil, err
 	}
 	unlockSandbox()
-	if err := useAccount(name, login); err != nil {
+	if err := attachWorkerAccounts(p.name, logins); err != nil {
 		return nil, err
 	}
-	return &workerPool{name: name, dir: dir, login: login}, nil
+	return p, nil
+}
+
+// login returns the attached login of an account name ("" is the first one).
+func (p *workerPool) login(account string) (*sessionAccount, error) {
+	if account == "" {
+		account = p.first
+	}
+	if l := p.logins[account]; l != nil {
+		return l, nil
+	}
+	return nil, fmt.Errorf("account %q is not attached to the worker sandbox %s", account, p.name)
+}
+
+// asAccount wraps a command so that it runs with the login of the account: the sandbox holds one
+// placeholder for each attached account, and the command's login is the chosen one.
+func asAccount(account string, command []string) []string {
+	script := `CLAUDE_CODE_OAUTH_TOKEN="$` + workerTokenVar(account) + `" exec "$@"`
+	return append([]string{"sh", "-c", script, "sh"}, command...)
 }
 
 // Run starts one agent in the sandbox and waits for its answer.
@@ -263,13 +298,17 @@ func (p *workerPool) Run(ctx context.Context, spec WorkerSpec) (*WorkerResult, e
 	if err != nil {
 		return nil, err
 	}
-	argv := []string{"sandbox", "exec", "--name", p.name, "--workdir", p.dir, "--env", "KEEL_ACCOUNT=" + p.login.name}
+	login, err := p.login(spec.Account)
+	if err != nil {
+		return nil, err
+	}
+	argv := []string{"sandbox", "exec", "--name", p.name, "--workdir", p.dir, "--env", "KEEL_ACCOUNT=" + login.name}
 	for _, e := range agentEnv(spec, p.dir) {
 		argv = append(argv, "--env", e)
 	}
 	sid := newUUID()
 	argv = append(argv, "--")
-	argv = append(argv, claudeArgv(spec, sid)...)
+	argv = append(argv, asAccount(login.name, claudeArgv(spec, sid))...)
 	cmd := exec.CommandContext(ctx, bin, argv...)
 	var stdout, stderr bytes.Buffer
 	cmd.Stdout, cmd.Stderr = &stdout, &stderr

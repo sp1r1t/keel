@@ -1,6 +1,6 @@
 # Keel orchestrator: design
 
-Status: step 1 of the build plan is built: the `keel/plan` package (step reader, sidecar reader, stage derivation, all 13 checks of the reference validator) and `keel plan check|stages <plan>`. Step 2 is built too: regulator roles (`KEEL_ROLE`: worker, gate, check) and the file-boundary hook (`KEEL_ALLOWED_FILES`, package `keel/boundary`). Step 3 is built too (`cli/worker.go`, `keel worker run`): not yet tried in a live sandbox. Nothing else is built. Written after reading the Software Factory Workshop's workflow tooling (`factory-setup/ORCHESTRATOR.md`, `WORKFLOW.md`, `workspace/.claude/workflow/README.md`, the `/execute` and `/plan-execution` commands and the three `workflow-*` agent definitions) and surveying open-source orchestrators.
+Status: step 1 of the build plan is built: the `keel/plan` package (step reader, sidecar reader, stage derivation, all 13 checks of the reference validator) and `keel plan check|stages <plan>`. Step 2 is built too: regulator roles (`KEEL_ROLE`: worker, gate, check) and the file-boundary hook (`KEEL_ALLOWED_FILES`, package `keel/boundary`). Step 3 (`cli/worker.go`, `keel worker run`) and steps 4 and 5 (`keel run`: worktree, stages, gates with a repair agent, commits, check agent, progress file, report) are built and were run live on a three-step demo plan, including a halt and a restart. Not built: the planning commands, Codex workers, a leading gate on restart, run-time measurement against a single session. Written after reading the Software Factory Workshop's workflow tooling (`factory-setup/ORCHESTRATOR.md`, `WORKFLOW.md`, `workspace/.claude/workflow/README.md`, the `/execute` and `/plan-execution` commands and the three `workflow-*` agent definitions) and surveying open-source orchestrators.
 
 ## Purpose
 
@@ -81,10 +81,13 @@ Writing plans (`/impact-analysis`, `/plan-execution`) is conversational and mode
 
 Differences from the plan above, found while building:
 
-- **One worker sandbox for each working folder, not for each step.** The sandbox is created once (budget kind `worker`, registered with the broker) and every agent of the run is a separate `openshell sandbox exec` in it, each with its own `KEEL_ROLE`, `KEEL_ALLOWED_FILES` and session. That saves a sandbox start for every step. The consequence is one account for each sandbox; two accounts in one run need two sandboxes.
+- **One worker sandbox for each working folder, not for each step.** The sandbox is created once (budget kind `worker`, registered with the broker) and every agent of the run is a separate `openshell sandbox exec` in it, each with its own `KEEL_ROLE`, `KEEL_ALLOWED_FILES` and session. That saves a sandbox start for every step. Several accounts can be attached to one sandbox: each account gets its own provider with its own variable name (`KEEL_CLAUDE_TOKEN_<ACCOUNT>`), and an agent picks its account per call by passing that account's placeholder as its login. Verified with a real and an invalid account in one sandbox. `keel run --account` and `--check-account` use it. `keel start` still attaches one login at a time with the shared variable name.
 - The agent is `claude -p --output-format json --json-schema <schema> --session-id <uuid> --permission-mode acceptEdits --append-system-prompt <role text>`. The result carries `structured_output`, `session_id`, `usage`, `total_cost_usd`, `num_turns` and `permission_denials`; the launcher returns them with the answer, and the answer is validated again by Keel.
 - A run has no person to ask, so a shell command that no rule allows is refused. A project must allow its own test and lint commands (`keel regulate add allow ...`) before a worker can verify anything; the number of refused tool calls is part of the result.
 - A timeout stops the `openshell` client; whether the agent process inside the sandbox stops with it is not verified.
+- `openshell sandbox exec` ignores the image's `ENV PATH`; Go is linked into `/usr/local/bin` in the image for that reason (found by the first live run).
+- Gates run in the worker sandbox, by the program, with the project's make goals. A red gate starts one repair agent (role gate); the steps it names are sent back; two rounds at most.
+- After each green group the orchestrator commits the worktree to `keel/<plan>` (`.keel` excluded, hooks off). A halted run keeps its worktree and sandbox; `keel run <plan>` again continues, and workers find their files already written.
 
 ## The run
 

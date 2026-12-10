@@ -32,10 +32,12 @@ RUN set -eux; \
 	curl -fsSL -o /tmp/go.tgz "https://go.dev/dl/go${GO_VERSION}.linux-${TARGETARCH}.tar.gz"; \
 	echo "$go_sha  /tmp/go.tgz" | sha256sum -c -; \
 	tar -C /usr/local -xzf /tmp/go.tgz; \
+	ln -s /usr/local/go/bin/go /usr/local/go/bin/gofmt /usr/local/bin/; \
 	curl -fsSL -o /tmp/node.txz "https://nodejs.org/dist/v${NODE_VERSION}/node-v${NODE_VERSION}-linux-${node_arch}.tar.xz"; \
 	echo "$node_sha  /tmp/node.txz" | sha256sum -c -; \
 	tar -C /usr/local --strip-components=1 --exclude='*/CHANGELOG.md' --exclude='*/README.md' --exclude='*/LICENSE' -xJf /tmp/node.txz; \
 	rm -f /tmp/go.tgz /tmp/node.txz
+# openshell exec ignores ENV PATH, so go and gofmt are also linked into /usr/local/bin above.
 ENV PATH=/usr/local/go/bin:$PATH
 
 ARG AGENT_UID=1000

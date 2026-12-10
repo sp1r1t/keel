@@ -84,7 +84,7 @@ type planRun struct {
 	progress       string
 
 	mu        sync.Mutex
-	pools     map[string]*workerPool
+	workers   *workerPool
 	totals    map[string]*Usage // by agent kind
 	cost      float64
 	decisions []string
@@ -197,7 +197,7 @@ func runPlan(ctx context.Context, o runOpts) error {
 		return fmt.Errorf("the plan has %d fault(s); keel plan check shows them", len(faults))
 	}
 	r := &planRun{opts: o, text: text, sc: sc, steps: map[string]planpkg.Step{}, files: map[string][]string{},
-		pools: map[string]*workerPool{}, totals: map[string]*Usage{}, records: map[string]*stepRecord{},
+		totals: map[string]*Usage{}, records: map[string]*stepRecord{},
 		name: strings.TrimSuffix(filepath.Base(o.planPath), filepath.Ext(o.planPath)), progress: planpkg.ProgressPath(o.planPath),
 		id: "r-" + time.Now().Format("20060102-150405")}
 	for _, s := range planpkg.ReadSteps(text) {
@@ -244,12 +244,12 @@ func runPlan(ctx context.Context, o runOpts) error {
 		}
 	}
 	appendProgress(r.progress, ProgressLine{Run: r.id, Kind: "runEnded", Ended: ended, Said: said})
-	for acct, p := range r.pools {
+	if p := r.workers; p != nil {
 		if ended == "completed" && !o.keep {
 			r.logf("deleting the worker sandbox %s", p.name)
 			p.Close()
 		} else if ended != "completed" {
-			r.logf("the worker sandbox %s is kept for a restart (account %q)", p.name, acct)
+			r.logf("the worker sandbox %s is kept for a restart", p.name)
 		}
 	}
 	rep := r.report(ended, said)
@@ -291,17 +291,19 @@ func (r *planRun) prepareWorktree() error {
 	return nil
 }
 
-func (r *planRun) pool(account string) (*workerPool, error) {
+// pool returns the run's worker sandbox, created on first use with the accounts of the workers and
+// of the check agent attached together.
+func (r *planRun) pool() (*workerPool, error) {
 	r.mu.Lock()
 	defer r.mu.Unlock()
-	if p := r.pools[account]; p != nil {
-		return p, nil
+	if r.workers != nil {
+		return r.workers, nil
 	}
-	p, err := newWorkerPool(r.worktree, r.opts.profile, account)
+	p, err := newWorkerPool(r.worktree, r.opts.profile, r.opts.account, r.opts.checkAccount)
 	if err != nil {
 		return nil, err
 	}
-	r.pools[account] = p
+	r.workers = p
 	return p, nil
 }
 
@@ -468,14 +470,14 @@ func (r *planRun) runStep(ctx context.Context, group, num string, siblings []str
 		r.logf("step %s: not started, --max-usd reached", num)
 		return
 	}
-	p, err := r.pool(r.opts.account)
+	p, err := r.pool()
 	if err != nil {
 		finish(ProgressLine{Status: "notDone", Error: err.Error()}, err.Error())
 		r.logf("step %s: no worker sandbox: %v", num, err)
 		return
 	}
 	r.logf("step %s: worker started (%s)", num, st.Title)
-	spec := WorkerSpec{Role: roleWorker, Prompt: workerPrompt(r.opts.planPath, st, r.files[num], siblings, decisions, rework),
+	spec := WorkerSpec{Role: roleWorker, Account: r.opts.account, Prompt: workerPrompt(r.opts.planPath, st, r.files[num], siblings, decisions, rework),
 		AllowedFiles: r.files[num], Model: r.opts.model, Effort: r.opts.effort}
 	res, err := p.Run(ctx, spec)
 	r.account("worker", res)
@@ -532,7 +534,7 @@ func (r *planRun) gateWithRepair(ctx context.Context, group string, goal []strin
 		if ctx.Err() != nil {
 			return ctx.Err()
 		}
-		p, err := r.pool(r.opts.account)
+		p, err := r.pool()
 		if err != nil {
 			return err
 		}
@@ -561,7 +563,7 @@ func (r *planRun) gateWithRepair(ctx context.Context, group string, goal []strin
 			}
 		}
 		r.logf("group %s: repair agent started (round %d)", group, round+1)
-		res, err := p.Run(ctx, WorkerSpec{Role: roleGate, Schema: gateAnswerSchema, Model: r.opts.model, Effort: r.opts.effort,
+		res, err := p.Run(ctx, WorkerSpec{Role: roleGate, Account: r.opts.account, Schema: gateAnswerSchema, Model: r.opts.model, Effort: r.opts.effort,
 			Prompt: repairPrompt(strings.Join(goal, " "), lastLines(out, 80), sent, r.files, strings.Join(complaints, "\n"))})
 		r.account("repair", res)
 		line := ProgressLine{Run: r.id, Kind: "repair", Group: group}
@@ -606,7 +608,7 @@ func (r *planRun) runCheck(ctx context.Context) error {
 		r.logf("the check agent was not started: --max-usd reached")
 		return nil
 	}
-	p, err := r.pool(r.opts.checkAccount)
+	p, err := r.pool()
 	if err != nil {
 		return err
 	}
@@ -621,7 +623,7 @@ func (r *planRun) runCheck(ctx context.Context) error {
 	if model == "" {
 		model = r.opts.model
 	}
-	res, err := p.Run(ctx, WorkerSpec{Role: roleCheck, Schema: checkAnswerSchema, Model: model, Effort: r.opts.effort,
+	res, err := p.Run(ctx, WorkerSpec{Role: roleCheck, Account: r.opts.checkAccount, Schema: checkAnswerSchema, Model: model, Effort: r.opts.effort,
 		DisallowedTools: []string{"Edit", "MultiEdit", "Write", "NotebookEdit"},
 		Prompt:          checkPrompt(r.opts.planPath, r.base, r.sent, r.files, reports)})
 	r.account("check", res)

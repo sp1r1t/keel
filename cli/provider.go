@@ -7,6 +7,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"regexp"
 	"strings"
 )
 
@@ -227,4 +228,100 @@ func useCursorLogin(sandbox string) error {
 		os.WriteFile(stamp, []byte(tokenHash(token)), 0o600)
 	}
 	return attachProvider(sandbox, cursorProviderName, "the Cursor login")
+}
+
+// ---- Worker sandboxes: several accounts at once ----
+//
+// A main sandbox has one Claude login, whose variable is CLAUDE_CODE_OAUTH_TOKEN. When two providers
+// claim the same variable the proxy cannot tell which token an agent means, so keel start detaches
+// the others. A worker sandbox instead gets one provider for each account, each with a variable of
+// its own (KEEL_CLAUDE_TOKEN_<ACCOUNT>), all attached together. The sandbox then sees one
+// placeholder for each account, and an agent picks its account by passing that account's placeholder
+// as its login: CLAUDE_CODE_OAUTH_TOKEN="$KEEL_CLAUDE_TOKEN_<ACCOUNT>" claude ... The proxy puts the
+// right token into the request. Verified with a real account and an invalid one in one sandbox.
+
+var nonAlnum = regexp.MustCompile(`[^A-Za-z0-9]+`)
+
+func workerTokenVar(account string) string {
+	return "KEEL_CLAUDE_TOKEN_" + strings.ToUpper(strings.Trim(nonAlnum.ReplaceAllString(account, "_"), "_"))
+}
+
+func workerProviderName(account string) string { return "keel-w-" + strings.ToLower(account) }
+func workerProfileID(account string) string {
+	return "keel-claude-w-" + strings.ToLower(strings.Trim(nonAlnum.ReplaceAllString(account, "-"), "-"))
+}
+
+func workerProfile(account string) string {
+	return fmt.Sprintf(`# Keel: a Claude subscription login for agents in worker sandboxes, one variable for each account.
+id: %s
+display_name: Claude subscription %s (Keel worker sandboxes)
+description: Claude Code OAuth token of account %s
+category: agent
+inference_capable: false
+credentials:
+  - name: oauth_token
+    description: Long-lived Claude Code OAuth token
+    env_vars: [%s]
+    required: true
+    auth_style: bearer
+    header_name: authorization
+endpoints:
+  - { host: api.anthropic.com, port: 443, protocol: rest, access: read-write, enforcement: enforce }
+  - { host: platform.claude.com, port: 443, protocol: rest, access: read-write, enforcement: enforce }
+  - { host: claude.ai, port: 443, protocol: rest, access: read-write, enforcement: enforce }
+binaries: [/usr/bin/claude]
+`, workerProfileID(account), account, account, workerTokenVar(account))
+}
+
+// attachWorkerAccounts makes sure each account has a worker provider with its current token and that
+// all of them are attached to the sandbox. Other accounts' providers stay attached.
+func attachWorkerAccounts(sandbox string, logins []*sessionAccount) error {
+	have, err := attachedWorkerProviders(sandbox)
+	if err != nil {
+		return err
+	}
+	for _, a := range logins {
+		name, v := workerProviderName(a.name), workerTokenVar(a.name)
+		if _, err := openshellQuiet("profile", "describe", workerProfileID(a.name)); err != nil {
+			if err := importProfile(workerProfileID(a.name), workerProfile(a.name)); err != nil {
+				return err
+			}
+		}
+		args := []string{"provider", "create", "--name", name, "--type", workerProfileID(a.name), "--credential", v}
+		if _, err := openshellQuiet("provider", "get", name); err == nil {
+			args = []string{"provider", "update", name, "--credential", v}
+		}
+		cmd := exec.Command("openshell", args...)
+		cmd.Env = append(os.Environ(), v+"="+a.token)
+		if out, err := cmd.CombinedOutput(); err != nil {
+			return fmt.Errorf("storing the login of %s in OpenShell provider %s: %v: %s", a.name, name, err, strings.TrimSpace(string(out)))
+		}
+		if have[name] {
+			continue
+		}
+		prog.Step("attaching login %s (takes up to 10 s)", a.name)
+		if out, err := openshellQuiet("sandbox", "provider", "attach", sandbox, name, "--wait", "--timeout", "60"); err != nil {
+			return fmt.Errorf("attaching %s: %v: %s", name, err, strings.TrimSpace(string(out)))
+		}
+	}
+	return nil
+}
+
+func attachedWorkerProviders(sandbox string) (map[string]bool, error) {
+	out, err := openshellQuiet("sandbox", "provider", "list", sandbox)
+	if err != nil {
+		return nil, fmt.Errorf("listing the providers of %s: %v: %s", sandbox, err, strings.TrimSpace(string(out)))
+	}
+	have := map[string]bool{}
+	for _, line := range strings.Split(string(out), "\n") {
+		if f := strings.Fields(line); len(f) > 0 && strings.HasPrefix(f[0], "keel-w-") {
+			have[f[0]] = true
+		}
+	}
+	return have, nil
+}
+
+// deleteWorkerProvider removes an account's worker provider and profile, if there are any.
+func deleteWorkerProvider(account string) {
+	openshellQuiet("provider", "delete", workerProviderName(account))
 }

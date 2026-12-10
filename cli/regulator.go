@@ -382,8 +382,68 @@ var allowedPrograms = []string{"awk", "basename", "cat", "cd", "cmp", "comm", "c
 	"readlink", "realpath", "rg", "sha256sum", "shasum", "sleep", "sort", "stat", "strings", "tail", "tee", "test", "[", "[[", "tr", "true",
 	"uname", "uniq", "uptime", "wc", "which", "whoami", "xxd"}
 
+// Roles of orchestrated agents (see design/orchestrator.md). The role comes from KEEL_ROLE in the
+// sandbox. A role adds denies and allows on top of the rules every agent has.
+const (
+	roleWorker = "worker" // carries out one plan step
+	roleGate   = "gate"   // repairs a red gate
+	roleCheck  = "check"  // reads the result and tries to refute each claim
+)
+
+func isRole(ctx Context, roles ...string) bool {
+	for _, r := range roles {
+		if ctx.Role == r {
+			return true
+		}
+	}
+	return false
+}
+
+// validRole returns role when it is a known one, else "" (the main session).
+func validRole(role string) string {
+	for _, r := range []string{roleWorker, roleGate, roleCheck} {
+		if role == r {
+			return r
+		}
+	}
+	return ""
+}
+
+// gitRecording is every git command that changes the index, the tree or the history, plus branch
+// and tag. Orchestrated agents never record; the orchestrator's branch is the user's to review.
+func gitRecording(c Cmd, allowRmMv bool) bool {
+	if !isProg(c, "git") {
+		return false
+	}
+	s, i := gitSub(c)
+	if allowRmMv && (s == "rm" || s == "mv") {
+		return false
+	}
+	if s == "stash" && i+1 < len(c.Words) && (c.Words[i+1] == "list" || c.Words[i+1] == "show") {
+		return false
+	}
+	return gitLocalMutating[s] || s == "branch" || s == "tag" || s == "worktree" || s == "apply" || s == "am"
+}
+
+func roleRules() []Rule {
+	denyFor := func(id string, roles []string, match func(Cmd) bool, reason string) Rule {
+		return Rule{ID: id, Decision: DecDeny, Match: match, Reason: func(Cmd) string { return reason },
+			Applies: func(ctx Context) bool { return isRole(ctx, roles...) }}
+	}
+	return []Rule{
+		denyFor("role-no-make", []string{roleWorker, roleCheck}, func(c Cmd) bool { return isProg(c, "make") },
+			"A make goal is not yours to run: the gate runs the build goals over the merged tree. Run only the verification your task names, "+
+				"for example the tests and the linter of your own files."),
+		denyFor("role-worker-git", []string{roleWorker}, func(c Cmd) bool { return gitRecording(c, true) },
+			"Do not record anything with git: no add, commit, stash, checkout, reset, branch. The orchestrator owns the repository. "+
+				"Use git status and git diff to see your changes, and git rm or git mv to delete or rename a tracked file."),
+		denyFor("role-git", []string{roleGate, roleCheck}, func(c Cmd) bool { return gitRecording(c, false) },
+			"Do not change the tree or the history with git. Read with git status, git diff, git log and git show."),
+	}
+}
+
 func defaultRules() []Rule {
-	rules := defaultRuleList()
+	rules := append(defaultRuleList(), roleRules()...)
 	for i := range rules {
 		rules[i].Desc = defaultDescs()[rules[i].ID]
 	}
@@ -401,16 +461,20 @@ func sortedKeys(m map[string]bool) string {
 
 func defaultDescs() map[string]string {
 	return map[string]string{
-		"sudo":                "sudo, doas",
-		"export-env-var":      "export NAME=value",
-		"git-remote":          "git push, pull, fetch, clone",
-		"variable-as-command": "a variable as the command word ($cmd ...)",
-		"long-sleep":          "sleep over 30 seconds",
-		"interpreter-heredoc": "python, ruby, perl or node fed a script on stdin",
-		"git-stash-readonly":  "git stash list, git stash show",
-		"git-mutating-local":  "git " + sortedKeys(gitLocalMutating),
-		"git-readonly":        "git " + sortedKeys(gitReadOnly),
-		"read-and-inspect":    strings.Join(allowedPrograms, ", ") + " (find without -exec or -delete)",
+		"sudo":                  "sudo, doas",
+		"export-env-var":        "export NAME=value",
+		"git-remote":            "git push, pull, fetch, clone",
+		"variable-as-command":   "a variable as the command word ($cmd ...)",
+		"long-sleep":            "sleep over 30 seconds",
+		"interpreter-heredoc":   "python, ruby, perl or node fed a script on stdin",
+		"git-stash-readonly":    "git stash list, git stash show",
+		"git-mutating-local":    "git " + sortedKeys(gitLocalMutating),
+		"git-readonly":          "git " + sortedKeys(gitReadOnly),
+		"role-worker-git-rm-mv": "git rm, git mv (role worker)",
+		"role-no-make":          "make (roles worker, check)",
+		"role-worker-git":       "git commands that record: add, commit, stash, checkout, reset, branch... (role worker; git rm and mv stay allowed)",
+		"role-git":              "git commands that record (roles gate, check)",
+		"read-and-inspect":      strings.Join(allowedPrograms, ", ") + " (find without -exec or -delete)",
 	}
 }
 
@@ -448,6 +512,14 @@ func defaultRuleList() []Rule {
 			s, i := gitSub(c)
 			return s == "stash" && i+1 < len(c.Words) && (c.Words[i+1] == "list" || c.Words[i+1] == "show")
 		}},
+		{ID: "role-worker-git-rm-mv", Decision: DecAllow, Applies: func(ctx Context) bool { return isRole(ctx, roleWorker) },
+			Match: func(c Cmd) bool {
+				if !isProg(c, "git") {
+					return false
+				}
+				s, _ := gitSub(c)
+				return s == "rm" || s == "mv"
+			}},
 		{ID: "git-mutating-local", Decision: DecAsk, Match: func(c Cmd) bool {
 			if !isProg(c, "git") {
 				return false

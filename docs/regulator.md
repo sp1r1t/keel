@@ -98,6 +98,18 @@ prints each command found, the rule that decided it, and the decision for the li
 - To turn it off, set `"no_regulator": true` in the broker config (`keel broker init --print` shows where it lives). The file is read on every request.
 - Every ask and deny is logged with the broker's other requests (`keel broker status`).
 
+## Roles
+
+Agents that an orchestrator starts (see `design/orchestrator.md`) run with `KEEL_ROLE` set in their sandbox, and the regulator then applies the rules of that role on top of the usual ones. The main session has no role and is unchanged.
+
+- `worker`: no `make` goal (the gate runs those), and no git command that records: add, commit, stash, checkout, reset, branch. `git rm` and `git mv` are allowed.
+- `gate`: no git command that records, `git rm` and `git mv` included.
+- `check`: no `make`, and no git command that records.
+
+Role rules are denies, so a project's allow rule cannot override them. `keel regulate explain --role worker <command>` shows the decision.
+
+A worker can also have a file boundary: `KEEL_ALLOWED_FILES` lists the files it may write, one per line or comma separated, relative to `KEEL_BOUNDARY_ROOT` (default: its working folder). Edit, MultiEdit and Write on any other file are refused with advice to report the problem instead. The boundary stops the agent's file tools only; a shell command can still write a file, so the mounts remain the hard limit.
+
 ## Not done yet
 
-Roles for worker and checker agents, wait-loop detection, Codex and Cursor. The design is in `design/regulator.md` in the repository.
+Wait-loop detection, a catch-all deny for roles, Codex and Cursor. The design is in `design/regulator.md` in the repository.

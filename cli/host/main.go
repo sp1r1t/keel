@@ -14,6 +14,7 @@ import (
 	"strconv"
 	"strings"
 
+	"keel/boundary"
 	"keel/checks"
 )
 
@@ -39,6 +40,9 @@ Environment:
   KEEL_HOST_URL         broker address (default http://host.openshell.internal:7777)
   KEEL_HOST_TOKEN       this sandbox's token, or
   KEEL_HOST_TOKEN_FILE  file holding it (default ~/.keel/host-token)
+  KEEL_ROLE             worker, gate or check: the role rules of the regulator apply
+  KEEL_ALLOWED_FILES    files this agent may edit (newline or comma separated; empty: any)
+  KEEL_BOUNDARY_ROOT    folder those paths are relative to (default: the session's folder)
 
 Exit codes: the command's own; 126 when the broker refuses the command;
 125 when the broker cannot be reached.
@@ -97,9 +101,17 @@ func hook() {
 		fmt.Print(out)
 		return
 	}
+	if allowed := boundary.Parse(os.Getenv("KEEL_ALLOWED_FILES")); len(allowed) > 0 {
+		// An orchestrated worker may write only the files of its step.
+		if out := boundary.Decide(data, allowed, os.Getenv("KEEL_BOUNDARY_ROOT")); out != "" {
+			fmt.Print(out)
+			return
+		}
+	}
 	req, _ := http.NewRequest("POST", strings.TrimSuffix(brokerURL(), "/")+"/v1/hook", bytes.NewReader(data))
 	req.Header.Set("Authorization", "Bearer "+token())
 	req.Header.Set("X-Keel-Account", os.Getenv("KEEL_ACCOUNT"))
+	req.Header.Set("X-Keel-Role", os.Getenv("KEEL_ROLE"))
 	resp, err := http.DefaultClient.Do(req)
 	if err != nil {
 		fmt.Fprintln(os.Stderr, "host: budget check skipped, broker unreachable:", err)

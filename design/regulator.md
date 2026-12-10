@@ -1,6 +1,6 @@
 # Keel regulator: design
 
-Status: built for Claude Code in sandboxes: the engine (`cli/regulator.go`), `keel regulate explain`, and the check in the broker's hook. Project rules (`.keel/regulator.json`, `keel regulate init`), a user-level file next to the budget config, and the commands `list`, `add`, `remove`, `edit` and `explain` are built too. Not built yet: roles, wait-loop detection, Codex and Cursor.
+Status: built for Claude Code in sandboxes: the engine (`cli/regulator.go`), `keel regulate explain`, and the check in the broker's hook. Project rules (`.keel/regulator.json`, `keel regulate init`), a user-level file next to the budget config, and the commands `list`, `add`, `remove`, `edit` and `explain` are built too. Roles are built too (`worker`, `gate`, `check`, set by `KEEL_ROLE`; deny rules only, no catch-all deny yet). Not built yet: wait-loop detection, Codex and Cursor.
 
 Differences from the plan above, found while building:
 
@@ -8,7 +8,7 @@ Differences from the plan above, found while building:
 - `export` parses as a declaration, not a command, and is turned into a command by hand.
 - Unterminated heredocs are accepted by the parser, as Bash does.
 - The project rules file is JSON, not TOML: the standard library reads it, and `mvdan.cc/sh/v3` is already Keel's first dependency.
-- `keel regulate explain` is the only trace; there is no per-role flag in the hook yet.
+- `keel regulate explain --role <r>` traces a decision for a role. The hook takes the role from `KEEL_ROLE`, which the `host` client sends to the broker.
 
 ## Purpose
 

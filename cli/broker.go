@@ -883,7 +883,7 @@ func handleHook(w http.ResponseWriter, req *http.Request) {
 		logRequest(name, []string{"hook", in.HookEventName, in.ToolName}, "denied")
 	} else if c, err := loadBrokerConfig(); err == nil && !c.NoRegulator {
 		// The budget allowed the call: the regulator advises on shell commands.
-		ctx := Context{}
+		ctx := Context{Role: validRole(req.Header.Get("X-Keel-Role"))}
 		if g, err := loadGlobalRules(); err != nil {
 			logRequest(name, []string{"hook", "regulator"}, "global rules ignored: "+err.Error())
 		} else {

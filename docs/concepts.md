@@ -13,9 +13,9 @@ One isolated environment: a container on Linux, a small VM on macOS. It has its 
 
 - It exists from creation until `keel delete`. In between it is running or stopped; a stopped sandbox uses no CPU or memory.
 - A **planning room** is the sandbox where you talk to an agent: research, questions, the plan. It belongs to one project folder and has a fixed name, so `keel start` always reconnects to the same one. In settings and logs it is the `main` kind.
-- A **production floor** is the sandbox where `keel run` turns a plan into code, with its workers, repair agent and check agent. Each project has one, kept between plans. It is the `worker` kind.
+- A **factory floor** is the sandbox where `keel run` turns a plan into code, with its workers, repair agent and check agent. Each project has one, kept between plans. It is the `worker` kind.
 
-Together, the two rooms and the rules and scripts that guide the agents in them are the **factory**, layer 2 of Keel (see [layers](layers.md)). The sandbox itself is layer 1.
+Together, the planning room, the factory floor and the rules and scripts that guide the agents in them are the **factory**, layer 2 of Keel (see [layers](layers.md)). The sandbox itself is layer 1.
 
 ## Session
 

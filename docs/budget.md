@@ -8,7 +8,7 @@ related: [sessions, accounts, security, files]
 
 ## What it does
 
-Every Claude Code session may use a share of its account's usage window: by default 25% for `main` sessions (the planning room) and 10% for `worker` sessions (the production floor). Over that, every tool call of the session is refused, with the instruction to write a short handoff note and stop.
+Every Claude Code session may use a share of its account's usage window: by default 25% for `main` sessions (the planning room) and 10% for `worker` sessions (the factory floor). Over that, every tool call of the session is refused, with the instruction to write a short handoff note and stop.
 
 It applies wherever the hook is installed: in every Keel sandbox, and in host sessions of each Claude config folder whose `settings.json` has the hooks (see [installing](install.md)).
 

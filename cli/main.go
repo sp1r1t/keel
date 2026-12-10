@@ -31,7 +31,7 @@ Usage:
   keel checks list|add|remove|edit|run|init     quality checks run on every file an agent edits
   keel plan check|stages <plan>                 check an implementation plan for faults
   keel run <plan>|status <plan>                 execute a plan with worker agents; see where it stands
-  keel worker run [options] -- <prompt>         run one orchestrator agent in a production floor (dev tool)
+  keel worker run [options] -- <prompt>         run one orchestrator agent in a factory floor (dev tool)
   keel docs [<topic>|search <words>]            documentation: concepts, how things work
   keel autocomplete [zsh|bash]                  install or update the shell completion
   keel completion zsh|bash                      print a shell completion script

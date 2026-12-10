@@ -11,6 +11,7 @@ trap 'rm -rf "$src"' EXIT
 "$keel" docs --json > "$src/search.json"
 mkdir -p "$out"
 cp "$web/pico.classless.min.css" "$web/keel.css" "$web/search.js" "$src/search.json" "$out/"
+cp "$web/../../assets/logo.png" "$out/logo.png"
 
 esc() { local s=${1//&/&amp;}; s=${s//</&lt;}; printf '%s' "${s//>/&gt;}"; }
 

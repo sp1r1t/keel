@@ -182,7 +182,7 @@ A Keel profile bundles everything one kind of work needs:
 ## Sandbox kinds
 
 - **Planning room** (`kind: main`), started with `keel start [<folder>]`: one per folder and profile, with a fixed name, so the user reconnects to the same sandbox. Interactive. Holds the main agent across many sessions. Keel stops it after the profile's `idle_stop` time without activity (OpenShell has no idle stop of its own); it restarts in seconds. Its history lives in the mounted home, so it survives a rebuilt sandbox.
-- **Production floor** (`kind: worker`): many can exist at once, with generated names. Started with a brief and runs on its own (`claude -p`). Created with OpenShell's `--no-keep`, so it is deleted when its session ends. Usually mounts only its own git worktree.
+- **Factory floor** (`kind: worker`): many can exist at once, with generated names. Started with a brief and runs on its own (`claude -p`). Created with OpenShell's `--no-keep`, so it is deleted when its session ends. Usually mounts only its own git worktree.
 
 Resuming a session after a long pause loads its whole context again at full price. Long-lived workers that get resumed are avoided.
 
@@ -198,7 +198,7 @@ Resuming a session after a long pause loads its whole context again at full pric
 
 - A budget across all sessions of one planning room, so that many sessions together cannot use up the usage window.
 - Whether OpenShell sandbox templates can hold the OpenShell part of a Keel profile (image, policy, mounts).
-- Whether a main agent may start production floors itself (needs gateway access from inside a sandbox).
+- Whether a main agent may start factory floors itself (needs gateway access from inside a sandbox).
 - How Happier starts sandboxed sessions instead of plain `claude`.
 - Whether `adb` through the broker requires a device claimed by the calling sandbox now, or with the later move of device locking into the broker.
 - The macOS gateway's `config preflight` rejects a valid VM configuration although the gateway runs with it.

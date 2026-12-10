@@ -19,7 +19,7 @@ Keel has two kinds of layers around an agent. They do different jobs, and one mu
 **Layer 2: the factory.**
 
 - It decides how agents *should* work inside the sandbox, so that they work smoothly, cheaply and well, and it turns plans into running code: a physical line with stations and a finished product at the end.
-- It has two rooms. The **planning room** is where you talk to an agent, research and write the plan. The **production floor** is where workers build the plan, with gates between the stations and a check at the end. See [plans and runs](orchestrator.md).
+- It has two places. The **planning room** is where you talk to an agent, research and write the plan. The **factory floor** is where workers build the plan, with gates between the stations and a check at the end. See [plans and runs](orchestrator.md).
 - It is not a security boundary. A rule here may be wrong, or too strict, or skipped, and nothing breaks that the sandbox does not already contain.
 - Parts:
   - **Regulator** (built, see [regulator](regulator.md)): checks each shell command the agent runs. It allows the safe ones without asking you, asks you about the unusual ones, and refuses the rest with a message that tells the agent what to do instead.

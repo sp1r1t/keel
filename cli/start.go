@@ -698,7 +698,7 @@ func ensureSandbox(project, profile string, recreate bool) (string, error) {
 	return ensureSandboxKind(project, profile, recreate, "main")
 }
 
-// ensureSandboxKind is ensureSandbox for a sandbox of the given budget kind: a production floor gets
+// ensureSandboxKind is ensureSandbox for a sandbox of the given budget kind: a factory floor gets
 // the worker's budget and subagent limits.
 func ensureSandboxKind(project, profile string, recreate bool, kind string) (string, error) {
 	bc, err := loadBrokerConfig()

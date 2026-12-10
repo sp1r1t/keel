@@ -45,9 +45,7 @@ main a:not(.card) { text-decoration: underline; text-decoration-color: var(--pic
 }
 .brand { display: flex; align-items: center; gap: .5rem; font-weight: 700; font-size: 1.1rem; color: var(--ink); }
 .brand span { font-weight: 400; color: var(--pico-muted-color); }
-.brand svg { width: 1.7rem; height: 1.7rem; }
-.brand svg rect { fill: var(--keel); }
-.brand svg path { fill: #fff; }
+.brand img { width: 1.7rem; height: 1.7rem; object-fit: contain; }
 
 .menu { margin: 0; position: relative; }
 .menu summary {

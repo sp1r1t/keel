@@ -43,5 +43,5 @@ Keel has two layers: hard limits (the sandbox) and the factory inside it, where 
 
 - Built and in daily use on Linux: budget hook, accounts, planning rooms, broker.
 - macOS (Apple Silicon): the code supports OpenShell's VM driver and the broker is tested there, but a sandbox image for arm64 is not published yet.
-- Built, newer: the factory: planning commands, `keel run` with its production floor (see [plans and runs](orchestrator.md)).
+- Built, newer: the factory: planning commands, `keel run` with its factory floor (see [plans and runs](orchestrator.md)).
 - Planned: automatic stop of idle sandboxes, Keel profiles, Codex and Cursor.

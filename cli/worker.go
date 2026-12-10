@@ -223,7 +223,7 @@ func ParseWorkerAnswer(raw json.RawMessage) (*WorkerAnswer, error) {
 	return &a, nil
 }
 
-// workerPool is a production floor for one working folder. Several agents can run in it at once, each
+// workerPool is a factory floor for one working folder. Several agents can run in it at once, each
 // as any of the accounts attached to it (see provider.go).
 type workerPool struct {
 	name, dir string
@@ -231,7 +231,7 @@ type workerPool struct {
 	first     string
 }
 
-// newWorkerPool creates (or reuses) the production floor of a folder and attaches the logins of the
+// newWorkerPool creates (or reuses) the factory floor of a folder and attaches the logins of the
 // accounts. An empty account name is the default account. The first account is the pool's default.
 func newWorkerPool(dir, profile string, accounts ...string) (*workerPool, error) {
 	dir, err := filepath.Abs(dir)
@@ -260,7 +260,7 @@ func newWorkerPool(dir, profile string, accounts ...string) (*workerPool, error)
 		}
 	}
 	if existing := sandboxName(dir, profile); sandboxPhase(existing) != "" {
-		prog.Log("reusing the production floor %s of this project", existing)
+		prog.Log("reusing the factory floor %s of this project", existing)
 	}
 	if p.name, err = ensureSandboxKind(dir, profile, false, "worker"); err != nil {
 		return nil, err
@@ -280,7 +280,7 @@ func (p *workerPool) login(account string) (*sessionAccount, error) {
 	if l := p.logins[account]; l != nil {
 		return l, nil
 	}
-	return nil, fmt.Errorf("account %q is not attached to the production floor %s", account, p.name)
+	return nil, fmt.Errorf("account %q is not attached to the factory floor %s", account, p.name)
 }
 
 // asAccount wraps a command so that it runs with the login of the account: the sandbox holds one
@@ -367,7 +367,7 @@ func (p *workerPool) Exec(ctx context.Context, command []string, timeout time.Du
 	return 0, out.String(), err
 }
 
-// Close deletes the production floor and its broker registration. Its agent home stays.
+// Close deletes the factory floor and its broker registration. Its agent home stays.
 func (p *workerPool) Close() error {
 	if err := openshellRun("sandbox", "delete", p.name); err != nil {
 		return err
@@ -378,7 +378,7 @@ func (p *workerPool) Close() error {
 	return nil
 }
 
-const workerHelpText = `keel worker: run one agent of the orchestrator in a production floor (a development tool)
+const workerHelpText = `keel worker: run one agent of the orchestrator in a factory floor (a development tool)
 
   keel worker run [--worktree <folder>] [--account <a>] [--profile <p>] [--role worker|gate|check]
                   [--allow <files>] [--model <m>] [--effort <e>] [--timeout <minutes>] [--keep]

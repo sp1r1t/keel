@@ -2,7 +2,7 @@
 title: Layers
 summary: The two layers of Keel, hard limits and guidance, and why safety never depends on the second
 order: 3
-related: [overview, concepts, regulator, checks, security, broker, budget]
+related: [overview, concepts, regulator, checks, orchestrator, security, broker, budget]
 ---
 
 Keel has two kinds of layers around an agent. They do different jobs, and one must never be mistaken for the other.
@@ -23,7 +23,7 @@ Keel has two kinds of layers around an agent. They do different jobs, and one mu
 - Parts:
   - **Regulator** (built, see [regulator](regulator.md)): checks each shell command the agent runs. It allows the safe ones without asking you, asks you about the unusual ones, and refuses the rest with a message that tells the agent what to do instead.
   - **Quality checks** (built, see [quality checks](checks.md)): deterministic scripts, such as a linter that runs after every edit and sends its errors back to the agent, so repeated mistakes stop reaching you in review.
-  - **Orchestration** (planned): turns a written plan into work done by separate worker agents, with a test gate after each group of steps. The workers run in their own sandboxes, so they cannot step on each other.
+  - **Plans and runs** (built, see [plans and runs](orchestrator.md)): you plan a change with an agent, then `keel run` executes the plan on the host with worker agents, a test gate after each group of steps and a final check agent, and leaves a branch to review. The workers cost no coordination tokens, because a program, not an agent, runs the plan.
 
 ## Picture
 
@@ -60,4 +60,4 @@ flowchart TB
 ## Status
 
 - Layer 1: built and in daily use. See [overview](overview.md).
-- Layer 2: the [regulator](regulator.md) is built for Claude Code in sandboxes. Orchestration is planned. The designs are `design/regulator.md` and `design/quality-checks.md` in the repository.
+- Layer 2: the [regulator](regulator.md) is built for Claude Code in sandboxes. [Plans and runs](orchestrator.md) are built too. The designs are `design/regulator.md`, `design/quality-checks.md` and `design/orchestrator.md` in the repository.

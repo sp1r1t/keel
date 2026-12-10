@@ -28,7 +28,7 @@ Written by Keel; you rarely need to look inside. Also refused to agents.
 
 ## Data: `{{data}}`
 
-- `homes/claude/shared/`: the shared agent home, read-only in sandboxes: `managed-settings.json` (rewritten by `keel init`) and `CLAUDE.md` (Keel's part between marker lines is rewritten by `keel init`; your own text outside the markers is kept).
+- `homes/claude/shared/`: the shared agent home, read-only in sandboxes: `managed-settings.json` (rewritten by `keel init`), `.claude/commands/` (the planning slash commands, rewritten by `keel init`) and `CLAUDE.md` (Keel's part between marker lines is rewritten by `keel init`; your own text outside the markers is kept).
 - `homes/claude/<sandbox>/`: each sandbox's own agent home: transcripts, to-dos, Claude Code's settings. Kept by `keel delete`; remove it by hand to forget a sandbox's history. See [agent homes](agent-homes.md).
 - `keel-rootfs.tar` (macOS only): the sandbox image for the VM driver. `KEEL_IMAGE` names another image or file.
 
@@ -36,6 +36,8 @@ Written by Keel; you rarely need to look inside. Also refused to agents.
 
 - `.keel/logs/`: the full output of every broker command. Safe to delete; add `.keel/logs/` to `.gitignore`.
 - `.keel/checks.json`: the project's quality checks (see [checks](checks.md)). Commit it.
+- `plans/<name>.md`, `<name>.plan.json`, `<name>.progress.jsonl`, `<name>.report.md`: a plan, its groups, the record of its runs and the last report (see [plans and runs](orchestrator.md)). Commit the first three.
+- `<repo>-keel-runs/<name>/`: the git worktree of a halted run, next to the repository; removed when a run completes. The branch `keel/<name>` holds the work.
 - `.keel/regulator.json`: the project's regulator rules (see [regulator](regulator.md)). Commit it. The sandbox mounts `.keel` read-only, so the agent cannot edit it; sandboxes started before this change get the protection when they are recreated.
 
 ## Your Claude config folders

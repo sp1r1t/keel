@@ -29,6 +29,12 @@ related: [overview, install, files]
 - `keel checks add <id> --files <globs> [--fail-on-output] [--timeout <s>] [--global] -- <command>`: add a check; `{file}` is the edited file.
 - `keel checks remove <id> [--global]`, `keel checks edit [--global]`, `keel checks run <file>`, `keel checks init [<folder>]`. See [checks](checks.md).
 
+## Plans and runs
+
+- `keel plan check <plan>`: report every structural fault of a plan; exit 1 if there is one. `keel plan stages <plan>` shows the groups and stages of a run. A plan is a path or a name for `plans/<name>.md`.
+- `keel run <plan> [--account <a>] [--check-account <a>] [--parallel <n>] [--model <m>] [--gate <cmd>] [--final-gate <cmd>] [--max-usd <n>] [--keep]`: execute a plan with worker agents on a branch `keel/<name>`; `keel run status <plan>` shows what is complete. See [plans and runs](orchestrator.md).
+- `keel worker run [--worktree <folder>] [--role worker|gate|check] [--allow <files>] -- <prompt>`: run one agent in a worker sandbox; a development tool.
+
 ## Accounts
 
 - `keel accounts`: list accounts: default, provider, config folder, login state, usage in the window. Same as `keel account list`.
@@ -100,6 +106,7 @@ Environment: `KEEL_BROKER_CONFIG`, `KEEL_BROKER_REGISTRY`. See [broker](broker.m
 - `host <tool> <args>...`: run `gradle`, `adb`, `device` or `nmap` on the host through the broker.
 - `host --tail N <tool> <args>...`: show the last N lines of output instead of 40.
 - `host --hook`: the budget hook in sandboxes, set in the managed settings.
+- `keel-plan check <plan>` and `keel-plan stages <plan>`: the plan checker of `keel plan`, for an agent that writes a plan.
 
 Its environment, set by `keel start`: `KEEL_HOST_URL`, `KEEL_HOST_TOKEN`, `KEEL_SANDBOX`; per session `KEEL_ACCOUNT`.
 

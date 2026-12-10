@@ -55,6 +55,7 @@ Options:
 A worker has nobody to ask: a shell command that no rule allows is refused. Allow the project's own
 test and lint commands first (keel regulate add allow "go test *" --project <folder>). The run
 copies the project's .keel/regulator.json and .keel/checks.json into the worktree.
+See: keel docs orchestrator
 `
 
 type runOpts struct {

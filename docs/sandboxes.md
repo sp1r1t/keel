@@ -3,7 +3,7 @@ title: Sandboxes
 summary: Main sandboxes per project folder - what they contain, reach and keep, and their life cycle
 order: 5
 commands: [keel start, keel stop, keel delete, keel start --recreate]
-related: [sessions, accounts, agent-homes, security]
+related: [sessions, accounts, agent-homes, orchestrator, security]
 ---
 
 ## One main sandbox per folder
@@ -51,5 +51,15 @@ related: [sessions, accounts, agent-homes, security]
 
 ## Not built yet
 
-- **Worker sandboxes:** many at once, started with a brief, running `claude -p` on their own git worktree, deleted when the session ends.
+- **One sandbox per worker:** a run uses one worker sandbox for all its agents, by design. Worker sandboxes for single briefs outside a plan exist only as the development tool `keel worker run`.
 - **Idle stop:** stopping a main sandbox automatically after a period without activity. Until then, use `keel stop`.
+
+## Worker sandboxes
+
+`keel run` (see [plans and runs](orchestrator.md)) creates a second kind of sandbox, for the agents that execute a plan:
+
+- One for each run, for the run's git worktree instead of your project folder, with a name Keel generates. Every agent of the run is a separate process in it, so there is no sandbox start per step.
+- The budget kind is `worker`: a smaller share of the usage window and fewer subagents than a main session (see [budget](budget.md)).
+- The logins of every account the run uses are attached together, and each agent chooses its account when it starts.
+- It is deleted when the run completes. A halted run keeps it, so that the next `keel run` continues quickly.
+

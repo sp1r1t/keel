@@ -19,6 +19,7 @@ prose (<name>.md, with an "## Implementation Plan" section of steps), the sideca
 
 check exits 0 when the plan has no fault and 1 when it has, one line per fault. Run it before a
 plan is executed: a fault found here costs nothing, the same fault found by a worker costs tokens.
+See: keel docs orchestrator
 `
 
 func planCmd(args []string) error {

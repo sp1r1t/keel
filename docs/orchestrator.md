@@ -1,0 +1,128 @@
+---
+title: Plans and runs
+summary: Plan a change with an agent, then execute the plan with worker agents on the host, and review a branch
+order: 17
+commands: [keel plan check, keel plan stages, keel run, keel run status, keel worker run]
+related: [layers, regulator, checks, sandboxes, accounts, budget, files, agent-homes]
+---
+
+For a change bigger than one sitting, Keel splits the work in two. You and an agent **plan** the change in an ordinary interactive session. Then `keel run` **executes** the plan on the host with several worker agents and leaves a git branch for you to review. This is the orchestration part of layer 2 (see [layers](layers.md)): it is guidance for how agents work together, not a security boundary. The sandbox still contains every agent.
+
+## Why two phases
+
+- **Planning is a conversation**, so it stays in your interactive agent: research, questions, decisions. It costs full price, and it is where the money is best spent, because every worker inherits the quality of the plan.
+- **Execution is mechanical**, so it is a program, not an agent. `keel run` decides who works when, runs the tests between steps, and records what happened. It costs no tokens itself, and nothing it does lands in your agent session. A session that coordinated workers would re-read every worker's output at full price on every later turn.
+- **Workers are small.** Each one gets one step, may write only that step's files, and has its own token budget (see [budget](budget.md)).
+
+The design follows the Software Factory Workshop's workflow tooling. Whether it saves as many tokens as claimed there has not been measured with Keel yet.
+
+## Planning
+
+Two slash commands are in every sandboxed Claude, put there by `keel init` (see [agent homes](agent-homes.md)):
+
+- `/impact-analysis [plan]`: reads the plan file and the code, checks the plan's claims against the source, asks you questions in rounds, and writes an `## Impact Analysis` section into the plan: clarified requirements, functional gaps with examples, affected files, risks, how the project is verified. It states what must change, not how.
+- `/plan-execution <plan>`: proposes a phase outline for your approval, then writes the `## Implementation Plan` (the steps) and the sidecar, proposes the groups for your approval, and checks the result with `keel-plan check` until it is clean. It ends with the `keel run` command alone in a copy block.
+
+A plan is three files with one name, in the project's `plans/` folder:
+
+- `plans/<name>.md`: the prose. Each step says what to do, which files it creates, modifies and deletes (its **file boundary**), and how to verify it.
+- `plans/<name>.plan.json`: the groups and dependencies.
+- `plans/<name>.progress.jsonl`: written by `keel run`, never by hand. Commit all three.
+
+The sidecar is one JSON object:
+
+```json
+{
+  "groups": [
+    { "name": "A", "steps": ["1.1", "1.2"] },
+    { "name": "B", "steps": ["2.1"] }
+  ],
+  "dependencies": { "2.1": ["1.1", "1.2"] }
+}
+```
+
+- A **group** is the smallest set of steps after which the whole tree should be green. A gate runs after each group, so the groups are the gate placement.
+- Inside a group, steps that wait for nothing in the group run at the same time. Steps that share a file, or where one imports what another creates, need a dependency.
+- A step names its tests, never a line number of a file another step writes. A step never names a make command: the gates run those.
+
+### Checking a plan
+
+```
+keel plan check <plan>
+```
+
+Reports every structural fault, one line each, and exits 1 if there is one: a step in two groups, a dependency on an unknown step or on a later group, a cycle, a step with no files, two parallel steps writing one file, a make command in a step, a wrong step count, a step the prose and the sidecar disagree about. `keel run` runs the same check first. `keel plan stages <plan>` shows the groups and stages a run would execute. Inside a sandbox, `keel-plan check <plan>` does the same.
+
+## Running
+
+```
+keel run <plan>
+```
+
+`<plan>` is a path or a name for `plans/<name>.md`. The run:
+
+1. checks the plan, and leaves out steps the progress file records as complete;
+2. makes a git worktree on the branch `keel/<name>`, next to your repository (`<repo>-keel-runs/<name>`), and copies the project's `.keel/regulator.json` and `.keel/checks.json` and the plan into it (the plan under `.keel/plan`, read-only for agents);
+3. creates one **worker sandbox** for the worktree (see [sandboxes](sandboxes.md)), with the logins of the accounts it needs attached together;
+4. runs each group's stages in order: one worker agent per step, at the same time up to `--parallel`, each allowed to edit only its step's files;
+5. after each group runs the **gate**, a makefile goal, started by the program in the worker sandbox. Green: the group is committed to the branch. Red: one repair agent is started, steps it names are sent back, and the gate runs again, twice at most, then the run halts;
+6. after the last group runs the **final gate**, then the **check agent**: a read-only agent that tries to refute the claim of every step ("held", "not held", "not provable") and checks that the plan agrees with itself;
+7. prints a report and writes it to `plans/<name>.report.md`, deletes the worker sandbox, and removes the worktree. The branch stays.
+
+Keel never merges and never pushes. Review with `git log keel/<name>` and `git diff`, then merge it yourself.
+
+### What the project needs
+
+- **Gate goals** in the makefile: `workflow-serial-gate` (fast: lint and the tests related to the changed files) and `workflow-final-gate` (everything). Other commands: `--gate "<command>"` and `--final-gate "<command>"`. A missing goal stops the run before it starts.
+- **Regulator rules** for the commands the workers run to verify their steps, for example `keel regulate add allow "go test *" --project <folder>`. A worker has nobody to ask, so a command no rule allows is refused (see [regulator](regulator.md)); the report counts the refused calls. `/plan-execution` lists the commands that are not allowed yet.
+- **A toolchain in the sandbox.** The image has Go, Node and Python. The sandbox has no package network, so dependencies must already be on the host in the project folder.
+
+### Roles
+
+Agents started by a run have a role, set in their sandbox as `KEEL_ROLE`, and the regulator applies extra rules to it (see [regulator](regulator.md)):
+
+- **worker**: one step. No make goal, no git command that records. It writes the failing test first, runs only its own verification, reports a defect outside its files instead of fixing it, and answers a fixed record: status, summary, files written, and any deviation, blocker or carry-forward defect.
+- **gate** (repair agent): started only when a gate is red. It fixes what is small or names the steps to send back.
+- **check**: read-only. It never gets the edit tools.
+
+Workers that find their files already written (after a halt) verify them and say done.
+
+### Accounts
+
+Several accounts can be attached to one worker sandbox, and each agent picks its account per call:
+
+```
+keel run <plan> --account work --check-account personal
+```
+
+`--account` is for the workers and the repair agent, `--check-account` for the check agent. With neither, the default account does everything (see [accounts](accounts.md)). Using more than one account is your decision; Keel does not judge it.
+
+### Stopping and resuming
+
+A halted run (a step that did not finish, a gate still red after two rounds, a blocked repair agent, `--max-usd` reached, Ctrl-C) keeps its worktree and worker sandbox. Fix the cause and run the same command again. A step counts as complete only when its worker said done, the gate of its group was green, and no later check agent claim says it does not hold. All of that is read from the progress file, so a resume needs nothing else.
+
+```
+keel run status <plan>
+```
+
+shows which steps are complete and how the last run ended.
+
+### Options
+
+- `--account <a>`, `--check-account <a>`, `--profile <p>` (broker profile of the sandboxes, default `android`).
+- `--parallel <n>`: workers at the same time, default 3.
+- `--model <m>`, `--check-model <m>`, `--effort <e>`.
+- `--gate <command>`, `--final-gate <command>`.
+- `--max-usd <n>`: stop starting agents once this much was spent, at list price. A subscription is not charged that; it is a measure of size.
+- `--keep`: keep the worktree and worker sandbox after a completed run.
+
+## Reading the result
+
+The report lists each step with the worker's own account of it, the check agent's claims with evidence, and the tokens of every kind of agent. The progress file has one line per event and is the audit trail. Treat the check agent's answers as a second opinion: "held" means it found evidence and could not refute the claim, and "not provable" is a gap that it shows rather than hides.
+
+## Limits
+
+- **The shared tree.** Workers in one stage write into the same worktree. A worker may see a sibling's half-written file and fail its own verification; it then reports a carry-forward defect and does not touch the file. Declare a dependency when one step's code uses another's.
+- **Gates run in the sandbox**, so a project whose tests need packages from the network cannot pass its gate yet.
+- **No Codex or Cursor workers yet**, and no leading gate on a restart after a halt.
+- **Guidance, not protection.** A worker can still run any shell command the regulator allows, and the file boundary only stops the editor tools. The sandbox's mounts are the limit.

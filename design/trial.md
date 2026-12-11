@@ -317,3 +317,24 @@ The single agent with Keel's instructions and checks cost about 50% more than ba
 score. The defects all six share (stale table after a failed lookup, racy shared-settings tests)
 come from the plan; no guard looks for what a plan forgot. Next: an agent with only the problem
 statement (real vibe coding) against plan + Keel, three builds each.
+
+### Trial 2, fourth part: vibe coding against plan + Keel, three builds each
+
+Vibe: a bare agent in observe mode with only the problem statement (`plans/cancellation-policy.md`
+before the plan), all permissions. Keel: `keel run --mode group --no-check` with the plan. Same
+model and effort, three builds each, alternating.
+
+- **Vibe:** $1.01, $0.81, $1.02 (average $0.95), 232 to 366 s, 31 to 35 turns.
+- **Plan + Keel:** $1.04, $1.02, $1.24 (average $1.10; $2.06 with the plan's $0.96), 374 to 498 s.
+- **Hidden tests:** Keel 7 of 7 in every run; vibe 4, 6 and 4 of 7, mostly different route or field
+  names (the problem statement fixes none). Final gate: races on the shared settings in some runs
+  of both.
+- **Blind review against the problem statement only** (`blind7-key.txt`, names not counted): Keel
+  7.5, 7.5, 7.5; vibe 8, 7.5, 6. The 6 has a real bug: deleting a room type can answer 500 (foreign
+  key) and no test covers it. The best build was also a vibe build. All three Keel builds share the
+  plan's gaps (stale table after a failed lookup); two of three vibe builds clear it.
+
+Reading: on this feature, planning plus a factory costs about twice as much as vibe coding. It buys
+predictability (same interface, same quality, no real bug in three builds), not savings. The
+workshop's promised saving needs work one session cannot carry. Next: a short spec of the
+interface and the failure paths instead of a full plan, against vibe.

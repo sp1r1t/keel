@@ -64,7 +64,7 @@ keel run <plan>
 1. checks the plan, and leaves out steps the progress file records as complete;
 2. puts the project's **factory worktree** (`<repo>-keel-runs/<repo>`, next to your repository) on the branch `keel/<name>`, and copies the project's `.keel/regulator.json` and `.keel/checks.json` and the plan into it (the plan under `.keel/plan`, read-only for agents). The worktree is the same folder for every plan; a plan only changes its branch;
 3. uses the project's **factory floor** (see [sandboxes](sandboxes.md)), creating it the first time, with the logins of the accounts it needs attached together;
-4. runs each group's stages in order: one worker agent per step, at the same time up to `--parallel`, each allowed to edit only its step's files;
+4. runs each group's stages in order: one worker agent per step, at the same time up to `--parallel`, each allowed to edit only its step's files (see run modes below for one agent per group or per plan);
 5. after each group runs the **gate**, a makefile goal, started by the program in the factory floor. Green: the group is committed to the branch. Red: one repair agent is started, steps it names are sent back, and the gate runs again, twice at most, then the run halts;
 6. after the last group runs the **final gate**, then the **check agent**: a read-only agent that tries to refute the claim of every step ("held", "not held", "not provable") and checks that the plan agrees with itself;
 7. prints a report and writes it to `plans/<name>.report.md`, and detaches the worktree from the branch so that you can check the branch out or merge it.
@@ -127,11 +127,22 @@ shows which steps are complete and how the last run ended.
 ### Options
 
 - `--account <a>`, `--check-account <a>`, `--profile <p>` (broker profile of the sandboxes, default `android`).
-- `--parallel <n>`: workers at the same time, default 3.
+- `--mode <m>`: how much one agent carries, see run modes below. `step` (default), `group` or `plan`.
+- `--parallel <n>`: workers at the same time, default 3; `--mode step` only.
 - `--model <m>`, `--check-model <m>`, `--effort <e>`, `--check-effort <e>`.
 - `--gate <command>`, `--final-gate <command>`.
 - `--max-usd <n>`: stop starting agents once this much was spent, at list price. A subscription is not charged that; it is a measure of size.
 - `--clean`: afterwards delete the factory worktree and the factory floor. The default is to keep both.
+
+### Run modes
+
+The mode decides when a fresh agent session starts. Everything around the agents stays the same: the gates run by the program, the repair agent, the file boundary, the regulator, the quality checks and the check agent at the end.
+
+- `step`: one agent per step, the steps of a stage at the same time. Each agent starts with only its step, so its context stays small, but every agent pays its start-up again and reads the code it needs again.
+- `group`: one agent per group. It carries the group's steps in order, may write the files of all of them, and answers one record for each step.
+- `plan`: one session for the whole plan. It carries the first group; after the gate is green and the group is committed, the same session is continued with the next group, so it keeps what it read. Its context grows with every group.
+
+A step that a red gate sends back is given to a fresh agent in every mode.
 
 ## Reading the result
 

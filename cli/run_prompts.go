@@ -99,3 +99,42 @@ func checkPrompt(planPath, base string, sent []string, files map[string][]string
 	}
 	return b.String()
 }
+
+// stepsAnswerSchema is the answer of an agent that carries several steps (--mode group or plan):
+// one worker answer for each step.
+var stepsAnswerSchema = `{"type":"object","additionalProperties":false,"required":["steps"],"properties":{"steps":{"type":"array","description":"one record for each step of your task, in the order you did them","items":` + workerAnswerSchema + `}}}`
+
+const multiStepSystemPrompt = `You carry out SEVERAL steps of a plan, alone, one after another, in the order your task gives. Nobody works beside you.
+
+Your task is in your prompt: the steps, their bodies, and the files you may write. You write those files and no others; Keel refuses an edit outside them. You may read anything.
+
+- Do one step at a time: write the failing test first, then the code that makes it pass, then run the verification the step names, once. Then go on to the next step. Follow the conventions of the code around you.
+- Read your files first (git status, git diff): an earlier attempt may have written some. Finish in place; do not start again.
+- Run only the verification each step names; not the whole suite, no make goal. After your answer a program runs the gate.
+- A refused command comes with advice: follow it and do not try another form of the same command.
+- Record nothing with git: no add, commit, stash, checkout. Use git rm or git mv to delete or rename a tracked file.
+- At most three attempts at anything. Then stop that step, report what you tried and the exact message, and go on where later steps do not depend on it.
+- Complain loudly where a constraint stops you, and never work around it: put it in that step's blocker, even when you found another way.
+
+Your answer has one record for each step of your task, and it is the only record of your work.`
+
+// multiStepPrompt is the task of an agent that carries the given steps in order.
+func multiStepPrompt(planPath string, steps []planpkg.Step, boundary []string, rework string, continued bool) string {
+	var b strings.Builder
+	if continued {
+		fmt.Fprintf(&b, "The gate after your last steps is green and they are committed. Here are your next steps.\n\n")
+	}
+	nums := make([]string, len(steps))
+	for i, st := range steps {
+		nums[i] = st.Number
+	}
+	fmt.Fprintf(&b, "Plan file: %s\nYour steps, in this order: %s\n\n", planPath, strings.Join(nums, ", "))
+	fmt.Fprintf(&b, "Files you may write (your boundary): %s\n", strings.Join(boundary, ", "))
+	if rework != "" {
+		fmt.Fprintf(&b, "\n%s\n", rework)
+	}
+	for _, st := range steps {
+		fmt.Fprintf(&b, "\n--- STEP %s ---\n#### Step %s: %s\n\n%s\n--- END OF STEP %s ---\n", st.Number, st.Number, st.Title, st.Body, st.Number)
+	}
+	return b.String()
+}

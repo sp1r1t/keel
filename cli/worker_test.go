@@ -144,3 +144,10 @@ func indexOf(list []string, s string) int {
 	}
 	return -1
 }
+
+func TestClaudeArgvResume(t *testing.T) {
+	argv := strings.Join(claudeArgv(WorkerSpec{Role: "worker", Prompt: "next", Resume: "abc"}, "new"), "\x00")
+	if !strings.Contains(argv, "--resume\x00abc") || strings.Contains(argv, "--session-id") {
+		t.Fatalf("a resumed agent continues its session and gets no new id: %q", argv)
+	}
+}

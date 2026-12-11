@@ -4,7 +4,7 @@ Order of importance: it runs, it works, it is good, it delivers. Publishing come
 
 ## Make it solid
 
-- Trial 1 (design/trial.md): reference $1.23 best quality, Keel $0.76 worst, one agent $0.54. Rerun at equal effort: Keel 8/10 for $1.57, reference 7/10 for $1.23. Lean agents built: Keel high $0.88 (8/10), one agent high $0.70 (7/10), reference $1.23 (6/10). Trial 2, 16 steps: reference $2.52 (6.5/10), Keel $2.16 (7/10), one agent $1.49 (8/10); one agent still cheapest. Next: find where a factory pays off (larger plans, steps one session cannot hold), and Keel's parallelism against the reference's whole-stage start.
+- Trial 1 (design/trial.md): reference $1.23 best quality, Keel $0.76 worst, one agent $0.54. Rerun at equal effort: Keel 8/10 for $1.57, reference 7/10 for $1.23. Lean agents built: Keel high $0.88 (8/10), one agent high $0.70 (7/10), reference $1.23 (6/10). Trial 2, 16 steps: reference $2.52 (6.5/10), Keel $2.16 (7/10), one agent $1.49 (8/10); one agent still cheapest. Run modes (step, group, plan) built and measured: per group $1.78 (7.5/10), one session $1.84 (8/10), per step $2.16 (7/10); every result green in five test runs. Next: decide the default mode (group is cheapest), measure a check agent at lower effort, and find where a factory pays off (larger plans, steps one session cannot hold), and Keel's parallelism against the reference's whole-stage start.
 - Factory worktree has no untracked dependencies (node_modules): seed or link them in keel run.
 - Start claude by absolute path in sandboxes, so a project's node_modules/.bin cannot shadow it.
 - Keel's planning-room instructions leak into other tools' sessions (the reference refused to start its own run).

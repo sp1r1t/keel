@@ -49,7 +49,10 @@ Options:
   --account <a>        account of the workers and the repair agent (default account)
   --check-account <a>  account of the check agent (default: --account)
   --profile <p>        broker profile of the sandboxes (default android)
-  --parallel <n>       workers at the same time (default 3)
+  --mode <m>           how much one agent carries: step (one agent per step, default), group (one
+                       agent per group, its steps in order) or plan (one session for the whole plan,
+                       continued after each group's gate). Gates, repair and the check agent are the same
+  --parallel <n>       workers at the same time (default 3; --mode step only)
   --model <m>          model of the workers; --check-model <m> for the check agent
   --effort <e>         effort of the workers; --check-effort <e> for the check agent
   --gate <command>     gate between groups (default: make workflow-serial-gate)
@@ -68,6 +71,7 @@ type runOpts struct {
 	account, checkAccount, profile string
 	model, effort, checkModel      string
 	checkEffort                    string
+	mode                           string // step, group or plan
 	parallel                       int
 	gate, finalGate                []string
 	maxUSD                         float64
@@ -90,13 +94,15 @@ type planRun struct {
 	worktree, base string
 	progress       string
 
-	mu        sync.Mutex
-	workers   *workerPool
-	totals    map[string]*Usage // by agent kind
-	cost      float64
-	decisions []string
-	records   map[string]*stepRecord
-	sent      []string // steps sent in this run, in order
+	mu          sync.Mutex
+	workers     *workerPool
+	totals      map[string]*Usage // by agent kind
+	cost        float64
+	decisions   []string
+	records     map[string]*stepRecord
+	sent        []string // steps sent in this run, in order
+	session     string   // --mode plan: the session that carries the plan
+	sessionCost float64  // what Claude reported for that session so far: a continued session reports its whole cost
 }
 
 func planRunCmd(args []string) error {
@@ -110,7 +116,7 @@ func planRunCmd(args []string) error {
 	if args[0] == "clean" {
 		return runClean(args[1:])
 	}
-	o := runOpts{profile: "android", parallel: 3, gate: []string{"make", "workflow-serial-gate"}, finalGate: []string{"make", "workflow-final-gate"}}
+	o := runOpts{profile: "android", mode: "step", parallel: 3, gate: []string{"make", "workflow-serial-gate"}, finalGate: []string{"make", "workflow-final-gate"}}
 	for i := 0; i < len(args); i++ {
 		next := func() (string, error) {
 			if i+1 >= len(args) {
@@ -136,6 +142,10 @@ func planRunCmd(args []string) error {
 			o.effort, err = next()
 		case "--check-effort":
 			o.checkEffort, err = next()
+		case "--mode":
+			if o.mode, err = next(); err == nil && o.mode != "step" && o.mode != "group" && o.mode != "plan" {
+				return errors.New("--mode is step, group or plan")
+			}
 		case "--parallel":
 			if v, err = next(); err == nil {
 				if _, e := fmt.Sscanf(v, "%d", &o.parallel); e != nil || o.parallel < 1 {
@@ -411,6 +421,22 @@ func (r *planRun) execute(ctx context.Context, complete map[string]bool) error {
 			return err
 		}
 		var todo []string
+		if r.opts.mode != "step" {
+			for _, st := range stages {
+				for _, s := range st {
+					if !complete[s] {
+						todo = append(todo, s)
+					}
+				}
+			}
+			if len(todo) > 0 {
+				r.logf("group %s: one agent for %d steps: %s", g.Name, len(todo), strings.Join(todo, ", "))
+				if err := r.runUnit(ctx, g.Name, todo); err != nil {
+					return err
+				}
+			}
+			stages = nil
+		}
 		for _, st := range stages {
 			var stage []string
 			for _, s := range st {
@@ -511,6 +537,149 @@ func (r *planRun) runStage(ctx context.Context, group string, stage, groupSoFar 
 		}
 	}
 	return nil
+}
+
+func finished(rec *stepRecord) bool {
+	return rec != nil && rec.answer != nil && (rec.answer.Status == "done" || rec.answer.Status == "doneWithDeviation")
+}
+
+// runUnit gives the steps of a group to one agent (--mode group or plan), then the steps it did not
+// finish to one agent once more.
+func (r *planRun) runUnit(ctx context.Context, group string, steps []string) error {
+	r.runSteps(ctx, group, steps, "")
+	var again, said []string
+	for _, s := range steps {
+		if !finished(r.records[s]) {
+			again = append(again, s)
+			said = append(said, "step "+s+": "+r.records[s].report)
+		}
+	}
+	if len(again) > 0 && ctx.Err() == nil {
+		r.logf("group %s: sending %s again once", group, strings.Join(again, ", "))
+		r.runSteps(ctx, group, again, "Your previous attempt did not finish these steps:\n"+strings.Join(said, "\n"))
+	}
+	for _, s := range steps {
+		if !finished(r.records[s]) {
+			return fmt.Errorf("step %s did not finish: %s", s, r.records[s].report)
+		}
+	}
+	return nil
+}
+
+// runSteps runs one agent that carries several steps in order. In --mode plan it continues the
+// run's session, so the agent keeps what it read and did in earlier groups.
+func (r *planRun) runSteps(ctx context.Context, group string, nums []string, rework string) {
+	r.mu.Lock()
+	for _, n := range nums {
+		known := false
+		for _, s := range r.sent {
+			known = known || s == n
+		}
+		if !known {
+			r.sent = append(r.sent, n)
+		}
+	}
+	resume := ""
+	if r.opts.mode == "plan" {
+		resume = r.session
+	}
+	r.mu.Unlock()
+	finishAll := func(status, msg string) {
+		for _, n := range nums {
+			appendProgress(r.progress, ProgressLine{Run: r.id, Kind: "step", Group: group, Step: n, Status: status, Error: msg})
+			r.mu.Lock()
+			r.records[n] = &stepRecord{report: msg}
+			r.mu.Unlock()
+		}
+	}
+	if r.overBudget() {
+		finishAll("notDone", "not started: the run's --max-usd was reached")
+		r.logf("steps %s: not started, --max-usd reached", strings.Join(nums, ", "))
+		return
+	}
+	p, err := r.pool()
+	if err != nil {
+		finishAll("notDone", err.Error())
+		return
+	}
+	var steps []planpkg.Step
+	var boundary []string
+	seen := map[string]bool{}
+	for _, n := range nums {
+		steps = append(steps, r.steps[n])
+		for _, f := range r.files[n] {
+			if !seen[f] {
+				seen[f] = true
+				boundary = append(boundary, f)
+			}
+		}
+	}
+	r.logf("steps %s: one agent started", strings.Join(nums, ", "))
+	res, err := p.Run(ctx, WorkerSpec{Role: roleWorker, Account: r.opts.account, Schema: stepsAnswerSchema, System: multiStepSystemPrompt,
+		Prompt: multiStepPrompt(r.agentPlanPath(".md"), steps, boundary, rework, resume != ""), AllowedFiles: boundary,
+		Model: r.opts.model, Effort: r.opts.effort, Resume: resume, Timeout: time.Duration(len(nums)) * 20 * time.Minute})
+	if res != nil && r.opts.mode == "plan" {
+		r.mu.Lock()
+		if resume != "" && res.SessionID == resume {
+			whole := res.CostUSD
+			res.CostUSD -= r.sessionCost // Claude counts a continued session's cost from its start
+			r.sessionCost = whole
+		} else if res.SessionID != "" {
+			r.session, r.sessionCost = res.SessionID, res.CostUSD
+		}
+		r.mu.Unlock()
+	}
+	r.account("worker", res)
+	var answers []json.RawMessage
+	if err == nil {
+		var all struct {
+			Steps []json.RawMessage `json:"steps"`
+		}
+		err = json.Unmarshal(res.Answer, &all)
+		answers = all.Steps
+	}
+	if err != nil {
+		finishAll("notDone", err.Error())
+		r.logf("steps %s: failed: %v", strings.Join(nums, ", "), err)
+		return
+	}
+	byStep := map[string]json.RawMessage{}
+	for _, a := range answers {
+		var head struct {
+			Step string `json:"step"`
+		}
+		if json.Unmarshal(a, &head) == nil {
+			byStep[strings.TrimPrefix(head.Step, "Step ")] = a
+		}
+	}
+	for i, n := range nums {
+		line := ProgressLine{Run: r.id, Kind: "step", Group: group, Step: n}
+		if i == 0 && res != nil { // the agent's usage is counted once, on its first step
+			u := res.Usage
+			line.Session, line.Usage, line.CostUSD, line.Turns, line.Denials = res.SessionID, &u, res.CostUSD, res.Turns, res.Denials
+		}
+		rec := &stepRecord{}
+		answer, perr := ParseWorkerAnswer(byStep[n])
+		if byStep[n] == nil {
+			perr = errors.New("the agent gave no record for this step")
+		}
+		if perr != nil {
+			line.Status, line.Error, rec.report = "notDone", perr.Error(), perr.Error()
+		} else {
+			line.Status, line.Answer, rec.answer = answer.Status, byStep[n], answer
+			rec.report = answer.Status + ": " + answer.Summary
+			for _, x := range []struct{ k, v string }{{"deviation", answer.Deviation}, {"blocker", answer.Blocker}, {"carry-forward defect", answer.CarryForwardDefect}} {
+				if x.v != "" && strings.ToLower(x.v) != "none" {
+					rec.report += " | " + x.k + ": " + x.v
+				}
+			}
+		}
+		appendProgress(r.progress, line)
+		r.mu.Lock()
+		r.records[n] = rec
+		r.mu.Unlock()
+	}
+	r.logf("steps %s: agent answered (%d turns, %d refused tool calls, $%.2f)", strings.Join(nums, ", "), res.Turns, res.Denials, res.CostUSD)
 }
 
 func (r *planRun) runStep(ctx context.Context, group, num string, siblings []string, rework string) {

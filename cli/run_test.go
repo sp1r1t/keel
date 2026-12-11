@@ -1,6 +1,7 @@
 package main
 
 import (
+	"encoding/json"
 	"os"
 	"path/filepath"
 	"strings"
@@ -115,5 +116,25 @@ func TestSwitchWorktree(t *testing.T) {
 func TestWorkDirIsStable(t *testing.T) {
 	if workDir("/p/demo") != "/p/demo-keel-runs/demo" {
 		t.Fatal(workDir("/p/demo"))
+	}
+}
+
+func TestMultiStepPrompt(t *testing.T) {
+	steps := []planpkg.Step{{Number: "1.1", Title: "Add a", Body: "body a"}, {Number: "1.2", Title: "Add b", Body: "body b"}}
+	p := multiStepPrompt("plan.md", steps, []string{"a.js", "b.js"}, "", false)
+	for _, want := range []string{"Your steps, in this order: 1.1, 1.2", "a.js, b.js", "body a", "--- STEP 1.2 ---"} {
+		if !strings.Contains(p, want) {
+			t.Errorf("prompt lacks %q:\n%s", want, p)
+		}
+	}
+	if strings.Contains(p, "gate after your last steps") {
+		t.Error("a new session is not told it continues")
+	}
+	if !strings.Contains(multiStepPrompt("plan.md", steps, nil, "", true), "gate after your last steps is green") {
+		t.Error("a continued session is not told the gate was green")
+	}
+	var v map[string]any
+	if err := json.Unmarshal([]byte(stepsAnswerSchema), &v); err != nil {
+		t.Fatalf("stepsAnswerSchema is not JSON: %v", err)
 	}
 }

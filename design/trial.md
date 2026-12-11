@@ -251,3 +251,41 @@ Evidence page with all charts (setup, plan, per-agent context growth, quality-ch
 `~/projects/keel-bench-results/site/index.html`, built by `build_page.py` from `t2-data.json`
 (`extract.py` reads the transcripts). Branches: `trial/ref` (t2-ref),
 `keel/cancellation-policy` (t2-keel), `trial/solo` (t2-solo).
+
+### Trial 2, second part: Keel's run modes, and five test runs per result
+
+`keel run --mode` decides when a fresh agent session starts: `step` (one per step, as before),
+`group` (one per group, its steps in order) or `plan` (one session for the plan, continued with
+`--resume` after each group's gate). Gates, repair, file boundary, quality checks and the check agent
+are the same in every mode. Same plan, same commit, workers `high`, check `xhigh`.
+
+- **Keel, per group:** $1.78, 655 s. Three workers ($0.60 for 9 steps, $0.20 for 3, $0.22 for 4)
+  and the check agent ($0.77). Workers start at 12,000 to 14,000 tokens and end at 33,000 to
+  77,000. 16 of 19 claims held. 17 quality-check blocks.
+- **Keel, one session:** $1.84, 657 s. The session cost $1.14 over three groups and grew from
+  14,000 to 128,000 tokens; the check agent $0.68. 16 of 20 claims held. 23 blocks.
+
+Every result was then tested five times (hidden acceptance tests and the final gate). All 25
+hidden-test runs and all 25 gate runs were green; with the first scoring, Keel per step stands at
+9 of 10 gate runs green. Flakiness did not distort the comparison.
+
+A fifth blind reviewer scored all five results on one scale (labels in `blind5-key.txt`): Keel one
+session 8, one agent 8, Keel per group 7.5, reference 7.5, Keel per step 7. The source code was
+almost the same in all five; the differences are in the tests (whether they allow for the shared
+test app, how fully they pin edge cases) and in formatting slips.
+
+Reading:
+- Fewer, longer agents make Keel cheaper: $2.16 per step, $1.78 per group, $1.84 one session. The
+  resumed session re-reads its growing context, so it does not beat one agent per group.
+- Keel's workers now cost less than the one agent ($1.02 per group against $1.49), because they
+  run lean with the 5-minute cache, while the one agent ran with Claude Code's full prompt and the
+  1-hour cache. The check agent ($0.68 to $0.77) is what makes Keel's total higher; the one agent
+  has no independent check and no enforced gates.
+- At equal quality, Keel per group costs 29% less than the reference.
+
+Found while measuring: Claude reports `total_cost_usd` of a resumed session from the session's
+start, so `--mode plan` counted earlier groups again ($0.80 and $1.15 reported against $0.22 and
+$0.35). Fixed: a continued session's cost is now what it added. The token counts were right.
+
+Evidence page: `~/projects/keel-bench-results/site/index.html` (now five arms). Branches
+`keel/cancellation-policy` in t2-group and t2-plan.

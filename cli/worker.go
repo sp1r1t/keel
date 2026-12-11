@@ -34,6 +34,7 @@ type WorkerSpec struct {
 	Effort          string
 	MaxUSD          float64       // second cap next to Keel's token budget; 0: none
 	Timeout         time.Duration // 0: 30 minutes
+	Resume          string        // session to continue (keel run --mode plan); empty: a new session
 }
 
 // Usage counts the tokens of one run, as Claude reports them.
@@ -122,7 +123,12 @@ func claudeArgv(spec WorkerSpec, sessionID string) []string {
 	}
 	// The prompt comes first: some flags take several values and would swallow a prompt after them.
 	argv := []string{"claude", "-p", spec.Prompt, "--output-format", "json", "--json-schema", compactJSON(schema),
-		"--session-id", sessionID, "--permission-mode", "acceptEdits"}
+		"--permission-mode", "acceptEdits"}
+	if spec.Resume != "" {
+		argv = append(argv, "--resume", spec.Resume)
+	} else {
+		argv = append(argv, "--session-id", sessionID)
+	}
 	tools := spec.Tools
 	if len(tools) == 0 {
 		tools = roleTools[spec.Role]
@@ -331,6 +337,9 @@ func (p *workerPool) Run(ctx context.Context, spec WorkerSpec) (*WorkerResult, e
 		argv = append(argv, "--env", e)
 	}
 	sid := newUUID()
+	if spec.Resume != "" {
+		sid = spec.Resume
+	}
 	argv = append(argv, "--")
 	argv = append(argv, asAccount(login.name, claudeArgv(spec, sid))...)
 	cmd := exec.CommandContext(ctx, bin, argv...)

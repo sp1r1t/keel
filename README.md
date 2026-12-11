@@ -53,3 +53,7 @@ Install `openshell-bin` from the AUR, then put the container driver from the mat
     openshell gateway add https://127.0.0.1:17670 --local --name openshell
 
 Debian, Ubuntu and Fedora: use the official OpenShell installer.
+
+## License
+
+Copyright 2026 Julian Konrath. Licensed under the [Apache License, Version 2.0](LICENSE).

@@ -57,6 +57,7 @@ Options:
   --effort <e>         effort of the workers; --check-effort <e> for the check agent
   --gate <command>     gate between groups (default: make workflow-serial-gate)
   --final-gate <cmd>   gate after the last group (default: make workflow-final-gate)
+  --no-check           no check agent at the end (it only writes a report for you)
   --max-usd <n>        stop starting agents once this much was spent, at list price (default: no limit)
   --clean              afterwards delete the factory worktree and the factory floor (default: keep both)
 
@@ -76,6 +77,7 @@ type runOpts struct {
 	gate, finalGate                []string
 	maxUSD                         float64
 	clean                          bool
+	noCheck                        bool // no check agent at the end
 }
 
 type stepRecord struct {
@@ -168,6 +170,8 @@ func planRunCmd(args []string) error {
 			}
 		case "--clean":
 			o.clean = true
+		case "--no-check":
+			o.noCheck = true
 		default:
 			if strings.HasPrefix(args[i], "-") {
 				return fmt.Errorf("unknown option %s (see keel run --help)", args[i])
@@ -474,6 +478,10 @@ func (r *planRun) execute(ctx context.Context, complete map[string]bool) error {
 		return err
 	}
 	r.commit("group " + lastGroup)
+	if r.opts.noCheck {
+		r.logf("no check agent (--no-check)")
+		return nil
+	}
 	return r.runCheck(ctx)
 }
 

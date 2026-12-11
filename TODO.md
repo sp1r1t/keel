@@ -4,7 +4,7 @@ Order of importance: it runs, it works, it is good, it delivers. Publishing come
 
 ## Make it solid
 
-- Trial 1 (design/trial.md): reference $1.23 best quality, Keel $0.76 worst, one agent $0.54. Next: rerun Keel at the reference's effort (workers high, check xhigh) to separate effort from orchestration.
+- Trial 1 (design/trial.md): reference $1.23 best quality, Keel $0.76 worst, one agent $0.54. Rerun at equal effort: Keel 8/10 for $1.57, reference 7/10 for $1.23. Next: cut Keel's per-agent cost (lean system prompt and tool list for workers, 5-minute cache lifetime) and measure again.
 - Factory worktree has no untracked dependencies (node_modules): seed or link them in keel run.
 - Start claude by absolute path in sandboxes, so a project's node_modules/.bin cannot shadow it.
 - Keel's planning-room instructions leak into other tools' sessions (the reference refused to start its own run).

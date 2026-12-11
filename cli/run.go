@@ -51,7 +51,7 @@ Options:
   --profile <p>        broker profile of the sandboxes (default android)
   --parallel <n>       workers at the same time (default 3)
   --model <m>          model of the workers; --check-model <m> for the check agent
-  --effort <e>         effort of the workers
+  --effort <e>         effort of the workers; --check-effort <e> for the check agent
   --gate <command>     gate between groups (default: make workflow-serial-gate)
   --final-gate <cmd>   gate after the last group (default: make workflow-final-gate)
   --max-usd <n>        stop starting agents once this much was spent, at list price (default: no limit)
@@ -67,6 +67,7 @@ type runOpts struct {
 	planPath                       string
 	account, checkAccount, profile string
 	model, effort, checkModel      string
+	checkEffort                    string
 	parallel                       int
 	gate, finalGate                []string
 	maxUSD                         float64
@@ -133,6 +134,8 @@ func planRunCmd(args []string) error {
 			o.checkModel, err = next()
 		case "--effort":
 			o.effort, err = next()
+		case "--check-effort":
+			o.checkEffort, err = next()
 		case "--parallel":
 			if v, err = next(); err == nil {
 				if _, e := fmt.Sscanf(v, "%d", &o.parallel); e != nil || o.parallel < 1 {
@@ -691,7 +694,11 @@ func (r *planRun) runCheck(ctx context.Context) error {
 	if model == "" {
 		model = r.opts.model
 	}
-	res, err := p.Run(ctx, WorkerSpec{Role: roleCheck, Account: r.opts.checkAccount, Schema: checkAnswerSchema, Model: model, Effort: r.opts.effort,
+	effort := r.opts.checkEffort
+	if effort == "" {
+		effort = r.opts.effort
+	}
+	res, err := p.Run(ctx, WorkerSpec{Role: roleCheck, Account: r.opts.checkAccount, Schema: checkAnswerSchema, Model: model, Effort: effort,
 		DisallowedTools: []string{"Edit", "MultiEdit", "Write", "NotebookEdit"},
 		Prompt:          checkPrompt(r.agentPlanPath(".md"), r.base, r.sent, r.files, reports)})
 	r.account("check", res)

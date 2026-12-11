@@ -120,7 +120,7 @@ shows which steps are complete and how the last run ended.
 
 - `--account <a>`, `--check-account <a>`, `--profile <p>` (broker profile of the sandboxes, default `android`).
 - `--parallel <n>`: workers at the same time, default 3.
-- `--model <m>`, `--check-model <m>`, `--effort <e>`.
+- `--model <m>`, `--check-model <m>`, `--effort <e>`, `--check-effort <e>`.
 - `--gate <command>`, `--final-gate <command>`.
 - `--max-usd <n>`: stop starting agents once this much was spent, at list price. A subscription is not charged that; it is a measure of size.
 - `--clean`: afterwards delete the factory worktree and the factory floor. The default is to keep both.

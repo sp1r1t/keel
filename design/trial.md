@@ -140,6 +140,30 @@ Reading:
   instructions made it refuse to start the run). Keel 0. One agent 0 (one failed start for a set-up
   reason, see below).
 
+### Rerun: Keel at the reference's effort
+
+`keel run --effort high --check-effort xhigh` (the new `--check-effort`), same plan and commit:
+$1.57 (workers $1.03, check $0.54), 270 s; hidden tests 8 of 8, final gate green.
+
+A second blind reviewer scored all four diffs on one scale (new labels):
+
+- Keel, high effort: 8/10, first. The most precise tests (transaction order, both sides of the
+  arrival instant), the best UI behaviour on failure.
+- Reference: 7/10 (8 in the first review).
+- Keel, default effort: 6/10 (6 in the first review).
+- One agent: 5/10 (7 in the first review); it starts its own app in a test, against the project's
+  rules.
+
+Reading:
+- At equal effort Keel's result is at least as good as the reference's. Effort, not orchestration,
+  explained the quality gap of the first run. The reviewers differ by up to two points on the same
+  diff, so "at least as good", not "better".
+- At equal effort Keel cost 28% more than the reference ($1.57 against $1.23). Two causes in the
+  numbers: every Keel agent is a full `claude -p` session with Claude Code's whole system prompt,
+  all tools and Keel's shared instructions, where the reference's subagents are lean; and Keel's
+  sessions write the prompt cache with the 1-hour lifetime ($4 per million) where the reference's
+  subagents use 5 minutes ($2.50). At the 5-minute price Keel's run would have cost about $1.23.
+
 Deviations and set-up findings:
 - The reference ran in a Keel planning room, not its container (the container needs a browser
   login). Keel's sandbox instructions leaked in: it ran `keel-plan check` and first refused to

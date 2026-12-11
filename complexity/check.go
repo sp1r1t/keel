@@ -2,6 +2,7 @@ package complexity
 
 import (
 	"bytes"
+	"errors"
 	"fmt"
 	"os"
 	"os/exec"
@@ -27,6 +28,9 @@ func Check(root, rel string, limits Limits, all bool) ([]Finding, error) {
 	}
 	dir := filepath.Dir(path)
 	now, err := measure(p, path, dir)
+	if errors.Is(err, ErrUnavailable) {
+		return nil, err
+	}
 	if err != nil {
 		return nil, fmt.Errorf("%s does not parse, so its complexity was not measured: %v", rel, err)
 	}

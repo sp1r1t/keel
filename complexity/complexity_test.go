@@ -1,6 +1,8 @@
 package complexity
 
 import (
+	"bytes"
+	"errors"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -251,5 +253,27 @@ func TestMainExitCodes(t *testing.T) {
 	out.Reset()
 	if code := Main(dir, []string{"--cyclomatic", "10", "c.c"}, &out, ""); code != ExitUnavailable {
 		t.Fatal(code, out.String())
+	}
+}
+
+// A lizard that is installed but cannot start, as in a sandbox that may not read its files, is a
+// missing tool: the check is unchecked, never a file that does not parse.
+func TestLizardThatCannotStartIsUnavailable(t *testing.T) {
+	dir := repo(t, nil, map[string]string{"a.c": "int f(void) { return 0; }\n"})
+	bin := t.TempDir()
+	if err := os.WriteFile(filepath.Join(bin, "lizard"), []byte("#!/bin/sh\necho 'Permission denied' >&2\nexit 126\n"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	t.Setenv("PATH", bin+":/usr/bin:/bin")
+	if err := (lizard{}).Available(); err == nil || !strings.Contains(err.Error(), "does not run") {
+		t.Fatal(err)
+	}
+	_, err := Check(dir, "a.c", Limits{Cyclomatic: 10, Lines: 60}, false)
+	if !errors.Is(err, ErrUnavailable) || strings.Contains(err.Error(), "does not parse") {
+		t.Fatal(err)
+	}
+	var out bytes.Buffer
+	if code := runCheck(dir, []string{"a.c"}, Limits{Cyclomatic: 10, Lines: 60}, false, &out); code != ExitUnavailable {
+		t.Fatalf("exit %d: %s", code, out.String())
 	}
 }

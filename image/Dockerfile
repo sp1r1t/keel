@@ -43,12 +43,12 @@ ENV PATH=/usr/local/go/bin:$PATH
 
 # The code health check (host complexity, see design/quality-checks.md): lizard, pinned, measures
 # lines, parameters, nesting and cyclomatic complexity in about twenty languages; Go is measured
-# inside host. 2.3 MB: no venv, and without pygments, which only its Erlang, OCaml and F# need.
+# inside host. Under /usr/local/lib, which the sandbox may read (it may not read /opt). 2.3 MB: no venv, and without pygments, which only its Erlang, OCaml and F# need.
 ARG LIZARD_VERSION=1.26.1
 ARG PATHSPEC_VERSION=1.1.1
-RUN pip3 install --no-deps --no-cache-dir --break-system-packages --target /opt/lizard \
+RUN pip3 install --no-deps --no-cache-dir --break-system-packages --target /usr/local/lib/lizard \
 		"lizard==${LIZARD_VERSION}" "pathspec==${PATHSPEC_VERSION}" \
-	&& printf '#!/bin/sh\nexec python3 -I -c "import sys; sys.path.insert(0, \\"/opt/lizard\\"); sys.argv[0] = \\"lizard\\"; import lizard; sys.exit(lizard.main())" "$@"\n' > /usr/local/bin/lizard \
+	&& printf '#!/bin/sh\nexec python3 -I -c "import sys; sys.path.insert(0, \\"/usr/local/lib/lizard\\"); sys.argv[0] = \\"lizard\\"; import lizard; sys.exit(lizard.main())" "$@"\n' > /usr/local/bin/lizard \
 	&& chmod 0755 /usr/local/bin/lizard
 
 ARG AGENT_UID=1000

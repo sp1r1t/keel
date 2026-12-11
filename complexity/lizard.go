@@ -26,9 +26,18 @@ func (lizard) Name() string            { return "lizard" }
 func (lizard) Handles(ext string) bool { return lizardExts[ext] }
 func (lizard) Provides() []Metric      { return []Metric{Cyclomatic, Lines, Params, Nesting} }
 
+// Available runs lizard once, so a command that is installed but cannot start here (a sandbox
+// that may not read its files, a broken interpreter) counts as missing, not as a file that does not
+// parse.
 func (lizard) Available() error {
 	if _, err := exec.LookPath("lizard"); err != nil {
 		return errors.New("the lizard command is not installed")
+	}
+	var errb bytes.Buffer
+	cmd := exec.Command("lizard", "--version")
+	cmd.Stderr = &errb
+	if err := cmd.Run(); err != nil {
+		return fmt.Errorf("the lizard command does not run: %v: %s", err, strings.TrimSpace(errb.String()))
 	}
 	return nil
 }
@@ -38,9 +47,10 @@ func (lizard) Measure(path, _ string) ([]Function, error) {
 	cmd := exec.Command("lizard", "-Emodified", "-Ens", "--csv", path)
 	cmd.Stdout, cmd.Stderr = &out, &errb
 	if err := cmd.Run(); err != nil {
-		// lizard exits 1 when it warns; only a missing result is a failure
+		// lizard exits 1 when it warns; only a missing result is a failure. lizard reads every
+		// file it is given, valid or not, so no result means lizard itself did not run.
 		if out.Len() == 0 {
-			return nil, fmt.Errorf("lizard: %v: %s", err, strings.TrimSpace(errb.String()))
+			return nil, fmt.Errorf("%w: lizard does not run: %v: %s", ErrUnavailable, err, strings.TrimSpace(errb.String()))
 		}
 	}
 	return parseLizard(out.Bytes())

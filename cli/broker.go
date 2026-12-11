@@ -883,7 +883,11 @@ func handleHook(w http.ResponseWriter, req *http.Request) {
 		logRequest(name, []string{"hook", in.HookEventName, in.ToolName}, "denied")
 	} else if c, err := loadBrokerConfig(); err == nil && !c.NoRegulator {
 		// The budget allowed the call: the regulator advises on shell commands.
-		ctx := Context{Role: validRole(req.Header.Get("X-Keel-Role"))}
+		role := validRole(req.Header.Get("X-Keel-Role"))
+		ctx := Context{Role: role}
+		if role == roleObserve {
+			ctx.Role = "" // judged as a main session would be
+		}
 		if g, err := loadGlobalRules(); err != nil {
 			logRequest(name, []string{"hook", "regulator"}, "global rules ignored: "+err.Error())
 		} else {
@@ -898,7 +902,9 @@ func handleHook(w http.ResponseWriter, req *http.Request) {
 				ctx.Project = pr
 			}
 		}
-		if r := regulatorHook(in, ctx); r != "" {
+		if r := regulatorHook(in, ctx); r != "" && role == roleObserve {
+			recordObserved(name, in, r)
+		} else if r != "" {
 			out.WriteString(r)
 			var d struct {
 				H struct {
@@ -912,6 +918,36 @@ func handleHook(w http.ResponseWriter, req *http.Request) {
 	}
 	w.Header().Set("Content-Type", "application/json")
 	io.WriteString(w, out.String())
+}
+
+// recordObserved appends what the regulator would have told an observed agent to
+// ~/.local/share/keel/observe/<sandbox>.jsonl. The agent is told nothing.
+func recordObserved(name string, in HookInput, answer string) {
+	var d struct {
+		H struct {
+			D string `json:"permissionDecision"`
+			R string `json:"permissionDecisionReason"`
+		} `json:"hookSpecificOutput"`
+	}
+	if json.Unmarshal([]byte(answer), &d) != nil {
+		return
+	}
+	var ti struct {
+		Command string `json:"command"`
+	}
+	json.Unmarshal(in.ToolInput, &ti)
+	dir := filepath.Join(keelDataDir(), "observe")
+	if os.MkdirAll(dir, 0o700) != nil {
+		return
+	}
+	line, _ := json.Marshal(map[string]string{"ts": time.Now().Format(time.RFC3339), "decision": d.H.D,
+		"reason": d.H.R, "command": ti.Command, "cwd": in.Cwd})
+	f, err := os.OpenFile(filepath.Join(dir, name+".jsonl"), os.O_APPEND|os.O_CREATE|os.O_WRONLY, 0o600)
+	if err != nil {
+		return
+	}
+	defer f.Close()
+	f.Write(append(line, '\n'))
 }
 
 func handleRun(w http.ResponseWriter, req *http.Request) {

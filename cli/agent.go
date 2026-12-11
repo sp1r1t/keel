@@ -400,7 +400,12 @@ func agentClaude(args []string) error {
 		prog.Log("%s", n)
 	}
 	agentLog(project, acct, args, claudeArgs)
-	bin, argv, err := execArgv(sb, project, login, nil, append([]string{"claude"}, claudeArgs...))
+	var env []string
+	if observeMode() {
+		env = []string{"KEEL_ROLE=" + roleObserve, "KEEL_CHECKS_SHARED=/etc/claude-code/checks.json"}
+		prog.Log("observe mode: Keel records what its regulator would say and does not steer the agent")
+	}
+	bin, argv, err := execArgv(sb, project, login, env, append([]string{"claude"}, claudeArgs...))
 	if err != nil {
 		return err
 	}

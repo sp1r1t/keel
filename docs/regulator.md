@@ -110,6 +110,16 @@ Role rules are denies, so a project's allow rule cannot override them. `keel reg
 
 A worker can also have a file boundary: `KEEL_ALLOWED_FILES` lists the files it may write, one per line or comma separated, relative to `KEEL_BOUNDARY_ROOT` (default: its working folder). Edit, MultiEdit and Write on any other file are refused with advice to report the problem instead. The boundary stops the agent's file tools only; a shell command can still write a file, so the mounts remain the hard limit.
 
+## Observing an agent without steering it
+
+To measure how an agent works without Keel, start it with `KEEL_OBSERVE=1 keel agent claude ...` in a folder whose sandbox does not exist yet. The sandbox keeps every boundary (mounts, network policy, budget), but Keel stops steering the agent:
+
+- the sandbox's agent home has Keel's hooks but neither Keel's instructions (`CLAUDE.md`) nor the shared quality checks; leave out the project's `.keel/checks.json` too;
+- the session runs with the role `observe`: the regulator decides every shell command as it would for a main session, writes the decision to `~/.local/share/keel/observe/<sandbox>.jsonl`, and tells the agent nothing. Claude's own permission mode then decides, so such a run usually uses `--permission-mode bypassPermissions`;
+- attempts to reach the network are in the sandbox's log (`openshell logs <sandbox>`, lines with `DENIED`).
+
+The sandbox keeps its observed agent home: run `keel start --recreate` in the folder before using it normally.
+
 ## Not done yet
 
 Wait-loop detection, a catch-all deny for roles, Codex and Cursor. The design is in `design/regulator.md` in the repository.

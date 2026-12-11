@@ -1,6 +1,11 @@
 package main
 
-import "testing"
+import (
+	"os"
+	"path/filepath"
+	"strings"
+	"testing"
+)
 
 func TestRoleRules(t *testing.T) {
 	cases := []struct {
@@ -54,5 +59,22 @@ func TestRoleDenyBeatsProjectAllow(t *testing.T) {
 func TestKeelPlanIsRoutine(t *testing.T) {
 	if got := Regulate("keel-plan check plans/x.md", Context{}).Decision; got != DecAllow {
 		t.Fatalf("keel-plan: %v", got)
+	}
+}
+
+func TestObserveRecordsAndAnswersNothing(t *testing.T) {
+	t.Setenv("HOME", t.TempDir())
+	if validRole("observe") != roleObserve {
+		t.Fatal("observe is not a known role")
+	}
+	in := HookInput{HookEventName: "PreToolUse", ToolName: "Bash", ToolInput: []byte(`{"command":"sudo ls"}`), Cwd: "/w"}
+	r := regulatorHook(in, Context{})
+	if r == "" {
+		t.Fatal("the regulator has nothing to say about sudo")
+	}
+	recordObserved("k-test", in, r)
+	b, err := os.ReadFile(filepath.Join(keelDataDir(), "observe", "k-test.jsonl"))
+	if err != nil || !strings.Contains(string(b), `"command":"sudo ls"`) || !strings.Contains(string(b), `"decision":"deny"`) {
+		t.Fatalf("not recorded: %s %v", b, err)
 	}
 }

@@ -146,6 +146,20 @@ the check that would catch it, alone in a fenced code block:
     keel checks add <id> --files "<globs>" --fail-on-output --project <your project folder> -- <command> {file}
 `
 
+// observeMode is set by KEEL_OBSERVE=1: keel agent runs a measured agent that Keel does not
+// steer. The sandbox keeps every boundary; see observeHome and recordObserved.
+func observeMode() bool { return os.Getenv("KEEL_OBSERVE") == "1" }
+
+// observeHome is the shared agent home of an observed sandbox: the managed settings with Keel's
+// hooks, and no CLAUDE.md and no shared checks.
+func observeHome() (string, error) {
+	dir := filepath.Join(homesRoot(), "shared-observe")
+	if err := os.MkdirAll(dir, 0o755); err != nil {
+		return "", err
+	}
+	return dir, os.WriteFile(filepath.Join(dir, "managed-settings.json"), managedSettings(), 0o644)
+}
+
 func keelDataDir() string { return filepath.Join(home(), ".local", "share", "keel") }
 func homesRoot() string   { return filepath.Join(keelDataDir(), "homes", "claude") }
 func sharedHome() string  { return filepath.Join(homesRoot(), "shared") }
@@ -375,7 +389,16 @@ func describeSandbox(project, profile string) (*sandboxSpec, error) {
 	if _, err := os.Stat(filepath.Join(sharedHome(), "managed-settings.json")); err != nil {
 		return nil, errors.New("no agent home yet: run keel init first")
 	}
-	s.mounts = append(s.mounts, mountSpec{Source: sharedHome(), Target: "/etc/claude-code", RO: true})
+	shared := sharedHome()
+	if observeMode() {
+		// An observed agent gets Keel's hooks (budget, recording) but not Keel's instructions
+		// or shared quality checks: nothing from Keel steers its work.
+		var err error
+		if shared, err = observeHome(); err != nil {
+			return nil, err
+		}
+	}
+	s.mounts = append(s.mounts, mountSpec{Source: shared, Target: "/etc/claude-code", RO: true})
 	// Codex's system settings (/etc/codex): its budget hook, which the agent cannot change.
 	if info, err := os.Stat(codexReleasesDir()); err == nil && info.IsDir() {
 		if dir, err := codexEtc(); err == nil {

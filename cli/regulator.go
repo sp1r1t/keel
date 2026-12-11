@@ -388,6 +388,9 @@ const (
 	roleWorker = "worker" // carries out one plan step
 	roleGate   = "gate"   // repairs a red gate
 	roleCheck  = "check"  // reads the result and tries to refute each claim
+	// roleObserve is a measured agent that Keel must not steer (keel agent with KEEL_OBSERVE=1):
+	// the regulator records what it would say, and the agent hears none of it.
+	roleObserve = "observe"
 )
 
 func isRole(ctx Context, roles ...string) bool {
@@ -401,7 +404,7 @@ func isRole(ctx Context, roles ...string) bool {
 
 // validRole returns role when it is a known one, else "" (the main session).
 func validRole(role string) string {
-	for _, r := range []string{roleWorker, roleGate, roleCheck} {
+	for _, r := range []string{roleWorker, roleGate, roleCheck, roleObserve} {
 		if role == r {
 			return r
 		}

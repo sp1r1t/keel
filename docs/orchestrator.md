@@ -83,6 +83,7 @@ The factory floor and the worktree belong to the project and stay between plans.
 
 - **Gate goals** in the makefile: `workflow-serial-gate` (fast: lint and the tests related to the changed files) and `workflow-final-gate` (everything). Other commands: `--gate "<command>"` and `--final-gate "<command>"`. A missing goal stops the run before it starts.
 - **Regulator rules** for the commands the workers run to verify their steps, for example `keel regulate add allow "go test *" --project <folder>`. A worker has nobody to ask, so a command no rule allows is refused (see [regulator](regulator.md)); the report counts the refused calls. `/plan-execution` lists the commands that are not allowed yet.
+- **Environment variables** the project's tools need, in `.keel/env`, one `KEY=VALUE` per line. A container image sets these in its Dockerfile; a Keel sandbox does not know the project, so the project names them. For example, jest on ES modules needs `NODE_OPTIONS=--experimental-vm-modules`. `keel start`, the workers and the gates all get them.
 - **A toolchain in the sandbox.** The image has Go, Node and Python. The sandbox has no package network, so dependencies must already be on the host in the project folder.
 
 ### Roles

@@ -878,7 +878,7 @@ func execArgv(name, dir string, acct *sessionAccount, env, command []string) (st
 			os.Remove(f)
 		}
 	}
-	argv := []string{"openshell", "sandbox", "exec", "--name", name, "--workdir", dir}
+	argv := withEnv([]string{"openshell", "sandbox", "exec", "--name", name, "--workdir", dir}, projectEnv(dir))
 	if acct != nil {
 		if err := useAccount(name, acct); err != nil {
 			return "", nil, err

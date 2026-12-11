@@ -289,7 +289,7 @@ func (r *planRun) prepareWorktree() error {
 	r.base, _ = gitIn(r.worktree, "rev-parse", "HEAD")
 	// The project's rules are not part of the branch: give the worktree the repository's own.
 	os.MkdirAll(filepath.Join(r.worktree, ".keel"), 0o755)
-	for _, f := range []string{"regulator.json", "checks.json"} {
+	for _, f := range []string{"regulator.json", "checks.json", "env"} {
 		if b, err := os.ReadFile(filepath.Join(r.repo, ".keel", f)); err == nil {
 			os.WriteFile(filepath.Join(r.worktree, ".keel", f), b, 0o644)
 		}

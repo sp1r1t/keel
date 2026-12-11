@@ -305,7 +305,8 @@ func (p *workerPool) Run(ctx context.Context, spec WorkerSpec) (*WorkerResult, e
 	if err != nil {
 		return nil, err
 	}
-	argv := []string{"sandbox", "exec", "--name", p.name, "--workdir", p.dir, "--env", "KEEL_ACCOUNT=" + login.name}
+	argv := withEnv([]string{"sandbox", "exec", "--name", p.name, "--workdir", p.dir}, projectEnv(p.dir))
+	argv = append(argv, "--env", "KEEL_ACCOUNT="+login.name)
 	for _, e := range agentEnv(spec, p.dir) {
 		argv = append(argv, "--env", e)
 	}
@@ -352,7 +353,8 @@ func (p *workerPool) Exec(ctx context.Context, command []string, timeout time.Du
 	if err != nil {
 		return 0, "", err
 	}
-	argv := append([]string{"sandbox", "exec", "--name", p.name, "--workdir", p.dir, "--"}, command...)
+	argv := withEnv([]string{"sandbox", "exec", "--name", p.name, "--workdir", p.dir}, projectEnv(p.dir))
+	argv = append(append(argv, "--"), command...)
 	cmd := exec.CommandContext(ctx, bin, argv...)
 	var out bytes.Buffer
 	cmd.Stdout, cmd.Stderr = &out, &out

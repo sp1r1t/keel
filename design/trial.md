@@ -1,0 +1,155 @@
+# Trial: reference factory, Keel and one agent on the same plan
+
+Status: run once, 2026-12-11. Results below.
+
+## Question
+
+For one realistic feature, what do three ways of building it cost, and how good is the result?
+
+- **Reference:** Gojko Adzic's software factory, run as its README says: its own container,
+  `/execute`, the Claude Code `Workflow` tool, worker, gate and check agents.
+- **Keel:** `keel run` on the factory floor.
+- **One agent:** one Claude session that carries out the same plan itself.
+
+The first Keel measurement (`TODO.md`, 2026-12-11) used a six-step plan on a 300-line project.
+One session cost a quarter of `keel run`. That plan was too small for a long session's growing
+context to matter, so this trial uses a real codebase and a plan of 12 or more steps.
+
+## Project
+
+The workshop's own exercise app, `app-template` in the workshop repository: a hotel booking app,
+about 9,000 lines of JavaScript.
+
+- Layers `db` (node:sqlite), `domain`, `api` (Express) and `www` (vanilla JS, esbuild), with jest
+  unit, integration and jsdom tests, and ESLint with the workshop's custom rules.
+- Its makefile already has `workflow-serial-gate` and `workflow-final-gate`.
+- It is the reference's home ground: its prompts, lint rules and gates were written for this app,
+  so the comparison cannot be said to favour Keel.
+- Its only runtime dependency is Express; everything else is pure JavaScript apart from esbuild's
+  single static binary, so `npm install` on the host is enough for the sandbox.
+
+## Feature
+
+**Guests cancel a reservation.** The data model already has a `status` column with `Cancelled`,
+but nothing can cancel. The feature crosses every layer:
+
+- domain: a cancellation rule (allowed until arrival, by confirmation code and guest email),
+  errors for unknown, already cancelled and too late;
+- db: a repository update of the status;
+- api: a cancel route with the right status codes;
+- availability: a cancelled reservation frees its room (verify, fix if not);
+- www: a cancel action on the reservations screen, with confirmation and error display;
+- tests in every layer, and the docs the project keeps.
+
+The exact rules are settled in the planning session; the list above is the expected size, not
+the spec.
+
+## One plan for all three
+
+1. Make a workspace as the workshop's `make init` does (factory set-up plus app template), commit
+   it, and tag the commit `trial-start`.
+2. Write the plan once, interactively, with the reference's `/impact-analysis` and
+   `/plan-execution`, since their format is the one both orchestrators read. Check it with
+   `keel plan check` as well.
+3. Commit the plan. All three arms start from that commit. Planning cost is the same for every arm
+   and is reported separately, not counted in the comparison.
+4. Write hidden acceptance tests from the plan before any arm runs, kept outside the repository:
+   API-level tests for each rule and status code, and an availability test. They score the arms;
+   no arm sees them.
+
+## The arms
+
+Same model (Sonnet 5.5), same account, same starting commit, one run each, one after another so
+they do not compete for the account's rate limit.
+
+- **Reference:** in the workshop container (`make claude-workspace`), `/execute <plan>` with
+  `enableWorkflows` on. Its own regulator, lint hook and agent definitions; nothing of Keel's.
+  The session that starts `/execute` is part of its cost, including its 10-minute progress loop.
+- **Keel:** a copy of the workspace without the reference's `.claude` folder, its gates and lint
+  hook replaced by Keel's (`.keel/regulator.json` allowing the project's jest, eslint and node
+  commands; `.keel/checks.json` running eslint on edited files). `keel run <plan>`.
+- **One agent:** the same copy as Keel, in a planning room, `claude -p --permission-mode
+  acceptEdits` with: carry out every step of the plan, test-first, verify each step, finish with
+  `make workflow-final-gate` green, do not commit.
+
+## What is measured
+
+- **Tokens and cost:** input, cache write, cache read and output, and the list-price cost.
+  - Reference: the main session's transcript plus every agent transcript of the workflow run,
+    summed from the transcript files.
+  - Keel: the run report.
+  - One agent: the JSON result.
+- **Wall time:** from start to a finished result, with sandbox or container creation shown apart.
+- **Outcome:** did the run finish, how many rework rounds, halts or human interventions.
+- **Quality:**
+  - the hidden acceptance tests;
+  - `make workflow-final-gate` on the result;
+  - lines changed, and files touched outside the plan;
+  - a blind review: one reviewing agent gets the three diffs labelled A, B and C and lists defects
+    in each; I map the labels back afterwards.
+
+## Fairness rules
+
+- Any intervention (a refused command, a stuck run) is recorded with its cost, and a run that
+  needs one is marked as such, not quietly rerun.
+- If an arm fails for a set-up reason (missing permission, missing dependency), the fix and the
+  rerun are reported, and the failed attempt's cost too, as in the first measurement.
+- The reference runs with its recommended settings (`effort` per its agent definitions). Keel's
+  workers and the single agent run at the default effort; this difference is reported.
+
+## Open points
+
+- Whether `/execute` runs non-interactively (`claude -p`) in the workshop container, or needs a
+  watched interactive session.
+- Reading the reference's token use: its workflow transcripts live under the container's Claude
+  home; the exact layout is to be confirmed on the first run.
+- Cost: a guess of $3 to $10 for all three arms at list price, depending on plan size.
+
+## Results
+
+Feature: guests cancel a reservation (plan of 5 steps in 2 groups, written once with the
+reference's own planning commands for $1.42, shared by all arms). Sonnet 5.5 everywhere, list
+prices fitted from Claude's own cost reports ($2 input, $4 cache write, $0.10 cache read, $10
+output per million tokens). One run per arm.
+
+- **Reference** (`/execute`, Workflow tool, 5 workers, 2 gate agents, 1 check agent):
+  $1.23 ($0.87 agents, $0.36 the session that drives and watches the run); workflow 182 s.
+  Hidden tests 8 of 8, final gate green. Blind review: 8/10, first.
+- **Keel** (`keel run`, 5 workers, gates run by the program, 1 check agent): $0.76; 113 s.
+  Hidden tests 8 of 8, final gate green. Blind review: 6/10, third.
+- **One agent** (one session, whole plan): $0.54; 151 s. Hidden tests 8 of 8, final gate green.
+  Blind review: 7/10, second.
+
+What the blind review saw (one reviewing agent, diffs labelled A to C):
+- The server code is practically the same and correct in all three. The differences are in the
+  UI and, above all, in how much the tests pin down.
+- Reference: the strongest tests (transaction order, exact messages, not-found before the other
+  checks). Its UI leaves the email form open after a failure, against the plan.
+- One agent: the most literal behaviour, but it started its own app in a test, which the project
+  forbids, and one domain test only checks its own mock.
+- Keel: the thinnest tests (missing a 400 case and a message check) and a Status cell that holds
+  the controls too, with a test helper bent to hide that.
+
+Reading:
+- Quality follows effort. The reference's agents run at `high` (workers, gates) and `xhigh`
+  (check); Keel's workers and the single agent ran at the default. This trial does not separate
+  effort from orchestration; the next one must run Keel at the same effort.
+- Keel is 38% cheaper than the reference, mostly because green gates cost nothing and no session
+  sits in the run. One agent is cheaper still at this plan size (5 large steps).
+- Interventions: reference 2 (one approval prompt; one nudge, because Keel's planning-room
+  instructions made it refuse to start the run). Keel 0. One agent 0 (one failed start for a set-up
+  reason, see below).
+
+Deviations and set-up findings:
+- The reference ran in a Keel planning room, not its container (the container needs a browser
+  login). Keel's sandbox instructions leaked in: it ran `keel-plan check` and first refused to
+  start the run.
+- Keel needed `.keel/env` (new): the project's jest needs `NODE_OPTIONS`, which the reference sets
+  in its Dockerfile.
+- `node_modules/.bin` first on PATH shadowed `claude` with the project's own (Alpine) copy and
+  broke the planning room; it now goes last.
+- The factory worktree has no `node_modules` (untracked); it was seeded by hand.
+- A flaky room-type test in the reference's template was fixed in the start commit.
+
+Files: `~/projects/keel-bench-results` (logs, transcripts summary, `score.sh`, blind key),
+branches `trial/reference`, `keel/cancel-reservation` (trial-keel) and the trial-solo HEAD.

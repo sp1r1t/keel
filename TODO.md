@@ -4,6 +4,10 @@ Order of importance: it runs, it works, it is good, it delivers. Publishing come
 
 ## Make it solid
 
+- Trial 1 (design/trial.md): reference $1.23 best quality, Keel $0.76 worst, one agent $0.54. Next: rerun Keel at the reference's effort (workers high, check xhigh) to separate effort from orchestration.
+- Factory worktree has no untracked dependencies (node_modules): seed or link them in keel run.
+- Start claude by absolute path in sandboxes, so a project's node_modules/.bin cannot shadow it.
+- Keel's planning-room instructions leak into other tools' sessions (the reference refused to start its own run).
 - Measure tokens: first result (2026-12-11, 6-step plan, Sonnet, ~600 lines changed): `keel run` cost $0.80, one session $0.21; both passed all hidden acceptance tests. Each worker pays ~18k tokens of fixed start-up context. Next: cut the per-worker overhead (tool list, worker-only instructions), then measure a plan of 15+ steps, where one session's growing context should start to cost more.
 - Test live: `--max-usd`, Ctrl-C, a halted run and its restart, `keel run clean`, and `/impact-analysis` with real `AskUserQuestion` rounds.
 - A leading gate on a restart after a halt (prove the tree the stopped run left behind before sending steps).

@@ -36,6 +36,7 @@ Written by Keel; you rarely need to look inside. Also refused to agents.
 
 - `.keel/logs/`: the full output of every broker command. Safe to delete; add `.keel/logs/` to `.gitignore`.
 - `.keel/checks.json`: the project's quality checks (see [checks](checks.md)). Commit it.
+- `.keel/env`: environment variables for every command Keel runs in the project's sandboxes, one `KEY=VALUE` per line; `#` starts a comment, and `KEEL_` variables are ignored. Commit it.
 - `plans/<name>.md`, `<name>.plan.json`, `<name>.progress.jsonl`, `<name>.report.md`: a plan, its groups, the record of its runs and the last report (see [plans and runs](orchestrator.md)). Commit the first three.
 - `<repo>-keel-runs/<repo>/`: the project's factory worktree, next to the repository: one fixed folder that every plan's branch `keel/<name>` is checked out in, one plan at a time. It stays between plans; `keel run clean` removes it. The branches hold the work.
 - `.keel/regulator.json`: the project's regulator rules (see [regulator](regulator.md)). Commit it. The sandbox mounts `.keel` read-only, so the agent cannot edit it; sandboxes started before this change get the protection when they are recreated.

@@ -45,6 +45,9 @@ const (
 	captureBytes   = 64 << 10
 	// RepeatLimit is how many identical failures in a row end the retrying.
 	RepeatLimit = 3
+	// ExitUnchecked is the exit code by which a check command says it could not run, for example
+	// because a tool it needs is missing. Such a check is unchecked, never passed.
+	ExitUnchecked = 125
 )
 
 // Parse reads and validates a checks file.
@@ -190,12 +193,16 @@ func (c Check) Applies(rel string) bool {
 
 // Outcome is what running one check on one file gave.
 type Outcome struct {
-	Check   Check
-	Command []string
-	Output  string
-	Failed  bool
-	Skipped string // why the check did not run to a verdict; never a failure
+	Check     Check
+	Command   []string
+	Output    string
+	Failed    bool
+	Unchecked string // why the check did not run to a verdict: never a pass, and not the agent's to fix
 }
+
+// Internal, when set, runs some check commands inside this program instead of as a process (Keel's
+// own, such as host complexity). ok is false for a command it does not know.
+var Internal func(dir string, argv []string) (out string, code int, ok bool)
 
 func subst(argv []string, file string) []string {
 	out := make([]string, len(argv))
@@ -248,6 +255,32 @@ func (l *limitedBuffer) Write(p []byte) (int, error) {
 }
 func (l *limitedBuffer) String() string { return l.b.String() }
 
+// run runs a command in this program when Internal knows it, else as a process.
+func run(dir string, argv []string, timeout time.Duration) (out string, exit int, started bool, timedOut bool) {
+	if Internal == nil {
+		return execute(dir, argv, timeout)
+	}
+	type result struct {
+		out  string
+		code int
+		ok   bool
+	}
+	done := make(chan result, 1)
+	go func() {
+		o, c, ok := Internal(dir, argv)
+		done <- result{o, c, ok}
+	}()
+	select {
+	case r := <-done:
+		if !r.ok {
+			return execute(dir, argv, timeout)
+		}
+		return r.out, r.code, true, false
+	case <-time.After(timeout):
+		return "", -1, true, true
+	}
+}
+
 // RunCheck runs one check on a file (rel is relative to root): its fix step first, then the check.
 func RunCheck(root, rel string, c Check) Outcome {
 	o := Outcome{Check: c}
@@ -259,12 +292,14 @@ func RunCheck(root, rel string, c Check) Outcome {
 		execute(root, subst(c.Fix, rel), timeout)
 	}
 	o.Command = subst(c.Run, rel)
-	out, code, started, timedOut := execute(root, o.Command, timeout)
+	out, code, started, timedOut := run(root, o.Command, timeout)
 	switch {
 	case !started:
-		o.Skipped = "could not start: " + out
+		o.Unchecked = "could not start: " + out
 	case timedOut:
-		o.Skipped = fmt.Sprintf("timed out after %s", timeout)
+		o.Unchecked = fmt.Sprintf("timed out after %s", timeout)
+	case code == ExitUnchecked:
+		o.Unchecked = "could not run: " + strings.TrimSpace(Trim(out))
 	default:
 		o.Output = out
 		if c.FailOnOutput { // the verdict is the output alone: grep and rg exit 1 when they find nothing
@@ -314,10 +349,15 @@ type Payload struct {
 type Options struct {
 	SharedFile string // the user's checks, mirrored into the sandbox; "" for none
 	StateDir   string // where repeat counters are kept; "" turns them off
+	// Quiet is for an agent of a run: a check that could not run is not mentioned, because the agent
+	// cannot fix it and the gate runs every check again. Without Quiet the agent is told once per
+	// session, to tell the user.
+	Quiet bool
 }
 
 // Decide runs the checks that apply to the edited file and returns the hook answer: a block
-// decision with the findings, or "" when everything passes. Errors and missing tools never block.
+// decision with the findings, a note when a check could not run, or "" when everything passes. A
+// check that could not run never blocks, and never counts as passed either (see Options.Quiet).
 func Decide(data []byte, opt Options) (string, error) {
 	var p Payload
 	if err := json.Unmarshal(data, &p); err != nil {
@@ -363,7 +403,7 @@ func Decide(data []byte, opt Options) (string, error) {
 		}
 	}
 	state := newState(opt.StateDir, p.SessionID)
-	var report []string
+	var report, unchecked []string
 	stuck := false
 	for _, set := range sets {
 		for _, c := range set.Checks {
@@ -372,6 +412,13 @@ func Decide(data []byte, opt Options) (string, error) {
 			}
 			o := RunCheck(root, rel, c)
 			key := rel + "\x00" + c.ID
+			if o.Unchecked != "" {
+				if told := "unchecked\x00" + c.ID; !opt.Quiet && state.M[told].Count == 0 {
+					state.M[told] = entry{Count: 1}
+					unchecked = append(unchecked, fmt.Sprintf("Check %q could not run on %s (%s).", c.ID, rel, o.Unchecked))
+				}
+				continue
+			}
 			if !o.Failed {
 				state.clear(key)
 				continue
@@ -386,10 +433,21 @@ func Decide(data []byte, opt Options) (string, error) {
 		}
 	}
 	state.save()
+	note := ""
+	if len(unchecked) > 0 {
+		note = strings.Join(unchecked, "\n") + "\nThis is not yours to fix and does not mean the file passed. Tell the user, once, so they can fix the check; then go on."
+	}
 	if len(report) == 0 {
-		return "", nil
+		if note == "" {
+			return "", nil
+		}
+		out, _ := json.Marshal(map[string]any{"hookSpecificOutput": map[string]any{"hookEventName": "PostToolUse", "additionalContext": note}})
+		return string(out) + "\n", nil
 	}
 	reason := strings.Join(report, "\n\n---\n\n")
+	if note != "" {
+		reason += "\n\n" + note
+	}
 	if stuck {
 		reason += "\n\nStop retrying. Tell the user what is stuck and what you tried, and ask how to go on."
 	} else {

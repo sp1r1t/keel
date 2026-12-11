@@ -63,9 +63,9 @@ keel run <plan>
 
 1. checks the plan, and leaves out steps the progress file records as complete;
 2. puts the project's **factory worktree** (`<repo>-keel-runs/<repo>`, next to your repository) on the branch `keel/<name>`, and copies the project's `.keel/regulator.json` and `.keel/checks.json` and the plan into it (the plan under `.keel/plan`, read-only for agents). The worktree is the same folder for every plan; a plan only changes its branch;
-3. uses the project's **factory floor** (see [sandboxes](sandboxes.md)), creating it the first time, with the logins of the accounts it needs attached together;
+3. uses the project's **factory floor** (see [sandboxes](sandboxes.md)), creating it the first time, with the logins of the accounts it needs attached together, and checks there that every [quality check](checks.md) the plan's files need can run. If a tool is missing, the run does not start, and says what to install;
 4. runs each group's stages in order: one worker agent per step, at the same time up to `--parallel`, each allowed to edit only its step's files (see run modes below for one agent per group or per plan);
-5. after each group runs the **gate**, a makefile goal, started by the program in the factory floor. Green: the group is committed to the branch. Red: one repair agent is started, steps it names are sent back, and the gate runs again, twice at most, then the run halts;
+5. after each group runs the **gate**, started by the program in the factory floor: the quality checks again, on every file the group changed, and a makefile goal. Green: the group is committed to the branch. A check that could not run stops the run, because no agent can fix that. Red: one repair agent is started, steps it names are sent back, and the gate runs again, twice at most, then the run halts;
 6. after the last group runs the **final gate**, then the **check agent**: a read-only agent that tries to refute the claim of every step ("held", "not held", "not provable") and checks that the plan agrees with itself;
 7. prints a report and writes it to `plans/<name>.report.md`, and detaches the worktree from the branch so that you can check the branch out or merge it.
 

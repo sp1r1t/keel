@@ -40,6 +40,17 @@ RUN set -eux; \
 # openshell exec ignores ENV PATH, so go and gofmt are also linked into /usr/local/bin above.
 ENV PATH=/usr/local/go/bin:$PATH
 
+# The code health check (host complexity, see design/quality-checks.md): clang-tidy measures the
+# cognitive complexity of C and C++, lizard (pinned) lines, parameters and nesting in about twenty
+# languages. Go is measured inside host and needs neither.
+ARG LIZARD_VERSION=1.26.1
+RUN apt-get update \
+	&& apt-get install -y --no-install-recommends clang-tidy \
+	&& apt-get clean && rm -rf /var/lib/apt/lists/* \
+	&& python3 -m venv /opt/lizard \
+	&& /opt/lizard/bin/pip install --no-cache-dir "lizard==${LIZARD_VERSION}" \
+	&& ln -s /opt/lizard/bin/lizard /usr/local/bin/lizard
+
 ARG AGENT_UID=1000
 ARG AGENT_GID=1000
 RUN groupadd --non-unique --gid "$AGENT_GID" agent \

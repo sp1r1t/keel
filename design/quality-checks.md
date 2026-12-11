@@ -1,6 +1,6 @@
 # Keel quality checks: design
 
-Status: the runner, the `keel checks` commands and the hook are built (steps 1 to 3 of the build plan), for Claude Code in sandboxes. Not built: file rules in the regulator for the protect list, host tools through the broker, Codex and Cursor, check-run logging, and everything in [Code health](#code-health-the-complexity-check), [Before a run](#before-a-run-the-tool-check) and the new [Failure behaviour](#failure-behaviour) (designed 2026-12-11).
+Status: the runner, the `keel checks` commands and the hook are built (steps 1 to 3 of the build plan), for Claude Code in sandboxes. Not built: file rules in the regulator for the protect list, host tools through the broker, Codex and Cursor, check-run logging. Built on 2026-12-11: [Code health](#code-health-the-complexity-check), [Before a run](#before-a-run-the-tool-check), the gate's second look and the new [Failure behaviour](#failure-behaviour) (steps 8 to 11), tested without a sandbox; not yet in a real `keel run`.
 
 Differences from the plan below, found while building:
 
@@ -9,6 +9,16 @@ Differences from the plan below, found while building:
 - The user-level checks file is outside the sandbox's view, so `keel` copies it into the shared agent home (`checks.json` next to `CLAUDE.md`) whenever it changes, and `keel init` copies it again.
 - Repeat counters live in the sandbox's temp folder, per session.
 - A missing tool, a timeout and an unreadable file are all skipped without blocking. This is replaced by the new [Failure behaviour](#failure-behaviour): a check that cannot run must never count as passed.
+
+Differences found while building steps 8 to 11:
+
+- **Exit code 125** is how a check command says "I could not run" (the code `host` already uses for an unreachable broker). The runner treats it like a missing tool or a timeout: unchecked.
+- **No unchecked record.** The gate runs every check again on every file the group changed, so it needs no list from the hook; the hook only stays quiet (with `KEEL_ROLE` set) or tells an interactive agent once, as `additionalContext`, without a block.
+- **The tool check is `host check --preflight`**, run by `keel run` in the factory floor, not a `keel checks doctor` on the host: the host's tools say nothing about the sandbox's. `host complexity --doctor` shows the adapters.
+- **`host complexity` runs inside the program** that runs the checks (`checks.Internal`), so `keel checks run` measures on the host as well as in the sandbox.
+- **Go needs no lizard:** the Go adapter counts lines, parameters and nesting from the syntax tree, and links gocognit as a library (the module now needs `golang.org/x/tools`).
+- **C:** clang-tidy names a function at the line of its name and leaves out functions of complexity 0; where a function ends is found by matching braces. Missing headers lower the precision but do not stop the measure. clang-tidy adds about 440 MB to the image, at the edge of the image rule.
+- **JS/TS has no cognitive adapter yet**: lizard's cyclomatic complexity stands in. The default standard has `--cyclomatic 10`, which applies only to files without a cognitive measure.
 
 ## Purpose
 

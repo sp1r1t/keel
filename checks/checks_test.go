@@ -79,10 +79,10 @@ func TestDecide(t *testing.T) {
 	os.WriteFile(bad, []byte("has foo here\n"), 0o644)
 	empty := filepath.Join(dir, "empty.txt")
 	os.WriteFile(empty, nil, 0o644)
-	opt := Options{StateDir: t.TempDir()}
+	opt := Options{StateDir: t.TempDir(), Quiet: true}
 
 	if out, err := Decide(event(dir, good, "s"), opt); err != nil || out != "" {
-		t.Errorf("a passing file must give no output (a missing tool is skipped): %q %v", out, err)
+		t.Errorf("a passing file must give a run's agent no output (a missing tool is the gate's): %q %v", out, err)
 	}
 	out, _ := Decide(event(dir, bad, "s"), opt)
 	if !strings.Contains(out, `"decision":"block"`) || !strings.Contains(out, "nofoo") || !strings.Contains(out, "has foo here") || !strings.Contains(out, "grep -n foo bad.txt") {
@@ -125,13 +125,79 @@ func TestFixRunsFirst(t *testing.T) {
 	}
 }
 
-func TestTimeoutIsSkippedNotBlocked(t *testing.T) {
+func TestTimeoutIsUncheckedNotBlocked(t *testing.T) {
 	dir := project(t, `{"checks":[{"id":"slow","files":["*.txt"],"run":["sleep","30"],"timeout":1}]}`)
 	f := filepath.Join(dir, "a.txt")
 	os.WriteFile(f, []byte("x"), 0o644)
-	out, err := Decide(event(dir, f, "s"), Options{})
+	if o := RunCheck(dir, "a.txt", Check{ID: "slow", Run: []string{"sleep", "30"}, Timeout: 1}); o.Unchecked == "" || o.Failed {
+		t.Errorf("a timeout is unchecked: %+v", o)
+	}
+	out, err := Decide(event(dir, f, "s"), Options{Quiet: true})
 	if err != nil || out != "" {
-		t.Errorf("a timeout must not block: %q %v", out, err)
+		t.Errorf("a timeout must not block a run's agent: %q %v", out, err)
+	}
+}
+
+func TestUncheckedIsToldOnceAndNeverBlocks(t *testing.T) {
+	dir := project(t, `{"checks":[{"id":"gone","files":["*.txt"],"run":["definitely-not-installed-xyz","{file}"]},
+	  {"id":"says","files":["*.txt"],"run":["sh","-c","echo tool missing; exit 125"]}]}`)
+	f := filepath.Join(dir, "a.txt")
+	os.WriteFile(f, []byte("x"), 0o644)
+	opt := Options{StateDir: t.TempDir()}
+	out, _ := Decide(event(dir, f, "s"), opt)
+	if strings.Contains(out, `"decision"`) || !strings.Contains(out, "additionalContext") || !strings.Contains(out, `\"gone\"`) ||
+		!strings.Contains(out, "tool missing") || !strings.Contains(out, "does not mean the file passed") {
+		t.Errorf("an interactive agent is told, without a block: %s", out)
+	}
+	if out, _ := Decide(event(dir, f, "s"), opt); out != "" {
+		t.Errorf("only once per session: %s", out)
+	}
+}
+
+func TestRunFiles(t *testing.T) {
+	dir := project(t, `{"checks":[{"id":"nofoo","files":["*.txt"],"run":["grep","-n","foo","{file}"],"fail_on_output":true},
+	  {"id":"md","files":["*.md"],"run":["sh","-c","exit 125"]}]}`)
+	os.WriteFile(filepath.Join(dir, "a.txt"), []byte("foo\n"), 0o644)
+	os.WriteFile(filepath.Join(dir, "b.txt"), []byte("ok\n"), 0o644)
+	os.WriteFile(filepath.Join(dir, "c.md"), []byte("x\n"), 0o644)
+	sets, root, err := Sets(dir, "")
+	if err != nil || root != dir {
+		t.Fatal(root, err)
+	}
+	if out, code := RunFiles(root, []string{"b.txt", "deleted.txt"}, sets); code != 0 || out != "" {
+		t.Errorf("passing and deleted files: %d %q", code, out)
+	}
+	if out, code := RunFiles(root, []string{"c.md"}, sets); code != ExitUnchecked || !strings.Contains(out, "unchecked, not passed") {
+		t.Errorf("a check that could not run is unchecked: %d %q", code, out)
+	}
+	if out, code := RunFiles(root, []string{"a.txt", "c.md"}, sets); code != 1 || !strings.Contains(out, "nofoo") || !strings.Contains(out, "unchecked") {
+		t.Errorf("a failure comes first and the unchecked are still listed: %d %q", code, out)
+	}
+}
+
+func TestPreflight(t *testing.T) {
+	dir := project(t, `{"checks":[{"id":"gone","files":["*.txt"],"run":["definitely-not-installed-xyz","{file}"]},
+	  {"id":"local","files":["*.js"],"run":["node_modules/.bin/eslint","{file}"]},
+	  {"id":"fine","files":["*.txt"],"run":["grep","x","{file}"]},
+	  {"id":"own","files":["*.go"],"run":["host","complexity","{file}"]}]}`)
+	sets, root, _ := Sets(dir, "")
+	if p := Preflight(root, []string{"docs/a.md"}, sets); len(p) != 0 {
+		t.Errorf("no check applies: %v", p)
+	}
+	p := Preflight(root, []string{"a.txt", "new/b.txt", "x.js"}, sets)
+	if len(p) != 2 || !strings.Contains(p[0], "definitely-not-installed-xyz is not installed") || !strings.Contains(p[0], "2 files") ||
+		!strings.Contains(p[1], "node_modules/.bin/eslint is not installed in the project") {
+		t.Errorf("got %q", p)
+	}
+	defer func() { Doctor = nil }()
+	Doctor = func(argv, exts []string) ([]string, bool) {
+		if argv[0] != "host" {
+			return nil, false
+		}
+		return []string{"needs a tool for " + strings.Join(exts, " ")}, true
+	}
+	if p := Preflight(root, []string{"a.go"}, sets); len(p) != 1 || !strings.Contains(p[0], "needs a tool for .go") {
+		t.Errorf("Keel's own checks ask Doctor: %q", p)
 	}
 }
 

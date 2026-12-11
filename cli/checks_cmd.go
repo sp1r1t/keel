@@ -12,6 +12,7 @@ import (
 	"strings"
 
 	"keel/checks"
+	"keel/complexity"
 )
 
 const checksHelpText = `keel checks: quality checks that run on every file an agent edits
@@ -40,10 +41,14 @@ which applies to every project; keel copies it into the sandboxes' shared agent 
              "fix": a command that runs first, for tools that repair what they report, and
              "exclude": globs of files to skip.
   run        runs the checks that apply to a file now, and shows each result.
-  init       writes a starter file from the tools it finds in the project.
+  init       writes a starter file from the tools it finds in the project, with the code
+             health check (host complexity) for the languages it finds.
 
-A check whose tool is missing, or that times out, is skipped and never blocks the agent. After
-3 identical failures in a row the agent is told to stop and ask you.
+A check that cannot run (its tool is missing, it times out, or it exits 125) never blocks the
+agent and never counts as passed: an agent of keel run says nothing, and the gate runs every
+check again and stops the run; an interactive agent is told once to tell you. keel run also
+refuses to start when a check its plan's files need cannot run in the sandbox. After 3
+identical failures in a row the agent is told to stop and ask you.
 See: keel docs checks
 `
 
@@ -424,6 +429,7 @@ func editInEditor(name string, orig []byte, validate func([]byte) error) (edited
 }
 
 func checksRun(args []string) error {
+	complexity.Register(globalChecksPath()) // host complexity runs inside keel here
 	f, err := parseCheckFlags(args)
 	if err != nil {
 		return err
@@ -466,8 +472,8 @@ func checksRun(args []string) error {
 			ran++
 			o := checks.RunCheck(root, rel, c)
 			switch {
-			case o.Skipped != "":
-				fmt.Printf("skipped  %s: %s\n", c.ID, o.Skipped)
+			case o.Unchecked != "":
+				fmt.Printf("UNCHECKED %s: %s\n", c.ID, o.Unchecked)
 			case o.Failed:
 				fmt.Printf("FAILED   %s: %s\n", c.ID, strings.Join(o.Command, " "))
 				if out := checks.Trim(o.Output); out != "" {
@@ -482,6 +488,43 @@ func checksRun(args []string) error {
 		fmt.Printf("no check applies to %s\n", rel)
 	}
 	return nil
+}
+
+// healthGlobs are the file patterns of the languages the code health check measures that the
+// project has, from its tracked files.
+func healthGlobs(dir string) []string {
+	out, err := exec.Command("git", "-C", dir, "ls-files").Output()
+	if err != nil {
+		return nil
+	}
+	langs := []struct{ exts []string }{{[]string{".go"}}, {[]string{".c", ".h"}}, {[]string{".js", ".mjs", ".cjs", ".jsx"}},
+		{[]string{".ts", ".tsx"}}, {[]string{".py"}}, {[]string{".kt"}}, {[]string{".rs"}}, {[]string{".java"}}, {[]string{".swift"}}}
+	have := map[string]bool{}
+	for _, f := range strings.Split(string(out), "\n") {
+		have[strings.ToLower(filepath.Ext(f))] = true
+	}
+	var globs []string
+	for _, l := range langs {
+		for _, e := range l.exts {
+			if have[e] {
+				for _, x := range l.exts {
+					globs = append(globs, "**/*"+x)
+				}
+				break
+			}
+		}
+	}
+	return globs
+}
+
+func limitArgs(l complexity.Limits) []string {
+	var args []string
+	for _, m := range complexity.AllMetrics {
+		if v, ok := l[m]; ok {
+			args = append(args, "--"+string(m), strconv.Itoa(v))
+		}
+	}
+	return args
 }
 
 func indent(s string) string {
@@ -518,6 +561,11 @@ func checksInit(args []string) error {
 	if has("go.mod") {
 		set.Checks = append(set.Checks, checks.Check{ID: "gofmt", Files: []string{"**/*.go"}, Run: []string{"gofmt", "-l", "{file}"}, FailOnOutput: true})
 		found = append(found, "gofmt (go.mod)")
+	}
+	if globs := healthGlobs(dir); len(globs) > 0 {
+		set.Checks = append(set.Checks, checks.Check{ID: "complexity", Files: globs, Timeout: 60,
+			Run: append(append([]string{"host", "complexity"}, limitArgs(complexity.DefaultLimits)...), "{file}")})
+		found = append(found, "code health (host complexity: "+strings.Join(globs, ", ")+")")
 	}
 	if err := set.Save(); err != nil {
 		return err

@@ -105,6 +105,20 @@ compares that count with the step headings:
 **Total**: 2 phases, 5 steps.
 ```
 
+#### Code health before the steps
+
+A worker may not make a function that is already above the project's code health standard worse,
+and may not refactor beyond its step. So the plan does that refactoring, before the step that needs it:
+
+1. Run `host complexity --all <file>...` on every existing file the plan changes. It lists the
+   functions above the standard (no output: none).
+2. For each listed function that a step will change, add a step before it, in the same or an earlier
+   group, that refactors the function within the standard without changing what it does, with its
+   tests ("split `sessions` into argument parsing and output"). Leave the functions no step touches.
+3. A function whose high score is right (a table of cases, read top to bottom) gets no refactoring
+   step; say so in the step that changes it, and that step adds a `keel:allow-complexity <reason>`
+   comment above it. Every such comment is listed in the run's report.
+
 ### Pass 3: Dependencies and groups
 
 Derive the execution structure over all phases and steps, write the sidecar, and end with the

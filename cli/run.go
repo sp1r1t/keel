@@ -259,6 +259,9 @@ func runPlan(ctx context.Context, o runOpts) error {
 	if err := r.prepareWorktree(); err != nil {
 		return err
 	}
+	if err := r.preflightChecks(ctx, r.planFiles(complete)); err != nil {
+		return err
+	}
 	r.logf("run %s: %d of %d steps to do, branch %s, worktree %s", r.id, pending, total, r.branch, r.worktree)
 	appendProgress(r.progress, ProgressLine{Run: r.id, Kind: "runStarted", Branch: r.branch, Base: r.base, Groups: sc.Groups})
 
@@ -800,12 +803,20 @@ func (r *planRun) gateWithRepair(ctx context.Context, group string, goal []strin
 		if err != nil {
 			return err
 		}
-		r.logf("group %s: %s: running %s", group, label, strings.Join(goal, " "))
+		r.logf("group %s: %s: running the quality checks and %s", group, label, strings.Join(goal, " "))
+		checksOut, checksOK, err := r.gateChecks(ctx)
+		if err != nil {
+			return err
+		}
 		code, out, err := p.Exec(ctx, goal, 0)
 		if err != nil {
 			return err
 		}
-		green := code == 0
+		green := code == 0 && checksOK
+		if !checksOK { // after the goal's output, so the repair agent's last lines keep it
+			out += "\n\nThe quality checks of the group's files (host check) failed:\n" + checksOut
+			r.logf("group %s: the quality checks found problems in the group's files", group)
+		}
 		appendProgress(r.progress, ProgressLine{Run: r.id, Kind: "gate", Group: group, Green: &green, Barrier: barrier, Tail: lastLines(out, 40)})
 		if green {
 			r.logf("group %s: %s is green", group, label)
@@ -952,6 +963,9 @@ func (r *planRun) report(ended, said string) string {
 			continue
 		}
 		fmt.Fprintf(&b, "- step %s (%s): %s\n", s, r.steps[s].Title, rec.report)
+	}
+	if allowed := r.allowances(); len(allowed) > 0 {
+		fmt.Fprintf(&b, "\n## Exceptions to the code health standard\n\nFunctions this run exempted with %s; look at each:\n\n- %s\n", "`keel:allow-complexity`", strings.Join(allowed, "\n- "))
 	}
 	last := lastOfKind(readProgress(r.progress), r.id, "check")
 	if last != nil {

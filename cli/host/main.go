@@ -16,6 +16,7 @@ import (
 
 	"keel/boundary"
 	"keel/checks"
+	"keel/complexity"
 )
 
 const help = `host: run a command on the host through the Keel broker
@@ -23,6 +24,10 @@ const help = `host: run a command on the host through the Keel broker
 Usage:
   host [--tail N] <tool> <args>...
   host --hook          Claude Code hook (stdin JSON): budget and command checks on the host, quality checks here
+  host check [--preflight] <file>...
+                       run the project's quality checks on files here: exit 0 passed, 1 failed,
+                       125 a check could not run. --preflight: only say what is missing for them
+  host complexity ...  the code health check (host complexity --help)
 
 The broker runs the command in the current folder, on the host, if this
 sandbox's profile allows it. Full output goes to a log file in the project
@@ -90,12 +95,19 @@ func hook() {
 	}
 	if json.Unmarshal(data, &ev) == nil && ev.Event == "PostToolUse" {
 		// Quality checks run here, in the sandbox, on the file just edited. They need no broker.
+		quiet := os.Getenv("KEEL_ROLE") != "" // an agent of a run: the gate checks again
 		out, err := checks.Decide(data, checks.Options{
-			SharedFile: envOr("KEEL_CHECKS_SHARED", "/etc/claude-code/checks.json"),
+			SharedFile: sharedChecks(),
 			StateDir:   filepath.Join(os.TempDir(), "keel-checks"),
+			Quiet:      quiet,
 		})
 		if err != nil {
-			fmt.Fprintln(os.Stderr, "host: quality checks skipped:", err)
+			fmt.Fprintln(os.Stderr, "host: quality checks could not run:", err)
+			if !quiet {
+				note, _ := json.Marshal(map[string]any{"hookSpecificOutput": map[string]any{"hookEventName": "PostToolUse",
+					"additionalContext": "Keel's quality checks could not run (" + err.Error() + "). This is not yours to fix and does not mean the file passed. Tell the user."}})
+				fmt.Println(string(note))
+			}
 			return
 		}
 		fmt.Print(out)
@@ -141,9 +153,16 @@ func main() {
 		}
 		return
 	}
-	if args[0] == "--hook" {
+	complexity.Register(sharedChecks())
+	switch args[0] {
+	case "--hook":
 		hook()
 		return
+	case "check":
+		os.Exit(checkFiles(args[1:]))
+	case "complexity":
+		cwd, _ := os.Getwd()
+		os.Exit(complexity.Main(cwd, args[1:], os.Stdout, sharedChecks()))
 	}
 	if args[0] == "--tail" {
 		if len(args) < 3 {
@@ -197,6 +216,52 @@ func main() {
 		}
 	}
 	fail(125, "the broker closed the connection before the command finished (HTTP %d)", resp.StatusCode)
+}
+
+func sharedChecks() string { return envOr("KEEL_CHECKS_SHARED", "/etc/claude-code/checks.json") }
+
+// checkFiles runs the quality checks on files, for the gate of a run, or with --preflight says what is
+// missing for them before the run starts.
+func checkFiles(args []string) int {
+	preflight := len(args) > 0 && args[0] == "--preflight"
+	if preflight {
+		args = args[1:]
+	}
+	if len(args) == 0 {
+		fmt.Fprintln(os.Stderr, "usage: host check [--preflight] <file>...")
+		return 2
+	}
+	cwd, err := os.Getwd()
+	if err != nil {
+		fmt.Println(err)
+		return checks.ExitUnchecked
+	}
+	sets, root, err := checks.Sets(cwd, sharedChecks())
+	if err != nil {
+		fmt.Println("the checks files cannot be read:", err)
+		return checks.ExitUnchecked
+	}
+	var rels []string
+	for _, a := range args {
+		p := a
+		if !filepath.IsAbs(p) {
+			p = filepath.Join(cwd, p)
+		}
+		if rel, err := filepath.Rel(root, p); err == nil && !strings.HasPrefix(rel, "..") {
+			rels = append(rels, rel)
+		}
+	}
+	if preflight {
+		problems := checks.Preflight(root, rels, sets)
+		if len(problems) == 0 {
+			return 0
+		}
+		fmt.Printf("Missing for the quality checks of these files:\n- %s\n", strings.Join(problems, "\n- "))
+		return checks.ExitUnchecked
+	}
+	out, code := checks.RunFiles(root, rels, sets)
+	fmt.Print(out)
+	return code
 }
 
 func envOr(name, def string) string {

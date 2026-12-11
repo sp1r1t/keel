@@ -18,7 +18,10 @@ Typical checks are the tools you already run: ESLint, Prettier, `gofmt`, a banne
 4. A passing check says nothing.
 5. After 3 identical failures in a row on a file, the message changes: stop retrying, say what is stuck, and ask you. A loop between an agent and a check would only burn its budget.
 
-A check whose tool is missing, or that takes longer than its timeout, is skipped. It never blocks the agent.
+A check that cannot run never blocks the agent, and never counts as passed either. That is a check whose tool is missing, that takes longer than its timeout, or that exits with code 125 (which means "I could not run"):
+
+- An agent of `keel run` is not told: it cannot fix a tool. The gate runs every check again on the group's files and stops the run if one still cannot run. Before that, `keel run` does not start at all when a check that the plan's files need cannot run in the sandbox.
+- An interactive agent is told once per session, so that it tells you.
 
 ## Setting up
 
@@ -40,6 +43,23 @@ In the file, a check can also have `"fix"`, a command that runs first, for tools
     keel checks add gofmt --files "**/*.go" --fail-on-output --global -- gofmt -l {file}
 
 `--global` works on your own `{{config}}/checks.json`. The sandbox cannot see that folder, so `keel` copies the file into the shared agent home that sandboxes read (and `keel init` copies it again). Project checks run first, then yours.
+
+## Code health
+
+The `complexity` check holds every function an agent changes to a fixed standard of simple, well-structured code, in any language. `keel checks init` adds it for the languages it finds:
+
+    {"id": "complexity", "files": ["**/*.go", "**/*.c", "**/*.h"], "timeout": 60,
+     "run": ["host", "complexity", "--cognitive", "15", "--cyclomatic", "10", "--lines", "60",
+             "--params", "6", "--nesting", "3", "{file}"]}
+
+- **Cognitive complexity** counts branches, and charges more for each level of nesting, so it measures how hard a function is to read. Go is measured inside `host` (gocognit), C and C++ with clang-tidy. Languages without a cognitive measure yet, such as JavaScript and TypeScript, are held to `--cyclomatic` instead, from lizard (a `switch` counts once).
+- **Lines, parameters and nesting** come from the syntax tree for Go and from lizard for about twenty other languages.
+- **Only what changed since the last commit is judged.** A new function must be within the standard. A changed function that was within it must stay within it. A changed function that was already above it must not get worse. Functions nobody touched are not looked at.
+- **The standard is fixed:** it never tightens or loosens by itself. You change it by editing the numbers in the check.
+- **An exception:** a comment `keel:allow-complexity <reason>` right above a function exempts it, for code that scores high but reads well, such as a table of cases. The report of `keel run` lists every exception a run added.
+- `host complexity --all <file>...` lists every function above the standard, changed or not. The planning command uses it to add a refactoring step before a step that would otherwise have to make such a function worse. `host complexity --doctor` shows which tools are there.
+
+The sandbox image has clang-tidy and lizard. `keel checks run <file>` measures on the host too, with whatever of them the host has.
 
 ## Commands
 

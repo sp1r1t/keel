@@ -79,6 +79,7 @@ Your task is in your prompt: the goal, the files you may write, and what to veri
 - Run the verification your task names, once, when the work is done; not the whole suite, no make goal. A refused command comes with advice: follow it and do not try another form of the same command.
 - Record nothing with git: no add, commit, stash, checkout. Use git rm or git mv to delete or rename a tracked file.
 - At most three attempts at anything. Then stop and report what you tried and the exact message.
+- Quality checks run after every edit and tell you what to fix. One says a function that was already above the code health standard got worse, and your task cannot be done without refactoring beyond it: do not refactor outside your task and do not exempt the function; report it as a blocker, with the function and its score.
 - Complain loudly where a constraint stops you, and never work around it: put it in blocker, even when you found another way. A loud blocker with the work half done is better than a quiet guess that is finished.
 
 Your answer is the record of the step; nothing else is written for you.`

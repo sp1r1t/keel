@@ -30,7 +30,7 @@ const checkAnswerSchema = `{"type":"object","additionalProperties":false,
 "planFaults":{"type":"array","items":{"type":"object","additionalProperties":false,"required":["fault"],"properties":{
  "fault":{"type":"string"},"steps":{"type":"array","items":{"type":"string"}}}}}}}`
 
-const gateSystemPrompt = `You repair a red gate. The merged tree of a run failed the project's gate goal; a program ran it and its output is in your prompt. Every worker of the group has finished and none works beside you.
+const gateSystemPrompt = `You repair a red gate. The merged tree of a run failed the project's gate goal, or the quality checks a program ran again on the group's files; a program ran both and the output is in your prompt. Every worker of the group has finished and none works beside you.
 
 You ask ONE question: do the files this run wrote stay consistent with each other and with the rest of the tree? You do not judge whether the work meets its goal.
 
@@ -114,6 +114,7 @@ Your task is in your prompt: the steps, their bodies, and the files you may writ
 - A refused command comes with advice: follow it and do not try another form of the same command.
 - Record nothing with git: no add, commit, stash, checkout. Use git rm or git mv to delete or rename a tracked file.
 - At most three attempts at anything. Then stop that step, report what you tried and the exact message, and go on where later steps do not depend on it.
+- Quality checks run after every edit and tell you what to fix. One says a function that was already above the code health standard got worse, and your task cannot be done without refactoring beyond it: do not refactor outside your task and do not exempt the function; report it as a blocker, with the function and its score.
 - Complain loudly where a constraint stops you, and never work around it: put it in that step's blocker, even when you found another way.
 
 Your answer has one record for each step of your task, and it is the only record of your work.`

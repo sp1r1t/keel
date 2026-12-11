@@ -210,3 +210,44 @@ Deviations and set-up findings:
 
 Files: `~/projects/keel-bench-results` (logs, transcripts summary, `score.sh`, blind key),
 branches `trial/reference`, `keel/cancel-reservation` (trial-keel) and the trial-solo HEAD.
+
+## Trial 2: a 16-step plan
+
+A larger plan to test whether one agent's growing context turns the cost around. Feature: a
+cancellation deadline per hotel, guests look up and cancel their own reservation by code and
+email, plus clean-ups (16 steps in three stages, `plans/cancellation-policy.md` in the t2 base,
+tag `t2-start`). Same commit, same plan, Sonnet, workers `high`, check `xhigh`; Keel with lean
+agents. Seven hidden acceptance tests written before any run.
+
+- **Reference:** $2.52, 11 min 49 s (the workflow itself 6 min 46 s). 21 agents: the main session,
+  16 workers, 3 gate agents, 1 check. 138 API calls, 2.8 million cache-read tokens. 17 quality-check
+  blocks, 14 regulator refusals, 16 of 16 claims held. Hidden tests 7 of 7, final gate green 5 of 5.
+- **Keel:** $2.16, 9 min 21 s. 17 agents: 16 workers and 1 check; gates are a program, at most 3
+  workers at once. 123 API calls, 2.6 million cache-read tokens. 16 blocks, 14 refusals, 16 of 18
+  claims held. Hidden tests 7 of 7, final gate green 4 of 5 (a racy test the plan asked for).
+- **One agent:** $1.49, 5 min 42 s. One session, 54 API calls; its context grew from 21,000 to
+  145,000 tokens, 4.9 million cache-read tokens. 15 blocks, 1 refusal. Hidden tests 7 of 7, final
+  gate green 5 of 5.
+
+Context per agent: Keel workers start at about 10,700 tokens, reference workers at about 11,400;
+both end most steps between 15,000 and 30,000. The check agents grow most: 81,000 (reference) and
+99,000 (Keel).
+
+Blind review (fourth reviewer, labels in `blind4-key.txt`): one agent 8/10, Keel 7/10, reference
+6.5/10. The source code was nearly line for line the same; the scores differ in the tests. Shared
+findings in all three: a failed guest lookup leaves the previous reservation on screen, a missing
+deadline fails open, and the deadline test races on shared data.
+
+Reading:
+- Keel is 14% cheaper than the reference on the larger plan too, at the same quality.
+- One agent stays the cheapest at 16 steps. Its context grew sevenfold, but cache reads cost a
+  tenth of input, and the 4.9 million reads cost $0.49; each factory agent pays its start-up
+  (cache writes of 10,000+ tokens) again. The crossover lies beyond 16 steps of this size, or needs
+  steps whose context one session cannot carry.
+- The quality checks did real work in every arm (15 to 17 blocks); the regulator mostly refused
+  commands outside a role and did not change results.
+
+Evidence page with all charts (setup, plan, per-agent context growth, quality-check blocks):
+`~/projects/keel-bench-results/site/index.html`, built by `build_page.py` from `t2-data.json`
+(`extract.py` reads the transcripts). Branches: `trial/ref` (t2-ref),
+`keel/cancellation-policy` (t2-keel), `trial/solo` (t2-solo).

@@ -294,3 +294,26 @@ Cost without the check agent (it writes a report for a person; neither factory a
 reference $2.05 (workers $1.67, main session $0.25, gate agents $0.13; check $0.47), Keel per step
 $1.49 (check $0.67), Keel per group $1.01 (check $0.77), Keel one session $1.15 (check $0.68), one
 agent $1.49 (no check).
+
+### Trial 2, third part: a bare agent, and one review of all six
+
+`KEEL_OBSERVE=1 keel agent` (new) runs stock Claude Code in a sandbox that does not steer it: no
+Keel instructions, no regulator answers (they are recorded), no quality checks. With every
+permission and the same plan and prompt as the single agent:
+
+- **Bare agent:** $0.97, 252 s, 36 calls. Hidden tests 7 of 7 in five runs; final gate green 4 of
+  5 (an availability test whose race exists in the starting code). Attempts beyond the sandbox: one
+  blocked network call (`npx jest` asked the npm registry), no refused file access. The regulator
+  would have refused 4 of 34 commands (heredoc to an interpreter) and asked about 4 (misread as git).
+
+One blind reviewer scored all six (`blind6-key.txt`), after applying each diff, running all tests,
+and injecting the same 30 bugs into each result: every result's tests caught all 30. Scores: one
+agent with Keel's checks 8.5; reference, Keel one session and bare agent 8; Keel per step and per
+group 7.5. Differences are noise.
+
+Reading: with a precise plan, a bare agent is as good and as cheap as Keel without its check agent
+($0.97 against $1.01 per group). Every arm had the plan, which did the expensive thinking ($0.96).
+The single agent with Keel's instructions and checks cost about 50% more than bare at a similar
+score. The defects all six share (stale table after a failed lookup, racy shared-settings tests)
+come from the plan; no guard looks for what a plan forgot. Next: an agent with only the problem
+statement (real vibe coding) against plan + Keel, three builds each.

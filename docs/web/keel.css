@@ -138,3 +138,7 @@ pre code { padding: 0; white-space: pre; background: none; }
 .pager small { display: block; color: var(--pico-muted-color); font-size: .75rem; }
 .pager a.next { text-align: right; }
 main footer { margin-top: 2rem; font-size: .8rem; color: var(--pico-muted-color); padding: 0; }
+
+/* Mermaid diagrams: drawn in a div (see template.html), scaled to the column but never below a readable size; narrower screens scroll sideways. */
+div.mermaid { margin: 0 0 var(--pico-typography-spacing-vertical); overflow-x: auto; text-align: center; }
+div.mermaid svg { min-width: 44rem; }

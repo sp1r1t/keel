@@ -164,6 +164,39 @@ Reading:
   sessions write the prompt cache with the 1-hour lifetime ($4 per million) where the reference's
   subagents use 5 minutes ($2.50). At the 5-minute price Keel's run would have cost about $1.23.
 
+### Rerun: lean Keel and one agent, both at high effort
+
+Keel's agents now start lean: only the role's tools, a short own system prompt instead of Claude
+Code's, and the 5-minute prompt cache. A worker's first-call context fell from about 23,000 to
+about 10,300 tokens (measured live). Same plan, same commit, Sonnet, workers `high`, check `xhigh`.
+
+- **Keel, lean, high effort:** $0.88 (was $1.57 before lean), 233 s. Hidden tests 8 of 8, final
+  gate green.
+- **One agent, high effort:** $0.70, 168 s, 67 turns, 1.9 million cache-read tokens. Hidden tests
+  8 of 8, final gate green.
+
+A third blind reviewer scored all six results on one scale (new labels):
+
+1. Keel, lean, high effort: 8/10. The only one that keeps the screen's state in the store as the
+   project asks; the most robust integration and repository tests.
+2. One agent, high effort: 7/10.
+3. Keel, high effort, not lean: 7/10.
+4. Reference: 6/10.
+5. Keel, default effort: 5/10.
+6. One agent, default effort: 4/10.
+
+Across the three reviews the same result moved by up to two points (the reference: 8, 7, 6), so
+single scores are noisy. Stable across all three: high effort beats default effort, and Keel at
+high effort ranks at or above the reference.
+
+Reading:
+- Lean agents cut Keel's cost by 44% with no loss of quality. Keel is now 28% cheaper than the
+  reference at equal effort ($0.88 against $1.23).
+- One agent at high effort is 20% cheaper than lean Keel ($0.70 against $0.88) at a similar score,
+  on a 5-step plan. Its context grows with every step (1.9 million cache-read tokens against 1.2
+  million at default effort), so the gap should close and turn on larger plans; that is the next
+  measurement.
+
 Deviations and set-up findings:
 - The reference ran in a Keel planning room, not its container (the container needs a browser
   login). Keel's sandbox instructions leaked in: it ran `keel-plan check` and first refused to

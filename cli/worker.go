@@ -29,6 +29,7 @@ type WorkerSpec struct {
 	Schema          string   // JSON Schema of the answer; empty: the worker answer
 	AllowedFiles    []string // files the agent may write (worker); empty: any
 	DisallowedTools []string // Claude tools the agent does not get, for example Edit and Write for a reader
+	Tools           []string // the only built-in tools the agent gets; empty: the role's list
 	Model           string
 	Effort          string
 	MaxUSD          float64       // second cap next to Keel's token budget; 0: none
@@ -81,6 +82,18 @@ Your task is in your prompt: the goal, the files you may write, and what to veri
 
 Your answer is the record of the step; nothing else is written for you.`
 
+// agentBasePrompt replaces Claude Code's own system prompt, which is written for an interactive
+// session with a person: a factory agent needs a short frame, its role and its task.
+const agentBasePrompt = `You are an agent on Keel's factory floor. You run alone, in a sandbox, without a person: nobody answers questions, and your final answer is the JSON object your schema asks for. The current directory is a git worktree of the project; the project's own instructions (CLAUDE.md) follow. Read a file before you change it, keep the conventions of the code around you, and use the tools you have: Read, Grep and Glob to look, Bash for the commands your task names, Edit and Write to change files where you may.`
+
+// roleTools are the built-in tools of each role. Every other tool definition would cost every agent
+// thousands of tokens of context on every turn without being used.
+var roleTools = map[string][]string{
+	roleWorker: {"Bash", "Read", "Edit", "Write", "Grep", "Glob"},
+	roleGate:   {"Bash", "Read", "Edit", "Write", "Grep", "Glob"},
+	roleCheck:  {"Bash", "Read", "Grep", "Glob"},
+}
+
 // rolePrompt is the default system prompt text of a role; "" for a role without one yet.
 func rolePrompt(role string) string {
 	if role == roleWorker {
@@ -110,12 +123,17 @@ func claudeArgv(spec WorkerSpec, sessionID string) []string {
 	// The prompt comes first: some flags take several values and would swallow a prompt after them.
 	argv := []string{"claude", "-p", spec.Prompt, "--output-format", "json", "--json-schema", compactJSON(schema),
 		"--session-id", sessionID, "--permission-mode", "acceptEdits"}
+	tools := spec.Tools
+	if len(tools) == 0 {
+		tools = roleTools[spec.Role]
+	}
+	if len(tools) > 0 {
+		argv = append(argv, "--tools="+strings.Join(tools, ","))
+	}
 	if len(spec.DisallowedTools) > 0 {
 		argv = append(argv, "--disallowed-tools="+strings.Join(spec.DisallowedTools, ","))
 	}
-	if system != "" {
-		argv = append(argv, "--append-system-prompt", system)
-	}
+	argv = append(argv, "--system-prompt", strings.TrimSpace(agentBasePrompt+"\n\n"+system))
 	if spec.Model != "" {
 		argv = append(argv, "--model", spec.Model)
 	}
@@ -139,7 +157,9 @@ func compactJSON(s string) string {
 // agentEnv is the environment the agent's sandbox command gets: the role for the regulator and the
 // file boundary for the edit hook.
 func agentEnv(spec WorkerSpec, dir string) []string {
-	env := []string{"KEEL_BOUNDARY_ROOT=" + dir}
+	// An agent's turns are seconds apart: the 5-minute prompt cache is enough and costs less to write
+	// than the 1-hour cache Claude Code gives a main session.
+	env := []string{"KEEL_BOUNDARY_ROOT=" + dir, "FORCE_PROMPT_CACHING_5M=1"}
 	if spec.Role != "" {
 		env = append(env, "KEEL_ROLE="+spec.Role)
 	}

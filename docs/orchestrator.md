@@ -96,6 +96,14 @@ Agents started by a run have a role, set in their sandbox as `KEEL_ROLE`, and th
 
 Workers that find their files already written (after a halt) verify them and say done.
 
+Every agent starts lean, because its start-up context is paid again on every turn:
+
+- **Tools**: only the role's built-in tools. Workers and the repair agent get Bash, Read, Edit, Write, Grep and Glob; the check agent gets Bash, Read, Grep and Glob. Claude Code's other tool definitions would add about 14,000 tokens to every agent.
+- **System prompt**: a short frame and the role's instructions replace Claude Code's own system prompt, which is written for an interactive session with a person. The project's `CLAUDE.md` still loads.
+- **Prompt cache**: the 5-minute cache, not the 1-hour cache Claude Code gives a main session; it costs less to write, and an agent's turns are seconds apart.
+
+A worker starts with about 10,000 tokens of context, against about 23,000 before. Keel's shared sandbox instructions still load: Claude Code cannot leave out a managed instructions file.
+
 ### Accounts
 
 Several accounts can be attached to one factory floor, and each agent picks its account per call:

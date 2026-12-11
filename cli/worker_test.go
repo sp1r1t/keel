@@ -80,10 +80,16 @@ func TestClaudeArgv(t *testing.T) {
 	argv := claudeArgv(WorkerSpec{Role: "worker", Prompt: "do it", Model: "sonnet", Effort: "high", MaxUSD: 2.5}, "sid")
 	joined := strings.Join(argv, "\x00")
 	for _, want := range []string{"claude\x00-p", "--output-format\x00json", "--json-schema", "--session-id\x00sid", "--permission-mode\x00acceptEdits",
-		"--append-system-prompt\x00You carry out ONE step", "--model\x00sonnet", "--effort\x00high", "--max-budget-usd\x002.5"} {
+		"--tools=Bash,Read,Edit,Write,Grep,Glob", "--model\x00sonnet", "--effort\x00high", "--max-budget-usd\x002.5"} {
 		if !strings.Contains(joined, want) {
 			t.Errorf("missing %q in %q", want, argv)
 		}
+	}
+	if i := indexOf(argv, "--system-prompt"); i < 0 || !strings.HasPrefix(argv[i+1], "You are an agent on Keel's factory floor") || !strings.Contains(argv[i+1], "You carry out ONE step") {
+		t.Errorf("system prompt: base frame, then the role: %q", argv)
+	}
+	if c := strings.Join(claudeArgv(WorkerSpec{Role: "check", Prompt: "p"}, "s"), " "); !strings.Contains(c, "--tools=Bash,Read,Grep,Glob ") {
+		t.Errorf("a check agent gets only reading tools: %s", c)
 	}
 	if argv[2] != "do it" {
 		t.Error("the prompt must come right after -p")
@@ -92,14 +98,14 @@ func TestClaudeArgv(t *testing.T) {
 		t.Error(d)
 	}
 	plain := claudeArgv(WorkerSpec{Role: "", Prompt: "p", Schema: `{"type":"object"}`}, "s")
-	if strings.Contains(strings.Join(plain, " "), "--append-system-prompt") || !strings.Contains(strings.Join(plain, " "), `{"type":"object"}`) {
+	if strings.Contains(strings.Join(plain, " "), "--tools=") || !strings.Contains(strings.Join(plain, " "), `{"type":"object"}`) {
 		t.Errorf("%q", plain)
 	}
 }
 
 func TestAgentEnv(t *testing.T) {
 	env := strings.Join(agentEnv(WorkerSpec{Role: "worker", AllowedFiles: []string{"a.go", "b/*.go"}}, "/w"), " ")
-	for _, want := range []string{"KEEL_BOUNDARY_ROOT=/w", "KEEL_ROLE=worker", "KEEL_ALLOWED_FILES=a.go,b/*.go"} {
+	for _, want := range []string{"KEEL_BOUNDARY_ROOT=/w", "KEEL_ROLE=worker", "KEEL_ALLOWED_FILES=a.go,b/*.go", "FORCE_PROMPT_CACHING_5M=1"} {
 		if !strings.Contains(env, want) {
 			t.Errorf("missing %s in %s", want, env)
 		}
@@ -128,4 +134,13 @@ func TestAsAccount(t *testing.T) {
 	if !strings.Contains(workerProfile("work"), "env_vars: [KEEL_CLAUDE_TOKEN_WORK]") || !strings.Contains(workerProfile("work"), "id: keel-claude-w-work") {
 		t.Fatal(workerProfile("work"))
 	}
+}
+
+func indexOf(list []string, s string) int {
+	for i, v := range list {
+		if v == s {
+			return i
+		}
+	}
+	return -1
 }

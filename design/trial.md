@@ -289,3 +289,8 @@ $0.35). Fixed: a continued session's cost is now what it added. The token counts
 
 Evidence page: `~/projects/keel-bench-results/site/index.html` (now five arms). Branches
 `keel/cancellation-policy` in t2-group and t2-plan.
+
+Cost without the check agent (it writes a report for a person; neither factory acts on it):
+reference $2.05 (workers $1.67, main session $0.25, gate agents $0.13; check $0.47), Keel per step
+$1.49 (check $0.67), Keel per group $1.01 (check $0.77), Keel one session $1.15 (check $0.68), one
+agent $1.49 (no check).

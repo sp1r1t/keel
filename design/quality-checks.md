@@ -1,6 +1,6 @@
 # Keel quality checks: design
 
-Status: the runner, the `keel checks` commands and the hook are built (steps 1 to 3 of the build plan), for Claude Code in sandboxes. Not built: file rules in the regulator for the protect list, host tools through the broker, Codex and Cursor, check-run logging.
+Status: the runner, the `keel checks` commands and the hook are built (steps 1 to 3 of the build plan), for Claude Code in sandboxes. Not built: file rules in the regulator for the protect list, host tools through the broker, Codex and Cursor, check-run logging, and everything in [Code health](#code-health-the-complexity-check), [Before a run](#before-a-run-the-tool-check) and the new [Failure behaviour](#failure-behaviour) (designed 2026-12-11).
 
 Differences from the plan below, found while building:
 
@@ -8,7 +8,7 @@ Differences from the plan below, found while building:
 - `fail_on_output` decides by the output alone and ignores the exit status, because `grep` and `rg` exit 1 when they find nothing.
 - The user-level checks file is outside the sandbox's view, so `keel` copies it into the shared agent home (`checks.json` next to `CLAUDE.md`) whenever it changes, and `keel init` copies it again.
 - Repeat counters live in the sandbox's temp folder, per session.
-- A missing tool, a timeout and an unreadable file are all skipped without blocking.
+- A missing tool, a timeout and an unreadable file are all skipped without blocking. This is replaced by the new [Failure behaviour](#failure-behaviour): a check that cannot run must never count as passed.
 
 ## Purpose
 
@@ -100,12 +100,137 @@ Three kinds of check run at different moments:
 
 Keep each check in the cheapest place that can catch its problem. Slow whole-project checks belong in the gates.
 
+### The gate runs the checks again
+
+At every gate of a `keel run`, the orchestrator runs all quality checks again on every file the group changed, as a program: no agent, no tokens. That closes two holes:
+
+- A file the hook marked *unchecked* (see [Failure behaviour](#failure-behaviour)) is checked once more. Still unchecked or failing: the gate is red.
+- The hook fires only on the edit tools. A worker that writes a file with `sed`, a heredoc or a script skips the checks; the gate does not.
+
+A gate that is red because of a check that could not run stops the run with a message to you. It does not start a repair agent: no agent can install a tool or speed up the machine. A gate that is red because of a real finding goes to the repair agent as usual.
+
+## Before a run: the tool check
+
+A check whose tool is missing must not be discovered in the middle of a run. Before it starts any worker, `keel run`:
+
+1. collects the files of all steps from the plan. A new file has its extension before it exists, so this is static: nothing has to be built.
+2. finds every check, project and global, whose file patterns match one of them;
+3. tests each one in the factory floor's sandbox: the program exists, and for a check with adapters (`host complexity`), an adapter works for each extension.
+
+Anything missing: the run does not start, and the message says what and where, for example "`.c` files in steps 2.1 and 3.4, but `clang-tidy` is not in the sandbox image". The same test is `host complexity --doctor` and `keel checks doctor` by hand.
+
+## Code health: the complexity check
+
+Keel's own answer to CodeScene's code health: one check that holds every worker to a fixed standard of simple, well-structured functions, in any language, without a server or a subscription.
+
+### Principle
+
+- **A worker is measured on what it changed**, never on the whole file. A worker that fixes one line in an old, tangled file must not have to refactor it, or be blocked by problems it did not make.
+- **The quality of the code base must not get worse through a worker's work.**
+- **The standard is absolute and fixed.** You set the limits; they never move by themselves. Two rules that sound reasonable fail over many runs:
+  - *A ratchet* ("every function must stay at or below its last score") only tightens: each small improvement becomes the new ceiling, until the factory is held to scores nobody chose.
+  - *A tolerance* ("may get a little worse") only adds up: ten thousand runs of +1, each allowed, turn a clean function into a bad one.
+
+### The rules
+
+| Function | Rule |
+|---|---|
+| New | Within the standard. |
+| Changed, was within the standard | Still within the standard. It may go from 12 to 15 and back; nothing is relative to the last run. |
+| Changed, was above the standard | Not worse than before. Once it is within the standard, the row above applies. |
+| Not changed | Not looked at. |
+
+"Not worse" makes one edit impossible: adding to an old function above the standard without refactoring it. That is intended, but a worker must not find it out in the middle of a step, because the refactoring is outside its task and often outside its file boundary. So it is caught in the plan:
+
+- **The planning agent** runs the complexity check on the files the plan touches, and for every function above the standard that a step will change, adds a refactoring step before it ("split `sessions` into argument parsing and output").
+- **A worker that meets one anyway** reports the step as blocked, with the function and its score. It does not lower the bar.
+
+Old code thus improves only where work happens, as steps you can see in the plan. Whole-code-base scans are separate and occasional, started by you, and feed the planning room ("these ten functions are worth a refactoring plan"). They never run per worker.
+
+### The standard
+
+Set in the check's command in `checks.json`, which the agent cannot edit (`.keel` is read-only in the sandbox):
+
+    host complexity --cognitive 15 --lines 60 --params 6 --nesting 3 {file}
+
+- **Cognitive complexity** (Sonar's measure) is the main one. Unlike cyclomatic complexity it charges for nesting, so a branch in a loop in a branch costs more than three branches in a row, and a flat `switch` counts once. That matches what makes code hard to read.
+- **Lines and parameters** come from lizard, for every language.
+- The limits are per metric, not per tool: "cognitive 15" means the same whichever adapter measured it.
+
+### Structure
+
+One check, one wrapper, one adapter per language. Workers and projects do not need to know about languages: the core picks adapters by file extension, so a project that mixes Go, TypeScript and C works, and a new language is a new adapter.
+
+    checks.json:  complexity  ->  host complexity --cognitive 15 ... {file}
+                                         |
+                       core: the `complexity` package, linked into `host`
+                         1. pick the adapters for the extension
+                         2. run them: functions with metrics
+                         3. measure the old version (git show HEAD:<file>) the same way
+                         4. keep the functions that changed (git diff -U0 HEAD), match old ones by name
+                         5. apply the rules above, print findings with a hint
+                                         |
+             Go: gocognit     C: clang-tidy     JS/TS: sonarjs or     all: lizard
+             (library,        readability-      rust-code-analysis    (lines, params,
+             built in)        function-cogn...                        cyclomatic fallback)
+
+An adapter only measures:
+
+    type Adapter interface {
+        Name() string
+        Extensions() []string // ".go"; ".c", ".h"
+        Available() bool      // is its tool in the sandbox?
+        Measure(file string) ([]Function, error)
+    }
+
+    type Function struct {
+        Name               string
+        StartLine, EndLine int
+        Metrics            map[Metric]int // only the metrics this adapter knows
+    }
+
+Everything the adapters share is in the core, written once:
+
+- **Changed lines.** `git diff -U0 HEAD -- <file>`. Workers do not commit and the gate commits each group, so `HEAD` is the state before the worker. An untracked file is new in full.
+- **No merging between tools.** Two tools may disagree on where a function starts (closures, for one). Each finding stands alone: "cognitive 23 > 15 in `runStage`". The core never matches one tool's functions to another's.
+- **One output** for every language: file, line, function, metric, value, limit, and a hint ("nesting 5: return early or extract the inner loop"), within the runner's 40 lines.
+- **An agreed exception:** a `keel:allow-complexity <reason>` comment above a function, for code that scores high but reads easily, such as a table of small closures. The run's report lists every one, so each is seen in review.
+- **`--doctor`** lists the adapters and whether each works here; the tool check before a run uses it.
+
+### Adapters
+
+| Language | Adapter | Notes |
+|---|---|---|
+| Go | gocognit | Also a Go library: compiled into `host`, no extra binary. Counts closures into the enclosing function, with a nesting charge; right for a callback full of logic, too high for a table of small closures (the exception comment). |
+| C | clang-tidy `readability-function-cognitive-complexity` | Works on one file; guesses flags without a `compile_commands.json`. Needs clang-tidy in the image. |
+| JS/TS | `eslint-plugin-sonarjs` (`cognitive-complexity`) or rust-code-analysis | sonarjs needs ESLint and the plugin installed in the project. rust-code-analysis is one binary for JS/TS, Rust, C/C++ and Python; check how well it is maintained before relying on it. |
+| Rust | rust-code-analysis | clippy's `cognitive_complexity` is in the nursery group, which the Rust team considers unreliable, and needs a cargo build. |
+| Kotlin, Python | detekt `CognitiveComplexMethod`, complexipy | Later. detekt needs a JVM. |
+| All | lizard | Lines and parameters; cyclomatic complexity (with `-Emodified`, a `switch` counts once) where no cognitive adapter exists. Python, about 20 languages. |
+
+Not chosen: SonarQube. It needs a server (Java, about 2 GB), the free edition does not analyse branches, which is all `keel run` produces, and it scans the whole project, not one file. Its rules for JS/TS are available without it through sonarjs.
+
+Not chosen either: behavioural analysis from git history (hotspots, change coupling, knowledge silos, as in CodeScene or Code Maat). It answers questions about people; when agents write the commits, the history mostly mirrors the plans.
+
+### Measured on Keel itself
+
+lizard 1.26.1 and gocognit on Keel's Go code, 2026-12-11, tests left out:
+
+- 560 functions (lizard; 397 for gocognit, which counts closures into their parent), 10,300 lines. Median: cognitive 5, cyclomatic 3, 11 lines, nesting 1.
+- Cognitive above 15: 69 functions. Lizard's modified cyclomatic above 15: 38, all of them among the 69. The 31 only gocognit flags are mostly deeply nested code with few branches, such as `plan.driftedLines` (cyclomatic 16, cognitive 42, nesting 5): what the measure is for.
+- Plain cyclomatic overcounts Go command dispatch: `main` is 26, 6 with `-Emodified`. `if err != nil` is only 17% of the count.
+- The worst are command handlers in `cli/` that parse flags, do the work and print in one function: `sessions` (cognitive 71), `brokerStatus` (59), `keelResume` (48). The usual fix is the same each time: parse into a struct, then one function per job.
+- Without the "changed functions only" rule, a worker editing `cli/run.go` would meet six old findings.
+
 ## Failure behaviour
 
-- The tool is not installed, or the command cannot start: skip, no block. Note it once per session in the agent's context only if the check is marked `required`.
-- A timeout: skip with a short note, no block.
-- A malformed `checks.json`: ignored, with a note in the hook's stderr; `keel checks list` shows the error.
-- Never block on an internal error of the runner.
+A check that cannot run never counts as passed. But it is not the worker's to fix either: it cannot install a tool or speed up the machine.
+
+- **Missing tool:** caught before a run starts (see [Before a run](#before-a-run-the-tool-check)); in a run, it should not happen.
+- **A timeout, a command that cannot start, an unreadable file:** the edit is not blocked and the agent is not told, so it spends no tokens. The hook records the file and the check as *unchecked*. The gate runs the check again; still unchecked, the run stops with a message to you.
+- **In an interactive session**, where there is no gate, the agent is told plainly: "check X could not run (timeout); tell the user." You are there to fix it.
+- A malformed `checks.json`: ignored, with a note in the hook's stderr; `keel checks list` shows the error. Before a run, the tool check refuses to start instead.
+- An internal error of the runner is treated like a check that could not run.
 
 ## Agent support
 
@@ -121,6 +246,10 @@ Keep each check in the cheapest place that can catch its problem. Slow whole-pro
 5. **File rules in the regulator**, for the protect list.
 6. **Host tools** through the broker, one at a time, with validators.
 7. **Codex and Cursor.**
+8. **Checks that cannot run never pass.** The *unchecked* record in the hook, the check re-run at every gate, the stop without a repair agent.
+9. **The tool check before a run**, and `keel checks doctor`.
+10. **The complexity check.** The `complexity` package with the core rules and tests; adapters for Go (gocognit as a library) and lizard first, then C (clang-tidy) and JS/TS; lizard and clang-tidy in the image; a starter entry in `keel checks init`.
+11. **The refactoring step in planning:** the planning agent's instructions and the plan template.
 
 ## Open questions
 
@@ -128,3 +257,7 @@ Keep each check in the cheapest place that can catch its problem. Slow whole-pro
 - Does a `--fix` that rewrites a file the agent just edited confuse the agent's own view of the file? The reference relies on it working; test it with Claude's edit tool before committing to it.
 - Should the check's runs be logged so you can see how often checks fire and whether the next edit fixes them? That would give a number for "less review". The sandbox's `.keel` is read-only, so the log would go to the agent home, which is writable.
 - Does `advise` severity earn its place, or is block-or-nothing simpler?
+- Complexity: start the limits at cognitive 15, 60 lines, 6 parameters, nesting 3, or tighter for new code? Keel's own code says 15 is strict for `cli/` and fine elsewhere.
+- Complexity: is "not worse" for a function above the standard enough, or should a worker that rewrites most of such a function bring it within the standard? Start with plain "not worse".
+- Complexity for JS/TS: sonarjs (in the project's ESLint) or rust-code-analysis (one binary, maintenance unclear)?
+- Matching old and new functions by name fails on a rename. A renamed function above the standard then counts as new and must meet it, which is strict but safe. Good enough?

@@ -18,7 +18,7 @@ Differences found while building steps 8 to 11:
 - **`host complexity` runs inside the program** that runs the checks (`checks.Internal`), so `keel checks run` measures on the host as well as in the sandbox.
 - **Go needs no lizard:** the Go adapter counts lines, parameters and nesting from the syntax tree, and links gocognit as a library (the module now needs `golang.org/x/tools`).
 - **No clang-tidy.** It was built as the C adapter, but adds about 440 MB to the image; the limit for one addition is 10 MB, and more needs your approval. C is measured by lizard, with cyclomatic complexity like JS/TS, until a small cognitive measure for C exists.
-- **Lizard is 2.3 MB in the image**: installed without a venv and without pygments, which only its Erlang, OCaml and F# need. gocognit adds 1.6 MB to `host` (9.8 to 11.4 MB).
+- **Lizard is 12 MB in the image**: installed without a venv under `/usr/local/lib`, which the sandbox may read (it may not read `/opt`). pygments stays: lizard 1.26 imports it at start, and without it lizard does not run at all. gocognit adds 1.6 MB to `host` (9.8 to 11.4 MB).
 - **JS/TS has no cognitive adapter yet**: lizard's cyclomatic complexity stands in. The default standard has `--cyclomatic 10`, which applies only to files without a cognitive measure.
 
 ## Purpose

@@ -17,7 +17,8 @@ Differences found while building steps 8 to 11:
 - **The tool check is `host check --preflight`**, run by `keel run` in the factory floor, not a `keel checks doctor` on the host: the host's tools say nothing about the sandbox's. `host complexity --doctor` shows the adapters.
 - **`host complexity` runs inside the program** that runs the checks (`checks.Internal`), so `keel checks run` measures on the host as well as in the sandbox.
 - **Go needs no lizard:** the Go adapter counts lines, parameters and nesting from the syntax tree, and links gocognit as a library (the module now needs `golang.org/x/tools`).
-- **C:** clang-tidy names a function at the line of its name and leaves out functions of complexity 0; where a function ends is found by matching braces. Missing headers lower the precision but do not stop the measure. clang-tidy adds about 440 MB to the image, at the edge of the image rule.
+- **No clang-tidy.** It was built as the C adapter, but adds about 440 MB to the image; the limit for one addition is 10 MB, and more needs your approval. C is measured by lizard, with cyclomatic complexity like JS/TS, until a small cognitive measure for C exists.
+- **Lizard is 2.3 MB in the image**: installed without a venv and without pygments, which only its Erlang, OCaml and F# need. gocognit adds 1.6 MB to `host` (9.8 to 11.4 MB).
 - **JS/TS has no cognitive adapter yet**: lizard's cyclomatic complexity stands in. The default standard has `--cyclomatic 10`, which applies only to files without a cognitive measure.
 
 ## Purpose
@@ -127,7 +128,7 @@ A check whose tool is missing must not be discovered in the middle of a run. Bef
 2. finds every check, project and global, whose file patterns match one of them;
 3. tests each one in the factory floor's sandbox: the program exists, and for a check with adapters (`host complexity`), an adapter works for each extension.
 
-Anything missing: the run does not start, and the message says what and where, for example "`.c` files in steps 2.1 and 3.4, but `clang-tidy` is not in the sandbox image". The same test is `host complexity --doctor` and `keel checks doctor` by hand.
+Anything missing: the run does not start, and the message says what and where, for example "`.c` files in steps 2.1 and 3.4, but `lizard` is not in the sandbox image". The same test is `host check --preflight` and `host complexity --doctor` by hand, in the sandbox.
 
 ## Code health: the complexity check
 
@@ -180,9 +181,8 @@ One check, one wrapper, one adapter per language. Workers and projects do not ne
                          4. keep the functions that changed (git diff -U0 HEAD), match old ones by name
                          5. apply the rules above, print findings with a hint
                                          |
-             Go: gocognit     C: clang-tidy     JS/TS: sonarjs or     all: lizard
-             (library,        readability-      rust-code-analysis    (lines, params,
-             built in)        function-cogn...                        cyclomatic fallback)
+             Go: gocognit (library, built in)         all others: lizard
+             cognitive, lines, params, nesting        cyclomatic, lines, params, nesting
 
 An adapter only measures:
 
@@ -212,7 +212,7 @@ Everything the adapters share is in the core, written once:
 | Language | Adapter | Notes |
 |---|---|---|
 | Go | gocognit | Also a Go library: compiled into `host`, no extra binary. Counts closures into the enclosing function, with a nesting charge; right for a callback full of logic, too high for a table of small closures (the exception comment). |
-| C | clang-tidy `readability-function-cognitive-complexity` | Works on one file; guesses flags without a `compile_commands.json`. Needs clang-tidy in the image. |
+| C | lizard, cyclomatic | clang-tidy's `readability-function-cognitive-complexity` was built and removed: 440 MB, over the 10 MB limit. |
 | JS/TS | `eslint-plugin-sonarjs` (`cognitive-complexity`) or rust-code-analysis | sonarjs needs ESLint and the plugin installed in the project. rust-code-analysis is one binary for JS/TS, Rust, C/C++ and Python; check how well it is maintained before relying on it. |
 | Rust | rust-code-analysis | clippy's `cognitive_complexity` is in the nursery group, which the Rust team considers unreliable, and needs a cargo build. |
 | Kotlin, Python | detekt `CognitiveComplexMethod`, complexipy | Later. detekt needs a JVM. |
@@ -258,7 +258,7 @@ A check that cannot run never counts as passed. But it is not the worker's to fi
 7. **Codex and Cursor.**
 8. **Checks that cannot run never pass.** The *unchecked* record in the hook, the check re-run at every gate, the stop without a repair agent.
 9. **The tool check before a run**, and `keel checks doctor`.
-10. **The complexity check.** The `complexity` package with the core rules and tests; adapters for Go (gocognit as a library) and lizard first, then C (clang-tidy) and JS/TS; lizard and clang-tidy in the image; a starter entry in `keel checks init`.
+10. **The complexity check.** The `complexity` package with the core rules and tests; adapters for Go (gocognit as a library) and lizard, then cognitive adapters for JS/TS and C that fit the 10 MB limit; lizard in the image; a starter entry in `keel checks init`.
 11. **The refactoring step in planning:** the planning agent's instructions and the plan template.
 
 ## Open questions

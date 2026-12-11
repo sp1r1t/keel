@@ -187,11 +187,28 @@ func TestDoesNotParseIsAFindingNotUnavailable(t *testing.T) {
 func TestMissingToolIsUnavailable(t *testing.T) {
 	dir := repo(t, nil, map[string]string{"a.c": "int f(void) { return 0; }\n"})
 	t.Setenv("PATH", t.TempDir())
-	if _, err := Check(dir, "a.c", Limits{Cognitive: 10, Lines: 60}, false); err == nil || !strings.Contains(err.Error(), ErrUnavailable.Error()) {
+	if _, err := Check(dir, "a.c", Limits{Cyclomatic: 10, Lines: 60}, false); err == nil || !strings.Contains(err.Error(), ErrUnavailable.Error()) {
 		t.Fatal(err)
 	}
-	if p := Doctor([]string{".c", ".go", ".md"}, Limits{Cognitive: 10}); len(p) != 1 || !strings.Contains(p[0], "clang-tidy") {
+	if p := Doctor([]string{".c", ".go", ".md"}, Limits{Cognitive: 10, Cyclomatic: 10}); len(p) != 1 || !strings.Contains(p[0], ".c files need lizard for cyclomatic") {
 		t.Fatal(p)
+	}
+}
+
+func TestCWithLizard(t *testing.T) {
+	if _, err := exec.LookPath("lizard"); err != nil {
+		t.Skip("lizard is not installed")
+	}
+	before := "int deep(int a, int b) {\n\tif (a) {\n\t\tfor (;;) {\n\t\t\tif (b) { return 1; }\n\t\t}\n\t}\n\treturn 0;\n}\n\nint small(void) { return 0; }\n"
+	after := strings.Replace(before, "\t\t\tif (b) { return 1; }", "\t\t\tif (b) { if (a > b) { return 2; } return 1; }", 1)
+	dir := repo(t, map[string]string{"a.c": before}, map[string]string{"a.c": after})
+	fs := check(t, dir, "a.c", Limits{Cognitive: 1, Cyclomatic: 4, Nesting: 3}, false)
+	var got []string
+	for _, f := range fs {
+		got = append(got, f.String())
+	}
+	if len(fs) != 2 || fs[0].Function != "deep" || fs[0].Metric != Cyclomatic || fs[1].Metric != Nesting {
+		t.Fatalf("want cyclomatic and nesting for deep, and cognitive not measured, got %v", got)
 	}
 }
 
@@ -206,40 +223,6 @@ func TestCyclomaticOnlyWhereNoCognitive(t *testing.T) {
 				t.Fatalf("%s measures cyclomatic for Go", a.Name())
 			}
 		}
-	}
-}
-
-func TestC(t *testing.T) {
-	for _, tool := range []string{"clang-tidy", "lizard"} {
-		if _, err := exec.LookPath(tool); err != nil {
-			t.Skip(tool + " is not installed")
-		}
-	}
-	before := "#include \"local.h\"\n\nstatic int\nsmall(void)\n{\n\treturn 0;\n}\n\nint deep(int a, int b) {\n\tif (a) {\n\t\tfor (;;) {\n\t\t\tif (b) { return 1; }\n\t\t}\n\t}\n\treturn 0;\n}\n"
-	after := strings.Replace(before, "\t\t\tif (b) { return 1; }", "\t\t\tif (b) { if (a > b) { return 2; } return 1; }", 1)
-	dir := repo(t, map[string]string{"a.c": before, "local.h": "#define X 1\n"}, map[string]string{"a.c": after})
-	fs := check(t, dir, "a.c", Limits{Cognitive: 6, Nesting: 3}, false)
-	var got []string
-	for _, f := range fs {
-		got = append(got, f.String())
-	}
-	if len(fs) != 2 {
-		t.Fatalf("want cognitive and nesting for deep, got %v", got)
-	}
-	for _, f := range fs {
-		if f.Function != "deep" {
-			t.Fatalf("got %v", got)
-		}
-	}
-}
-
-func TestBraceEnd(t *testing.T) {
-	src := "int f(void) {\n  char *s = \"}\"; /* } */\n  // }\n  return '}';\n}\nint g(void);\n"
-	if e := braceEnd([]byte(src), 1); e != 5 {
-		t.Fatal(e)
-	}
-	if e := braceEnd([]byte(src), 6); e != 6 {
-		t.Fatal(e)
 	}
 }
 
@@ -266,7 +249,7 @@ func TestMainExitCodes(t *testing.T) {
 	t.Setenv("PATH", t.TempDir())
 	os.WriteFile(filepath.Join(dir, "c.c"), []byte("int f(void) { return 0; }\n"), 0o644)
 	out.Reset()
-	if code := Main(dir, []string{"--cognitive", "10", "c.c"}, &out, ""); code != ExitUnavailable {
+	if code := Main(dir, []string{"--cyclomatic", "10", "c.c"}, &out, ""); code != ExitUnavailable {
 		t.Fatal(code, out.String())
 	}
 }

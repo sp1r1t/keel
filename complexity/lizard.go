@@ -10,9 +10,9 @@ import (
 	"strings"
 )
 
-// lizard measures about twenty languages with the lizard tool (Python, MIT): lines, parameters,
-// nesting, and cyclomatic complexity with a switch counted once (-Emodified). It is the fallback for
-// languages without a cognitive adapter, and gives lines and parameters where that adapter does not.
+// lizard measures about twenty languages with the lizard tool (Python, MIT, 2.3 MB without its
+// optional pygments): lines, parameters, nesting, and cyclomatic complexity with a switch counted
+// once (-Emodified), for the languages without a cognitive adapter.
 type lizard struct{}
 
 var lizardExts = map[string]bool{

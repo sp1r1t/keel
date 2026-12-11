@@ -28,8 +28,9 @@ const Usage = `host complexity: hold changed functions to the project's code hea
 
 Limits (a metric left out is not checked; with none, the project's complexity check decides,
 else cognitive 15, cyclomatic 10, lines 60, params 6, nesting 3):
-  --cognitive N   cognitive complexity (Go: gocognit, C/C++: clang-tidy)
-  --cyclomatic N  cyclomatic complexity, only for languages without a cognitive measure (lizard)
+  --cognitive N   cognitive complexity (Go, with gocognit)
+  --cyclomatic N  cyclomatic complexity, a switch counted once, for the languages without a
+                  cognitive measure (lizard)
   --lines N       lines of code of a function
   --params N      parameters of a function
   --nesting N     deepest nesting of control structures

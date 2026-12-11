@@ -41,13 +41,12 @@ type Adapter interface {
 	// Available says nil when the adapter can run here, or what is missing.
 	Available() error
 	// Measure measures one file. dir is the folder the file belongs in, which differs from path's
-	// when an old version is measured from a copy (C includes are looked up there). A file the
-	// adapter cannot parse is an error.
+	// when an old version is measured from a copy. A file the adapter cannot parse is an error.
 	Measure(path, dir string) ([]Function, error)
 }
 
 // Adapters is the registry, the preferred adapter for a metric first.
-var Adapters = []Adapter{goAdapter{}, clangTidy{}, lizard{}}
+var Adapters = []Adapter{goAdapter{}, lizard{}}
 
 // Limits is the standard: the highest allowed value of each metric. A metric not in it is not checked.
 type Limits map[Metric]int

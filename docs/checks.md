@@ -52,14 +52,14 @@ The `complexity` check holds every function an agent changes to a fixed standard
      "run": ["host", "complexity", "--cognitive", "15", "--cyclomatic", "10", "--lines", "60",
              "--params", "6", "--nesting", "3", "{file}"]}
 
-- **Cognitive complexity** counts branches, and charges more for each level of nesting, so it measures how hard a function is to read. Go is measured inside `host` (gocognit), C and C++ with clang-tidy. Languages without a cognitive measure yet, such as JavaScript and TypeScript, are held to `--cyclomatic` instead, from lizard (a `switch` counts once).
+- **Cognitive complexity** counts branches, and charges more for each level of nesting, so it measures how hard a function is to read. Go is measured inside `host` (gocognit). Languages without a cognitive measure yet, such as C, JavaScript and TypeScript, are held to `--cyclomatic` instead, from lizard (a `switch` counts once).
 - **Lines, parameters and nesting** come from the syntax tree for Go and from lizard for about twenty other languages.
 - **Only what changed since the last commit is judged.** A new function must be within the standard. A changed function that was within it must stay within it. A changed function that was already above it must not get worse. Functions nobody touched are not looked at.
 - **The standard is fixed:** it never tightens or loosens by itself. You change it by editing the numbers in the check.
 - **An exception:** a comment `keel:allow-complexity <reason>` right above a function exempts it, for code that scores high but reads well, such as a table of cases. The report of `keel run` lists every exception a run added.
 - `host complexity --all <file>...` lists every function above the standard, changed or not. The planning command uses it to add a refactoring step before a step that would otherwise have to make such a function worse. `host complexity --doctor` shows which tools are there.
 
-The sandbox image has clang-tidy and lizard. `keel checks run <file>` measures on the host too, with whatever of them the host has.
+The sandbox image has lizard. `keel checks run <file>` measures on the host too: Go always, other languages when the host has lizard.
 
 ## Commands
 

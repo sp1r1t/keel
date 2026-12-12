@@ -231,7 +231,7 @@ func runCheck(dir string, files []string, limits Limits, all bool, w io.Writer) 
 var hintText = map[Metric]string{
 	Cognitive:  "return early instead of nesting, give the body of a loop or a branch its own named function, replace a chain of cases with a table",
 	Cyclomatic: "return early, give branches their own named functions, replace a chain of cases with a table",
-	Lines:      "split the function into steps that each have a name",
+	Lines:      "split the function into steps that each have a name. Do not join lines or put more on one line to get under the limit: a line is at most 120 characters, and a function squeezed that way is still too long",
 	Params:     "group parameters that travel together into a struct",
 	Nesting:    "return early, use continue in loops, move the inner block into its own function",
 }

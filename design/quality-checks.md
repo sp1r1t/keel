@@ -271,3 +271,10 @@ A check that cannot run never counts as passed. But it is not the worker's to fi
 - Complexity: is "not worse" for a function above the standard enough, or should a worker that rewrites most of such a function bring it within the standard? Start with plain "not worse".
 - Complexity for JS/TS: sonarjs (in the project's ESLint) or rust-code-analysis (one binary, maintenance unclear)?
 - Matching old and new functions by name fails on a rename. A renamed function above the standard then counts as new and must meet it, which is strict but safe. Good enough?
+
+## Squeezing is not splitting
+
+In trial 2 (fifth part) the line limit refused one edit per build, and all three agents got back
+under it by joining a multi-line call into one 112 to 149 character line. The hint for the line
+limit now says so: split the function; joining lines does not count, and a line is at most 120
+characters. Projects with eslint add `max-len` at 120 so a squeezed line is refused as well.

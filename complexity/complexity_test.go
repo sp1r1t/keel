@@ -277,3 +277,14 @@ func TestLizardThatCannotStartIsUnavailable(t *testing.T) {
 		t.Fatalf("exit %d: %s", code, out.String())
 	}
 }
+
+// A function over the line limit gets told not to squeeze: in a trial, three of three agents joined
+// a multi-line call into one long line to get a function from 61 back to 60 lines.
+func TestLinesHintSaysSplitNotSqueeze(t *testing.T) {
+	h := hints([]Finding{{File: "a.js", Function: "f", Metric: Lines, Value: 61, Limit: 60, Was: 60}})
+	for _, want := range []string{"split the function", "Do not join lines", "120 characters"} {
+		if !strings.Contains(h, want) {
+			t.Fatalf("hint lacks %q:\n%s", want, h)
+		}
+	}
+}

@@ -177,6 +177,11 @@ func managedSettings() []byte {
 			"CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC": "1",
 			"DISABLE_AUTOUPDATER":                      "1",
 		},
+		// Claude's own permission prompts are off in sandboxes: the sandbox, the regulator (the
+		// PreToolUse hook above, whose deny holds in this mode too) and the budget are the limits.
+		// Only sandboxed sessions get this; Claude on the host keeps its prompts. Workers of
+		// keel run pass their own --permission-mode.
+		"permissions": map[string]string{"defaultMode": "bypassPermissions"},
 	}
 	b, _ := json.MarshalIndent(s, "", "  ")
 	return append(b, '\n')

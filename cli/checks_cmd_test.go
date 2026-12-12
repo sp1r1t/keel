@@ -145,4 +145,7 @@ func TestManagedSettingsRegisterPostToolUse(t *testing.T) {
 	if !strings.Contains(s, `"PostToolUse"`) || !strings.Contains(s, "Edit|MultiEdit|Write") {
 		t.Errorf("managed settings lack the PostToolUse hook: %s", s)
 	}
+	if !strings.Contains(s, `"defaultMode": "bypassPermissions"`) {
+		t.Errorf("sandboxed sessions start without Claude's permission prompts: %s", s)
+	}
 }

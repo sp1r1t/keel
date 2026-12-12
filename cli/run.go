@@ -822,7 +822,14 @@ func (r *planRun) gateWithRepair(ctx context.Context, group string, goal []strin
 			r.logf("group %s: %s is green", group, label)
 			return nil
 		}
-		r.logf("group %s: %s is RED (exit %d)", group, label, code)
+		var why []string
+		if !checksOK {
+			why = append(why, "the quality checks failed")
+		}
+		if code != 0 {
+			why = append(why, fmt.Sprintf("%s exited %d", strings.Join(goal, " "), code))
+		}
+		r.logf("group %s: %s is RED: %s", group, label, strings.Join(why, ", "))
 		if round >= 2 {
 			return fmt.Errorf("the %s of group %s is still red after %d repair rounds:\n%s", label, group, round, lastLines(out, 15))
 		}

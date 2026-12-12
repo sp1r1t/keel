@@ -386,7 +386,11 @@ func accountsList() error {
 		}
 		fmt.Fprintf(w, "%s\t%s\t%s\t%s\t%s\t%s\n", n, def, a.Provider, tilde(a.ConfigDir), login, used)
 	}
-	return w.Flush()
+	if err := w.Flush(); err != nil {
+		return err
+	}
+	printMeasured(s, c, time.Now())
+	return nil
 }
 
 func accountDefault(args []string) error {

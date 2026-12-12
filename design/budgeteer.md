@@ -1,6 +1,6 @@
 # Keel budgeteer: design
 
-Status: design only, nothing built. Extends the per-session token budget (`docs/budget.md`, `cli/budget.go`).
+Status: phase 1 built: measured usage per account (`cli/measured.go`, `keel budget measure`, readings in `keel accounts`). The rest is design. Extends the per-session token budget (`docs/budget.md`, `cli/budget.go`).
 
 ## Purpose
 

@@ -812,6 +812,7 @@ func serveBroker() error {
 	mux.HandleFunc("/v1/mcp/{route}", handleMCP)
 	srv := &http.Server{Addr: c.Listen, Handler: mux, ReadHeaderTimeout: 10 * time.Second}
 	fmt.Fprintf(os.Stderr, "keel broker: listening on %s\n", c.Listen)
+	startMeasuring()
 	return srv.ListenAndServe()
 }
 

@@ -55,6 +55,9 @@ Usage:
                                           and grants) until revoked; 0 stops it
   keel {{b}} revoke <session>            remove grants and a fixed limit
   keel budget hook                        run as a Claude Code hook (stdin JSON)
+  keel budget measure [<account>]         read the account's usage windows from the
+                                          provider now (the broker does this every
+                                          5 minutes while sessions run on it)
 
 <session> is a session ID as listed by keel sessions.
 
@@ -116,6 +119,8 @@ func budget(args []string) error {
 			return errors.New("usage: keel budget status <session> (see keel budget --help)")
 		}
 		return status(args[1])
+	case "measure":
+		return measureCmd(args[1:])
 	case "grant":
 		if len(args) != 3 {
 			return errors.New("usage: keel budget grant <session> <percent> (see keel budget --help)")

@@ -101,6 +101,9 @@ func codexHook(w io.Writer, c *Config, st *State, in HookInput, kind string, now
 	if err != nil || win == nil {
 		return err
 	}
+	if err := recordCodexWindows(in.TranscriptPath, now); err != nil {
+		fmt.Fprintln(os.Stderr, "keel: recording Codex usage:", err)
+	}
 	limit := st.LimitPct + st.granted(now)
 	if used >= limit {
 		deny(w, fmt.Sprintf("Token budget used up: this session used %.1f%% of Codex's %g-hour usage window; its limit is %.1f%%. "+

@@ -2,7 +2,7 @@
 title: Token budget
 summary: How sessions are limited to a share of the 5-hour window, and how to change limits
 order: 8
-commands: [keel budget hook, keel budget status, keel sessions]
+commands: [keel budget hook, keel budget status, keel budget measure, keel sessions]
 related: [sessions, accounts, security, files]
 ---
 
@@ -83,6 +83,18 @@ Agents cannot change their own budget: tool calls that mention the grant, set or
 5. To refuse, it answers with Claude Code's `deny` decision and a reason the agent reads. To allow, it prints nothing.
 
 In a sandbox, the hook is `host --hook`: it forwards the event to the [broker](broker.md), which runs the same logic on the host. The state stays out of the agent's reach.
+
+## Measured usage
+
+Besides its own estimate, Keel reads each account's usage as the provider reports it: the share of the 5-hour and the weekly window used, and when each resets. This is what the provider enforces, including use outside Keel such as claude.ai.
+
+- **Claude:** every model reply carries the account's windows in its headers. Keel's login token cannot read Anthropic's usage page, so the broker sends one minimal Haiku request per account (a few dozen tokens) and reads the headers of the answer.
+- **Only while sessions run:** the broker does this every 5 minutes for each account on which a session's budget hook ran in the last 10 minutes. A request starts a new 5-hour window when none is running, so an idle account is never probed.
+- **Codex:** every Codex transcript reports the account's windows; the budget hook records them as it reads the transcript, without extra requests.
+- `keel accounts` shows each account's latest reading and its age. When the readings cover enough growth of a window, it also shows a measured calibration: Keel-tracked dollars per 1% of the window. Use outside Keel grows the window without Keel seeing the cost, so the measured figure is lower than the true one when you use the account elsewhere.
+- `keel budget measure [<account>]` reads one account now.
+
+The readings do not change any limit yet; they are the base of the budgeteer (`design/budgeteer.md` in the repository).
 
 ## Limits of the budget
 

@@ -689,9 +689,9 @@ func acpErrorAgent(in io.Reader, out io.Writer, cause error) error {
 						"protocolVersion": v,
 						"authMethods":     []any{map[string]any{"id": "cursor_login", "name": "Cursor login", "description": nil}},
 						"agentCapabilities": map[string]any{
-							"loadSession":        true,
-							"mcpCapabilities":    map[string]any{"http": true, "sse": true},
-							"promptCapabilities": map[string]any{"audio": false, "embeddedContext": false, "image": true},
+							"loadSession":         true,
+							"mcpCapabilities":     map[string]any{"http": true, "sse": true},
+							"promptCapabilities":  map[string]any{"audio": false, "embeddedContext": false, "image": true},
 							"sessionCapabilities": map[string]any{"list": map[string]any{}},
 						},
 					}})

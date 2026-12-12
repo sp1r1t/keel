@@ -332,7 +332,6 @@ trap 'kill $pid 2>/dev/null' TERM INT HUP
 (cat <&3 > /dev/null; kill $pid 2>/dev/null) &
 wait $pid`
 
-
 // codexEtc writes the folder sandboxes mount read-only at /etc/codex: managed requirements
 // with Keel's hook, which the agent cannot change. The hook asks the broker before every
 // tool call, as Claude's does. Codex runs managed hooks from their managed_dir.

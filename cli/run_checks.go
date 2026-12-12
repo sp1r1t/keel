@@ -91,11 +91,14 @@ func (r *planRun) gateChecks(ctx context.Context) (string, bool, error) {
 
 // allowances lists the keel:allow-complexity comments the run added, for the report: each is a
 // function exempt from the code health standard, so each deserves a look in review.
-func (r *planRun) allowances() []string {
-	if r.base == "" {
+func (r *planRun) allowances() []string { return allowancesIn(r.worktree, r.base) }
+
+// allowancesIn lists the keel:allow-complexity comments added in worktree since base.
+func allowancesIn(worktree, base string) []string {
+	if base == "" {
 		return nil
 	}
-	diff, err := gitIn(r.worktree, "diff", "--no-ext-diff", "--no-color", "-U0", r.base, "--", ".", ":!.keel")
+	diff, err := gitIn(worktree, "diff", "--no-ext-diff", "--no-color", "-U0", base, "--", ".", ":!.keel")
 	if err != nil {
 		return nil
 	}

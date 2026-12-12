@@ -318,8 +318,11 @@ func newWorkerPool(dir, profile string, accounts ...string) (*workerPool, error)
 	}
 	unlockSandbox()
 	if err := attachWorkerAccounts(p.name, logins); err != nil {
+		prog.Done("")
 		return nil, err
 	}
+	// The status line of the floor's setup ends here: left running, it redraws under the run's log.
+	prog.Done("")
 	return p, nil
 }
 

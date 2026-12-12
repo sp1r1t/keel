@@ -9,7 +9,6 @@ import (
 	"os/exec"
 	"os/signal"
 	"path/filepath"
-	"sort"
 	"strings"
 	"sync"
 	"syscall"
@@ -22,6 +21,7 @@ const runHelpText = `keel run: execute an implementation plan with worker agents
 
   keel run <plan> [options]
   keel run status <plan>
+  keel run report <plan>                show the report of the plan's last run again
   keel run clean [--profile <p>] [<folder>]
 
 <plan> is a path, or a name for plans/<name>.md. Plan it first with an agent, check it with
@@ -114,6 +114,9 @@ func planRunCmd(args []string) error {
 	}
 	if args[0] == "status" {
 		return runStatus(args[1:])
+	}
+	if args[0] == "report" {
+		return runReportCmd(args[1:])
 	}
 	if args[0] == "clean" {
 		return runClean(args[1:])
@@ -276,9 +279,10 @@ func runPlan(ctx context.Context, o runOpts) error {
 		}
 	}
 	appendProgress(r.progress, ProgressLine{Run: r.id, Kind: "runEnded", Ended: ended, Said: said})
-	rep := r.report(ended, said)
-	fmt.Print("\n" + rep)
-	os.WriteFile(strings.TrimSuffix(o.planPath, filepath.Ext(o.planPath))+".report.md", []byte(rep), 0o644)
+	prog.Done("")
+	term, md := r.report()
+	fmt.Print("\n" + term)
+	os.WriteFile(strings.TrimSuffix(o.planPath, filepath.Ext(o.planPath))+".report.md", []byte(md), 0o644)
 	if ended == "completed" && o.clean {
 		if err := cleanProject(repo, o.profile); err != nil {
 			r.logf("cleaning up: %v", err)
@@ -968,64 +972,12 @@ func oneLine(s string) string {
 	return s
 }
 
-// report is the text printed at the end of a run and written next to the plan.
-func (r *planRun) report(ended, said string) string {
-	var b strings.Builder
-	fmt.Fprintf(&b, "# Run %s of %s: %s\n\n", r.id, r.name, ended)
-	if said != "" {
-		fmt.Fprintf(&b, "Stopped because: %s\n\n", said)
-	}
-	fmt.Fprintf(&b, "Branch: %s (never merged or pushed by Keel)\n\n## Steps\n\n", r.branch)
-	sent := append([]string(nil), r.sent...)
-	sort.Slice(sent, func(i, j int) bool { return sent[i] < sent[j] })
-	for _, s := range r.sent {
-		rec := r.records[s]
-		if rec == nil {
-			continue
-		}
-		fmt.Fprintf(&b, "- step %s (%s): %s\n", s, r.steps[s].Title, rec.report)
-	}
-	if allowed := r.allowances(); len(allowed) > 0 {
-		fmt.Fprintf(&b, "\n## Exceptions to the code health standard\n\nFunctions this run exempted with %s; look at each:\n\n- %s\n", "`keel:allow-complexity`", strings.Join(allowed, "\n- "))
-	}
-	last := lastOfKind(readProgress(r.progress), r.id, "check")
-	if last != nil {
-		fmt.Fprintf(&b, "\n## Check agent\n\n")
-		if last.Error != "" {
-			fmt.Fprintf(&b, "No usable answer: %s\n", last.Error)
-		}
-		for _, c := range last.Claims {
-			fmt.Fprintf(&b, "- step %s: %s. %s\n  evidence: %s\n", c.Step, c.Answer, c.Claim, c.Evidence)
-			if c.Repair != "" {
-				fmt.Fprintf(&b, "  repair: %s; to see it: %s\n", c.Repair, c.Inspect)
-			}
-		}
-		for _, f := range last.PlanFaults {
-			fmt.Fprintf(&b, "- plan fault: %s\n", f.Fault)
-		}
-	}
-	fmt.Fprintf(&b, "\n## Cost\n\nTokens by kind of agent (a cache read costs a tenth of an input token; the cost is the list price, not what a subscription is charged):\n\n")
-	kinds := make([]string, 0, len(r.totals))
-	for k := range r.totals {
-		kinds = append(kinds, k)
-	}
-	sort.Strings(kinds)
-	var all Usage
-	for _, k := range kinds {
-		u := r.totals[k]
-		fmt.Fprintf(&b, "- %s: input %d, cache write %d, cache read %d, output %d\n", k, u.Input, u.CacheWrite, u.CacheRead, u.Output)
-		all.Input += u.Input
-		all.CacheWrite += u.CacheWrite
-		all.CacheRead += u.CacheRead
-		all.Output += u.Output
-	}
-	fmt.Fprintf(&b, "- total: input %d, cache write %d, cache read %d, output %d, about $%.2f\n", all.Input, all.CacheWrite, all.CacheRead, all.Output, r.cost)
-	if ended == "completed" {
-		fmt.Fprintf(&b, "\nReview: git log %s, git diff %s..%s\n", r.branch, r.base[:min(8, len(r.base))], r.branch)
-	} else {
-		fmt.Fprintf(&b, "\nThe worktree %s is kept; keel run %s continues from the progress file.\n", r.worktree, r.name)
-	}
-	return b.String()
+// report builds the run's report from the progress file: one for the terminal, one in Markdown for
+// the file next to the plan.
+func (r *planRun) report() (terminal, markdown string) {
+	rep := buildReport(readProgress(r.progress), r.id, r.name, stepTitles(r.text))
+	rep.Worktree, rep.Allowances = r.worktree, r.allowances()
+	return rep.terminal(reportWidth(), style{color: colorWanted(false)}), rep.markdown()
 }
 
 func lastOfKind(lines []ProgressLine, run, kind string) *ProgressLine {

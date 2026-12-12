@@ -67,7 +67,7 @@ keel run <plan>
 4. runs each group's stages in order: one worker agent per step, at the same time up to `--parallel`, each allowed to edit only its step's files (see run modes below for one agent per group or per plan);
 5. after each group runs the **gate**, started by the program in the factory floor: the quality checks again, on every file the group changed, and a makefile goal. Green: the group is committed to the branch. A check that could not run stops the run, because no agent can fix that. Red: one repair agent is started, steps it names are sent back, and the gate runs again, twice at most, then the run halts;
 6. after the last group runs the **final gate**, then the **check agent**: a read-only agent that tries to refute the claim of every step ("held", "not held", "not provable") and checks that the plan agrees with itself;
-7. prints a report and writes it to `plans/<name>.report.md`, and detaches the worktree from the branch so that you can check the branch out or merge it.
+7. prints a report and writes it to `plans/<name>.report.md` (`keel run report <plan>` shows it again; on a terminal it is wrapped to the window, with a mark per step and claim, ✓ done, ! something to look at, ✗ not done or not held, and the cost in aligned columns), and detaches the worktree from the branch so that you can check the branch out or merge it.
 
 Keel never merges and never pushes. Review with `git log keel/<name>` and `git diff`, then merge it yourself.
 

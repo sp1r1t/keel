@@ -9,8 +9,8 @@
 #      (Co-Authored-By, "Generated with").
 #   3. Author: Julian Konrath with the public GitHub address, never a private mail address.
 #   4. Checks: gofmt on the whole tree (formatting is a hard gate), bash -n for staged shell
-#      scripts, and go vet and go test ./... when Go changed. Set KEEL_COMMIT_SKIP_TESTS=1 to skip only the tests,
-#      for example for a docs-only fix while the tests need a sandbox you do not have.
+#      scripts, and go vet and go test ./... when Go changed. KEEL_COMMIT_SKIP_TESTS=1 skips only
+#      the tests, for example for a docs-only fix while the tests need a sandbox you do not have.
 #   5. Commit, and print the new commit.
 #
 # The hooks in .githooks repeat steps 2 and 3, so a plain git commit is held to the same rules;

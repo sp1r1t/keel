@@ -142,6 +142,21 @@ Later phase. LAN-only page served by the budgeteer: accounts with their windows,
 4. **Web interface.**
 5. **More providers:** Cursor, API keys, then switch suggestions.
 
+## Phase 2a: build plan
+
+Phase 2a brings extensions forward from phase 3: dollar limits as small as these only work with them.
+
+1. **Unit for the user: percent of a Pro window.** Limits are kept in budget dollars; the user sees and enters them as percent of a Pro 5-hour window (`pro_usd_per_pct` in the budget config, default 0.158). The grant and set commands take Pro percent; existing grants keep their number and expire within one window.
+2. **Kinds in the budget config:** `base_pro_pct` per kind (defaults: `main` 25, `worker` 6.25), `subagent_pro_pct` (6.25), `extension_ceiling` (8), `control` with no limit. A kind entry without `base_pro_pct` gets the default of its name.
+3. **Kind per session:** the kind is decided in this order: `KEEL_KIND` of the session, the sandbox's `--kind`, `default_kind`. In a sandbox `KEEL_KIND` reaches the broker as the header `X-Keel-Kind`, sent by `host --hook` like `X-Keel-Account`. `keel start` and `keel-claude` pass the host's `KEEL_KIND` into the sandbox with `--env`, as they do `KEEL_ACCOUNT`; `agentEnv` in `cli/worker.go` sets `KEEL_KIND=worker` for the orchestrator's agents.
+4. **Reserve per account:** `reserve_pct` in each account's entry of the budget config (default 5 when its calibration is above $0.50 per 1%, a Max plan; 10 otherwise). The account's room is 100 minus reserve minus the higher of its measured 5-hour and weekly use (latest reading younger than 15 minutes), or minus its Keel-tracked estimate when there is no such reading.
+5. **The hook, for a non-control session:** no room: deny ("account reserve reached"), and the session is `waiting`. Used at or over its limit: when there is room and the limit is below the ceiling, add one base limit (an extension) and allow; otherwise deny. Limit = base + extensions + grants, or the set limit.
+6. **Subagents:** entries record the subagent they came from (`agent` in the state). A `PreToolUse` call with an `agent_id` is also checked against that subagent's own limit (`subagent_pro_pct`, with its own extensions), in the same way. Its use keeps counting against the session.
+7. **Control sessions:** never denied for budget; the subagent count (2 at once) and the guard on Keel's files still apply. When the session's use passes 10%, 25% and 50% of the account's window, the hook allows the call and returns a `systemMessage` saying so, once per threshold per window.
+8. **Registry:** SQLite (`modernc.org/sqlite`) as `registry.db` next to the per-session budget state, WAL mode, busy timeout. Table `sessions` (id, account, kind, cwd, transcript, first_seen, last_seen, used_usd, limit_usd, extensions, state, reason), updated on every hook call; table `events` (time, session, type, usd, detail) for extensions, refusals and warnings. The transcript reading offsets stay in the per-session JSON.
+9. **Commands:** `keel budget sessions` lists the registry: per session one line with account, kind, state, use and limit in Pro percent, last action. `keel budget status` shows extensions and the account's room.
+10. **Docs:** `docs/budget.md` rewritten for dollar limits shown in Pro percent, extensions, reserve, control sessions and the registry.
+
 ## Open questions
 
 - Priority set per session by the user, in the web interface.

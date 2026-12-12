@@ -338,3 +338,32 @@ Reading: on this feature, planning plus a factory costs about twice as much as v
 predictability (same interface, same quality, no real bug in three builds), not savings. The
 workshop's promised saving needs work one session cannot carry. Next: a short spec of the
 interface and the failure paths instead of a full plan, against vibe.
+
+### Trial 2, fifth part: plan + Keel with the code health check
+
+Same as the fourth part's Keel arm, but with the `quality-checks` branch (`keel-qc`, image
+`keel:quality`): next to eslint, `host complexity` refuses an edit that makes a changed function
+worse than cognitive 15, cyclomatic 10, 60 lines, 6 parameters or nesting 3. Three builds.
+
+The first attempt measured nothing. lizard lived under `/opt`, which the sandbox may not read. The
+check called that "does not parse", so it refused every edit and turned the gate red. The image
+also left out pygments, which lizard 1.26 imports at start. Fixed on the branch: lizard under
+`/usr/local/lib` with pygments, a lizard that cannot start is a missing tool (exit 125, unchecked),
+and the preflight runs `lizard --version` in the factory floor.
+
+- **Cost:** $1.05, $1.11, $1.09 (average $1.08), against $1.10 without the check; 478 to 500 s.
+- **Hidden tests:** 7 of 7 in every run. Final gate green in all three runs, three times each.
+- **What the check refused:** in each build, step 1.5 added one line to `createApp` in `src/app.js`,
+  which was at exactly 60 lines. All three agents squeezed a multi-line call onto one 112 to 149
+  character line instead of splitting the function. One reported it as a blocker and named the
+  next step that would hit it.
+- **Blind review of all nine builds together** (`blind8-key.txt`, problem statement only, names not
+  counted): with the check 8, 8, 7.5 (average 7.8); Keel without it 8, 7.5, 7.5 (7.7); vibe 8.5,
+  7, 6.5 (7.3). The reviewer marked the squeezed `app.js` line as a weakness in all three builds
+  with the check. Vibe-2's foreign-key bug was found again; no Keel build has a real bug.
+
+Reading: the check costs nothing and the guarded code scores the same; the differences are noise.
+Its one refusal per build made the code slightly worse, because a line limit counts lines and an
+agent can join them. Next: let the line limit ignore formatting (count statements or tokens), or
+tell the agent at the refusal that joining lines is not a fix and the function needs splitting;
+add a line-length rule to eslint so a squeeze is refused too.

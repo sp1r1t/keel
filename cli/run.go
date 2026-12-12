@@ -359,12 +359,26 @@ func switchWorktree(repo, dir, branch string) error {
 }
 
 // dirtyFiles lists changed and untracked files of a worktree, leaving out .keel, which Keel fills.
+// It reads git status -z untrimmed: the status column starts with a space for a file changed but
+// not staged, and trimming the output once cut the first file's name ("src/app.js" became
+// "rc/app.js"), so the gate never checked it.
 func dirtyFiles(dir string) []string {
-	out, _ := gitIn(dir, "status", "--porcelain", "--untracked-files=all")
+	out, err := exec.Command("git", "-C", dir, "status", "--porcelain", "-z", "--untracked-files=all").Output()
+	if err != nil {
+		return nil
+	}
 	var files []string
-	for _, l := range strings.Split(out, "\n") {
-		if len(l) > 3 && !strings.HasPrefix(l[3:], ".keel/") {
-			files = append(files, l[3:])
+	entries := strings.Split(string(out), "\x00")
+	for i := 0; i < len(entries); i++ {
+		e := entries[i]
+		if len(e) < 4 {
+			continue
+		}
+		if e[0] == 'R' || e[0] == 'C' {
+			i++ // a rename or copy is followed by its old name
+		}
+		if f := e[3:]; !strings.HasPrefix(f, ".keel/") {
+			files = append(files, f)
 		}
 	}
 	return files

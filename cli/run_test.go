@@ -138,3 +138,26 @@ func TestMultiStepPrompt(t *testing.T) {
 		t.Fatalf("stepsAnswerSchema is not JSON: %v", err)
 	}
 }
+
+// The first file of git status starts with a space when it is changed but not staged; a trimmed
+// read once cut it to "rc/app.js", so the gate skipped src/app.js in every run.
+func TestDirtyFilesKeepsTheFirstName(t *testing.T) {
+	repo := t.TempDir()
+	gitT(t, repo, "init", "-q", "-b", "main")
+	for _, f := range []string{"src/app.js", "src/b.js", "old.txt", ".keel/plan.md"} {
+		os.MkdirAll(filepath.Dir(filepath.Join(repo, f)), 0o755)
+		os.WriteFile(filepath.Join(repo, f), []byte("a\n"), 0o644)
+	}
+	gitT(t, repo, "add", "-A")
+	gitT(t, repo, "commit", "-q", "-m", "one")
+	os.WriteFile(filepath.Join(repo, "src/app.js"), []byte("b\n"), 0o644) // " M": changed, not staged
+	os.WriteFile(filepath.Join(repo, "src/b.js"), []byte("b\n"), 0o644)
+	gitT(t, repo, "add", "src/b.js")                                      // "M ": staged
+	gitT(t, repo, "mv", "old.txt", "z new.txt")                           // "R ": renamed, with a space
+	os.WriteFile(filepath.Join(repo, "src/new.js"), []byte("n\n"), 0o644) // "??": untracked
+	os.WriteFile(filepath.Join(repo, ".keel/plan.md"), []byte("b\n"), 0o644)
+	got := strings.Join(dirtyFiles(repo), ",")
+	if got != "src/app.js,src/b.js,z new.txt,src/new.js" {
+		t.Fatal(got)
+	}
+}

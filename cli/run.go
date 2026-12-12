@@ -682,6 +682,7 @@ func (r *planRun) runSteps(ctx context.Context, group string, nums []string, rew
 		if i == 0 && res != nil { // the agent's usage is counted once, on its first step
 			u := res.Usage
 			line.Session, line.Usage, line.CostUSD, line.Turns, line.Denials = res.SessionID, &u, res.CostUSD, res.Turns, res.Denials
+			line.Refused = res.Refused
 		}
 		rec := &stepRecord{}
 		answer, perr := ParseWorkerAnswer(byStep[n])
@@ -705,6 +706,7 @@ func (r *planRun) runSteps(ctx context.Context, group string, nums []string, rew
 		r.mu.Unlock()
 	}
 	r.logf("steps %s: agent answered (%d turns, %d refused tool calls, $%.2f)", strings.Join(nums, ", "), res.Turns, res.Denials, res.CostUSD)
+	r.logRefused(res)
 }
 
 func (r *planRun) runStep(ctx context.Context, group, num string, siblings []string, rework string) {
@@ -750,6 +752,7 @@ func (r *planRun) runStep(ctx context.Context, group, num string, siblings []str
 	if res != nil {
 		u := res.Usage
 		line.Session, line.Usage, line.CostUSD, line.Turns, line.Denials = res.SessionID, &u, res.CostUSD, res.Turns, res.Denials
+		line.Refused = res.Refused
 	}
 	var answer *WorkerAnswer
 	if err == nil {
@@ -776,6 +779,7 @@ func (r *planRun) runStep(ctx context.Context, group, num string, siblings []str
 	}
 	finish(line, rep)
 	r.logf("step %s: %s (%d turns, %d refused tool calls, $%.2f)", num, answer.Status, res.Turns, res.Denials, res.CostUSD)
+	r.logRefused(res)
 }
 
 type gateAnswer struct {
@@ -850,6 +854,7 @@ func (r *planRun) gateWithRepair(ctx context.Context, group string, goal []strin
 		if res != nil {
 			u := res.Usage
 			line.Session, line.Usage, line.CostUSD, line.Turns, line.Denials, line.Answer = res.SessionID, &u, res.CostUSD, res.Turns, res.Denials, res.Answer
+			line.Refused = res.Refused
 		}
 		var ans gateAnswer
 		if err == nil {
@@ -861,7 +866,8 @@ func (r *planRun) gateWithRepair(ctx context.Context, group string, goal []strin
 			return fmt.Errorf("the repair agent of group %s gave no usable answer: %v", group, err)
 		}
 		appendProgress(r.progress, line)
-		r.logf("group %s: repair agent: %s", group, oneLine(ans.Summary))
+		r.logf("group %s: repair agent answered (%d turns, %d refused tool calls, $%.2f): %s", group, res.Turns, res.Denials, res.CostUSD, oneLine(ans.Summary))
+		r.logRefused(res)
 		if !ans.Green && len(ans.NeedsRework) == 0 && ans.Blocked != "" && strings.ToLower(ans.Blocked) != "none" {
 			return fmt.Errorf("the repair agent of group %s is blocked: %s", group, ans.Blocked)
 		}
@@ -915,6 +921,7 @@ func (r *planRun) runCheck(ctx context.Context) error {
 	if res != nil {
 		u := res.Usage
 		line.Session, line.Usage, line.CostUSD, line.Turns, line.Denials = res.SessionID, &u, res.CostUSD, res.Turns, res.Denials
+		line.Refused = res.Refused
 	}
 	var ans checkAnswer
 	if err == nil {
@@ -1106,4 +1113,15 @@ func runClean(args []string) error {
 	}
 	fmt.Printf("removed the factory worktree and sandbox of %s; branches keel/* stay\n", repo)
 	return nil
+}
+
+// logRefused lists an agent's refused tool calls under its answer, so a run shows what the guards
+// stopped, not only how often.
+func (r *planRun) logRefused(res *WorkerResult) {
+	if res == nil {
+		return
+	}
+	for _, x := range res.Refused {
+		r.logf("  refused: %s", x)
+	}
 }

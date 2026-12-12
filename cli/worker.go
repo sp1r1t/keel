@@ -53,7 +53,8 @@ type WorkerResult struct {
 	Usage      Usage
 	Turns      int
 	DurationMS int
-	Denials    int // tool calls a permission rule refused
+	Denials    int      // tool calls a permission rule refused
+	Refused    []string // what each refused call was: tool and command or file
 }
 
 // workerAnswerSchema is the answer of a worker: it is the record of the step.
@@ -190,13 +191,16 @@ func parseClaudeResult(raw []byte) (*WorkerResult, error) {
 		Usage     Usage           `json:"usage"`
 		Turns     int             `json:"num_turns"`
 		Duration  int             `json:"duration_ms"`
-		Denials   []any           `json:"permission_denials"`
+		Denials   []denial        `json:"permission_denials"`
 		Terminal  string          `json:"terminal_reason"`
 	}
 	if err := json.Unmarshal(bytes.TrimSpace(raw), &r); err != nil {
 		return nil, fmt.Errorf("the agent printed no result: %v", err)
 	}
 	out := &WorkerResult{SessionID: r.SessionID, CostUSD: r.Cost, Usage: r.Usage, Turns: r.Turns, DurationMS: r.Duration, Denials: len(r.Denials)}
+	for _, d := range r.Denials {
+		out.Refused = append(out.Refused, d.String())
+	}
 	if r.IsError || r.Subtype != "success" {
 		msg := r.Result
 		if msg == "" {
@@ -215,6 +219,26 @@ func parseClaudeResult(raw []byte) (*WorkerResult, error) {
 	}
 	out.Answer = answer
 	return out, nil
+}
+
+// denial is one tool call Claude reports as refused.
+type denial struct {
+	Tool  string         `json:"tool_name"`
+	Input map[string]any `json:"tool_input"`
+}
+
+// String names the call in one short line: the tool, and its command, file or pattern.
+func (d denial) String() string {
+	for _, k := range []string{"command", "file_path", "path", "pattern", "url"} {
+		if v, ok := d.Input[k].(string); ok && v != "" {
+			v = strings.Join(strings.Fields(v), " ")
+			if len(v) > 160 {
+				v = v[:160] + "..."
+			}
+			return d.Tool + ": " + v
+		}
+	}
+	return d.Tool
 }
 
 // WorkerAnswer is the typed answer of a worker.

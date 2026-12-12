@@ -9,7 +9,7 @@ import (
 // A trimmed copy of what `claude -p --output-format json --json-schema` printed (Claude Code 2.1.339).
 const sampleResult = `{"duration_api_ms":6066,"stop_reason":"tool_use","session_id":"899a5a6f-0ec8-4955-8116-4a97744a5b4d",
 "total_cost_usd":0.00575014,"usage":{"input_tokens":6,"cache_creation_input_tokens":24710,"cache_read_input_tokens":24344,"output_tokens":598},
-"permission_denials":[{"tool_name":"Bash"}],"terminal_reason":"completed","is_error":false,"num_turns":3,"subtype":"success",
+"permission_denials":[{"tool_name":"Bash","tool_input":{"command":"npx   jest\n --ci"}}],"terminal_reason":"completed","is_error":false,"num_turns":3,"subtype":"success",
 "result":"{\"status\":\"done\",\"summary\":\"ok\"}","structured_output":{"step":"1.1","status":"done","summary":"ok","filesWritten":["a.go"]},
 "type":"result","duration_ms":4200}`
 
@@ -18,7 +18,8 @@ func TestParseClaudeResult(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if r.SessionID != "899a5a6f-0ec8-4955-8116-4a97744a5b4d" || r.Usage.CacheRead != 24344 || r.Usage.Output != 598 || r.Turns != 3 || r.Denials != 1 || r.DurationMS != 4200 {
+	if r.SessionID != "899a5a6f-0ec8-4955-8116-4a97744a5b4d" || r.Usage.CacheRead != 24344 || r.Usage.Output != 598 || r.Turns != 3 || r.Denials != 1 || r.DurationMS != 4200 ||
+		len(r.Refused) != 1 || r.Refused[0] != "Bash: npx jest --ci" {
 		t.Fatalf("%+v", r)
 	}
 	a, err := ParseWorkerAnswer(r.Answer)

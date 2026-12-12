@@ -56,12 +56,13 @@ type ProgressLine struct {
 	PlanFaults []PlanFault `json:"planFaults,omitempty"`
 
 	// every agent line
-	Session string  `json:"session,omitempty"`
-	Usage   *Usage  `json:"usage,omitempty"`
-	CostUSD float64 `json:"costUsd,omitempty"`
-	Turns   int     `json:"turns,omitempty"`
-	Denials int     `json:"denials,omitempty"`
-	Error   string  `json:"error,omitempty"`
+	Session string   `json:"session,omitempty"`
+	Usage   *Usage   `json:"usage,omitempty"`
+	CostUSD float64  `json:"costUsd,omitempty"`
+	Turns   int      `json:"turns,omitempty"`
+	Denials int      `json:"denials,omitempty"`
+	Refused []string `json:"refused,omitempty"` // each refused tool call: tool and command or file
+	Error   string   `json:"error,omitempty"`
 
 	// runEnded
 	Ended string `json:"ended,omitempty"` // completed, halted, stopped

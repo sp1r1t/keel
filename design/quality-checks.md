@@ -162,7 +162,7 @@ Old code thus improves only where work happens, as steps you can see in the plan
 
 Set in the check's command in `checks.json`, which the agent cannot edit (`.keel` is read-only in the sandbox):
 
-    host complexity --cognitive 15 --lines 60 --params 6 --nesting 3 {file}
+    host complexity --cognitive 15 --lines 100 --params 6 --nesting 3 {file}
 
 - **Cognitive complexity** (Sonar's measure) is the main one. Unlike cyclomatic complexity it charges for nesting, so a branch in a loop in a branch costs more than three branches in a row, and a flat `switch` counts once. That matches what makes code hard to read.
 - **Lines and parameters** come from lizard, for every language.
@@ -267,7 +267,7 @@ A check that cannot run never counts as passed. But it is not the worker's to fi
 - Does a `--fix` that rewrites a file the agent just edited confuse the agent's own view of the file? The reference relies on it working; test it with Claude's edit tool before committing to it.
 - Should the check's runs be logged so you can see how often checks fire and whether the next edit fixes them? That would give a number for "less review". The sandbox's `.keel` is read-only, so the log would go to the agent home, which is writable.
 - Does `advise` severity earn its place, or is block-or-nothing simpler?
-- Complexity: start the limits at cognitive 15, 60 lines, 6 parameters, nesting 3, or tighter for new code? Keel's own code says 15 is strict for `cli/` and fine elsewhere.
+- Complexity: start the limits at cognitive 15, 100 code lines (decided: 60 was too tight; blank lines and comments do not count), 6 parameters, nesting 3, or tighter for new code? Keel's own code says 15 is strict for `cli/` and fine elsewhere.
 - Complexity: is "not worse" for a function above the standard enough, or should a worker that rewrites most of such a function bring it within the standard? Start with plain "not worse".
 - Complexity for JS/TS: sonarjs (in the project's ESLint) or rust-code-analysis (one binary, maintenance unclear)?
 - Matching old and new functions by name fails on a rename. A renamed function above the standard then counts as new and must meet it, which is strict but safe. Good enough?

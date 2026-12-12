@@ -52,7 +52,7 @@ var Adapters = []Adapter{goAdapter{}, lizard{}}
 type Limits map[Metric]int
 
 // DefaultLimits is the standard when a check names none.
-var DefaultLimits = Limits{Cognitive: 15, Cyclomatic: 10, Lines: 60, Params: 6, Nesting: 3}
+var DefaultLimits = Limits{Cognitive: 15, Cyclomatic: 10, Lines: 100, Params: 6, Nesting: 3}
 
 func (l Limits) String() string {
 	var parts []string

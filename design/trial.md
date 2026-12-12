@@ -399,3 +399,32 @@ function it hits is the app's wiring, which reads fine at 61 lines, and splittin
 as churn. A size limit on a composition root measures the wrong thing. Next: exempt or raise the
 limit for wiring functions (or count statements), and judge the check on a feature with real logic
 to split.
+
+### Trial 2, seventh part: a formatter as a hard gate, 100 lines, serial integration tests
+
+Keel (`quality-checks`): a check can be marked as a formatter; it runs before the other checks and
+formats on every edit, and `keel run` refuses to start a plan that writes code no formatter covers.
+The default function length is 100 code lines (blank lines and comments do not count). Runs now log
+each refused tool call. App setup (`tpl-round4.bundle`): Prettier at 120 columns in the app's style
+(tabs counted as 4 like eslint), the base formatted once; eslint `max-len` 120, skipping URLs,
+strings, template literals and regular expressions; integration tests one file at a time, as they
+share one server.
+
+- **Cost:** $1.12, $1.07, $1.00 (average $1.06): the cheapest Keel round, against $1.10 without the
+  code health check and $1.21 and $1.27 in rounds 2 and 3.
+- **Gates:** no red gate, no repair agent. Final gate green in 9 of 9 runs; the settings race is gone.
+- **Hidden tests:** 7 of 7 in every run. All code passes `prettier --check`.
+- **`createApp`:** one added line, 61 lines, under the new limit: no split, no churn.
+- **Refused tool calls:** 24 in three builds. Most were file edits through the shell (python
+  heredocs, `sed -i`, `cat >`), sent to the edit tools so the checks see them. A few look like reads
+  or test runs; the run does not record the regulator's reason, so that is the next thing to log.
+- **Blind review** (`blind10-key.txt`, four earlier builds as anchors): round 4 8.5, 7.5, 7.5
+  (7.8). Anchors: vibe-1 8.5 (8.5 before), Keel-1 8 (7.5), round-2 build 8 (7.5), round-3 build 7.5
+  (7.5); this reviewer scored half a point higher on two anchors. No real bug in any build. The two
+  7.5s were marked down for a test that asserts the deadline is exactly 0 at the start as flaky
+  under parallel runs; with integration tests now serial it no longer is.
+
+Reading: with a formatter deciding the layout and a function limit that fits wiring code, the code
+health check costs nothing (cheaper than without it, on three builds) and adds no churn. Quality is
+level with the best earlier Keel builds; it does not move past them on this feature. Next: record
+the regulator's reason for each refusal, and stop refusing reads and test runs.

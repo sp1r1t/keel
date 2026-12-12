@@ -1,0 +1,8 @@
+#!/usr/bin/env bash
+# pre-commit: Keel commits carry the public GitHub address, never a private one (see scripts/commit).
+set -euo pipefail
+want="1295554+sp1r1t@users.noreply.github.com"
+for who in GIT_AUTHOR_IDENT GIT_COMMITTER_IDENT; do
+	mail=$(git var $who | sed -n 's/.*<\(.*\)>.*/\1/p')
+	[ "$mail" = "$want" ] || { echo "pre-commit: $who is <$mail>; Keel commits use <$want> (git config user.email $want, or scripts/commit)" >&2; exit 1; }
+done

@@ -1,0 +1,12 @@
+#!/usr/bin/env bash
+# commit-msg: Keel's message rules (see scripts/commit). $1 is the message file.
+set -euo pipefail
+f=$1
+body=$(grep -v '^#' "$f" || true)
+subject=$(printf '%s\n' "$body" | sed -n '/./{p;q}')
+fail() { echo "commit-msg: $*" >&2; exit 1; }
+[ -n "$subject" ] || fail "the message is empty"
+[ ${#subject} -le 72 ] || fail "the subject is ${#subject} characters; keep it at most 72"
+if printf '%s\n' "$body" | grep -qiE '^co-authored-by:|generated with|noreply@anthropic\.com'; then
+	fail "no Co-Authored-By or tool credit lines in Keel commits; remove them"
+fi

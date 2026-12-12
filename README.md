@@ -54,6 +54,10 @@ Install `openshell-bin` from the AUR, then put the container driver from the mat
 
 Debian, Ubuntu and Fedora: use the official OpenShell installer.
 
+## Committing
+
+Commit with `scripts/commit`; `scripts/commit --help` lists the steps every commit goes through.
+
 ## License
 
 Copyright 2026 Julian Konrath. Licensed under the [Apache License, Version 2.0](LICENSE).

@@ -367,3 +367,35 @@ Its one refusal per build made the code slightly worse, because a line limit cou
 agent can join them. Next: let the line limit ignore formatting (count statements or tokens), or
 tell the agent at the refusal that joining lines is not a fix and the function needs splitting;
 add a line-length rule to eslint so a squeeze is refused too.
+
+### Trial 2, sixth part: the line limit says "split", eslint max-len 120, and a gate bug
+
+Two changes after the fifth part: the hint for the line limit now tells the agent that joining lines
+does not count (a line is at most 120 characters) and that the function needs splitting, and the
+app's eslint gets `max-len` 120 (the 14 longer lines already in the code wrapped in the arm setup).
+
+**Round 2** (`t2-l1..3`): $1.19, $1.26, $1.18; 7 of 7 hidden tests and a green final gate in all
+three. No agent joined lines. Two split `createApp` (into `useReservations`, `mountSetupRoutes`);
+the third did not join lines either, left `createApp` at 61 lines and reported a blocker, and the
+gate was still green. Cause: `gitIn` trims its output, which took the leading space off the first
+`git status --porcelain` line, so `src/app.js` became `rc/app.js` and the gate skipped it as
+deleted. Every gate in every run until then skipped the first changed file of its group; the
+checks during editing hid it. Fixed on main (`dirtyFiles` reads `git status -z` untrimmed).
+
+**Round 3** (`t2-m1..3`, fixed gate): $1.25, about $1.31 and $1.24 (the two repair agents about
+$0.08 each); 7 of 7 hidden tests in all three; the final gate failed once in three runs on the
+known shared-settings race. One build split `createApp` itself; in two the gate went red on
+`createApp` at 61 lines, and a repair agent split it in about 20 s, after which the gate was green.
+
+**Blind review** (`blind9-key.txt`): the six new builds and three earlier ones as anchors, problem
+statement only. Anchors: vibe-1 8.5 (8.5 before), Keel-1 7.5 (7.5), quality-1 7 (8; its squeezed
+line now marked down). Round 2: 7.5, 7.5, 7.5. Round 3: 7.5, 7, 7. No real bug in any build. The
+reviewer counted extractions made only to fit the limit as a weakness, and both repaired builds
+carry a formatting slip (`createApp =function`) that no check catches.
+
+Reading: the hint works (no squeezing in six builds) and the gate now holds the limit. But on this
+feature the limit costs about 15 cents per build and does not raise the blind score: the one
+function it hits is the app's wiring, which reads fine at 61 lines, and splitting it to fit reads
+as churn. A size limit on a composition root measures the wrong thing. Next: exempt or raise the
+limit for wiring functions (or count statements), and judge the check on a feature with real logic
+to split.

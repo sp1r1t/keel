@@ -198,7 +198,7 @@ func TestPreflight(t *testing.T) {
 	}
 	p := Preflight(root, []string{"a.txt", "new/b.txt", "x.js"}, sets)
 	if len(p) != 2 || !strings.Contains(p[0], "definitely-not-installed-xyz is not installed") || !strings.Contains(p[0], "2 files") ||
-		!strings.Contains(p[1], "node_modules/.bin/eslint is not installed in the project") {
+		!strings.Contains(p[1], "node_modules/.bin/eslint is not installed in the factory worktree") {
 		t.Errorf("got %q", p)
 	}
 	defer func() { Doctor = nil }()

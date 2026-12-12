@@ -259,6 +259,9 @@ func runPlan(ctx context.Context, o runOpts) error {
 	if err := r.prepareWorktree(); err != nil {
 		return err
 	}
+	if err := r.setupProject(ctx); err != nil {
+		return err
+	}
 	if err := r.preflightChecks(ctx, r.planFiles(complete)); err != nil {
 		return err
 	}
@@ -330,6 +333,10 @@ func (r *planRun) prepareWorktree() error {
 // branch that exists is continued; a new one starts at the repository's current commit. A worktree
 // with uncommitted work of another branch (a halted run) is never overwritten.
 func switchWorktree(repo, dir, branch string) error {
+	if _, err := gitIn(repo, "rev-parse", "--verify", "--quiet", "HEAD"); err != nil {
+		return errors.New("the repository has no commit yet, so the plan's branch has nothing to start from. " +
+			"Commit the project setup and the plan (git add -A && git commit), then run again")
+	}
 	if _, err := os.Stat(filepath.Join(dir, ".git")); err != nil {
 		if err := os.MkdirAll(filepath.Dir(dir), 0o755); err != nil {
 			return err

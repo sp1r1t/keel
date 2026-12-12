@@ -501,15 +501,20 @@ func checksRun(args []string) error {
 // healthGlobs are the file patterns of the languages the code health check measures that the
 // project has, from its tracked files.
 func healthGlobs(dir string) []string {
-	out, err := exec.Command("git", "-C", dir, "ls-files").Output()
-	if err != nil {
-		return nil
-	}
 	langs := []struct{ exts []string }{{[]string{".go"}}, {[]string{".c", ".h"}}, {[]string{".js", ".mjs", ".cjs", ".jsx"}},
 		{[]string{".ts", ".tsx"}}, {[]string{".py"}}, {[]string{".kt"}}, {[]string{".rs"}}, {[]string{".java"}}, {[]string{".swift"}}}
 	have := map[string]bool{}
-	for _, f := range strings.Split(string(out), "\n") {
-		have[strings.ToLower(filepath.Ext(f))] = true
+	if out, err := exec.Command("git", "-C", dir, "ls-files", "--cached", "--others", "--exclude-standard").Output(); err == nil {
+		for _, f := range strings.Split(string(out), "\n") {
+			have[strings.ToLower(filepath.Ext(f))] = true
+		}
+	}
+	// A new project has no source yet, only the file that names its language: the plan writes the code.
+	for marker, ext := range map[string]string{"package.json": ".js", "tsconfig.json": ".ts", "go.mod": ".go", "pyproject.toml": ".py",
+		"requirements.txt": ".py", "setup.py": ".py", "Cargo.toml": ".rs", "build.gradle.kts": ".kt", "pom.xml": ".java", "Package.swift": ".swift"} {
+		if _, err := os.Stat(filepath.Join(dir, marker)); err == nil {
+			have[ext] = true
+		}
 	}
 	var globs []string
 	for _, l := range langs {
@@ -580,6 +585,15 @@ func checksInit(args []string) error {
 	if err := set.Save(); err != nil {
 		return err
 	}
+	if setup, note := setupFor(dir); setup != "" {
+		sp := filepath.Join(dir, SetupFile)
+		if _, err := os.Stat(sp); err != nil {
+			if err := os.WriteFile(sp, []byte("# keel run runs these in its worktree before the workers start; see keel docs orchestrator\n"+setup+"\n"), 0o644); err != nil {
+				return err
+			}
+			fmt.Printf("wrote %s: %s (%s)\n", tilde(sp), setup, note)
+		}
+	}
 	if len(found) == 0 {
 		fmt.Printf("wrote %s with no checks: no ESLint, Prettier or Go module found.\nAdd one, for example:\n\n    keel checks add nofoo --files \"**/*.js\" --fail-on-output -- rg -n TODO {file}\n", tilde(p))
 		return nil
@@ -625,4 +639,20 @@ func missingFormatters(dir string, set *checks.File) []string {
 	}
 	sort.Strings(missing)
 	return missing
+}
+
+// setupFor proposes the project setup: the install command for the dependencies git does not hold.
+func setupFor(dir string) (cmd, why string) {
+	has := func(f string) bool { _, err := os.Stat(filepath.Join(dir, f)); return err == nil }
+	switch {
+	case has("pnpm-lock.yaml"):
+		return "pnpm install --frozen-lockfile", "pnpm-lock.yaml"
+	case has("yarn.lock"):
+		return "yarn install --frozen-lockfile", "yarn.lock"
+	case has("package-lock.json"):
+		return "npm ci", "package-lock.json"
+	case has("package.json"):
+		return "npm install", "package.json without a lock file"
+	}
+	return "", ""
 }

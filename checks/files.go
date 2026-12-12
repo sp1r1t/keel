@@ -198,7 +198,7 @@ func findProgram(root, prog string) error {
 			p = filepath.Join(root, p)
 		}
 		if st, err := os.Stat(p); err != nil || st.IsDir() || st.Mode()&0o111 == 0 {
-			return fmt.Errorf("%s is not installed in the project (is it built or installed on the host?)", prog)
+			return fmt.Errorf("%s is not installed in the factory worktree (name the install command in .keel/setup, for example npm ci; keel checks init proposes one)", prog)
 		}
 		return nil
 	}

@@ -40,7 +40,7 @@ In the file, a check can also have `"fix"` (`--fix`), a command that runs first,
 
 ## Formatters are required
 
-All code is always formatted the same way. A check marked `"format": true` (`--format`) is a formatter: it runs before the other checks, and its fix formats the file on every edit. Every code file needs one: `keel run` refuses to start a plan that writes a code file (`.js`, `.ts`, `.go`, `.py` and the like) that no formatter covers, and `keel checks init` marks Prettier and `gofmt` as formatters and says which languages still have none.
+All code is always formatted the same way. A check marked `"format": true` (`--format`) is a formatter: it runs before the other checks, and its fix formats the file on every edit. Every code file needs one: `keel run` refuses to start a plan that writes a code file (`.js`, `.ts`, `.go`, `.py` and the like) that no formatter covers, and `keel checks init` marks Prettier and `gofmt` as formatters and says which languages still have none. It also adds the code health check for the languages of the project, found from its files or, in a new project, from `package.json`, `go.mod` and the like, and writes `.keel/setup` (`npm ci`) so that `keel run` installs the dependencies in its worktree.
 
     keel checks add prettier --format --files "**/*.js" --fix "node_modules/.bin/prettier --write {file}" -- node_modules/.bin/prettier --check {file}
 

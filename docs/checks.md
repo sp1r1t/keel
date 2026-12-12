@@ -36,11 +36,17 @@ writes `.keel/checks.json` for the project from what it finds: ESLint and Pretti
 - The check fails when the command exits non-zero. With `--fail-on-output` it fails when the command prints anything instead, whatever its exit status. Use that for tools that print findings and exit 0 (`gofmt -l`) or exit 1 when they find nothing (`rg`, `grep`).
 - `--timeout <seconds>`: default 20, at most 300.
 
-In the file, a check can also have `"fix"`, a command that runs first, for tools that repair what they report (`eslint --fix`, `prettier --write`), and `"exclude"`, globs of files to skip.
+In the file, a check can also have `"fix"` (`--fix`), a command that runs first, for tools that repair what they report (`eslint --fix`, `prettier --write`), and `"exclude"`, globs of files to skip.
+
+## Formatters are required
+
+All code is always formatted the same way. A check marked `"format": true` (`--format`) is a formatter: it runs before the other checks, and its fix formats the file on every edit. Every code file needs one: `keel run` refuses to start a plan that writes a code file (`.js`, `.ts`, `.go`, `.py` and the like) that no formatter covers, and `keel checks init` marks Prettier and `gofmt` as formatters and says which languages still have none.
+
+    keel checks add prettier --format --files "**/*.js" --fix "node_modules/.bin/prettier --write {file}" -- node_modules/.bin/prettier --check {file}
 
 ## Your own checks, for every project
 
-    keel checks add gofmt --files "**/*.go" --fail-on-output --global -- gofmt -l {file}
+    keel checks add gofmt --format --files "**/*.go" --fix "gofmt -w {file}" --fail-on-output --global -- gofmt -l {file}
 
 `--global` works on your own `{{config}}/checks.json`. The sandbox cannot see that folder, so `keel` copies the file into the shared agent home that sandboxes read (and `keel init` copies it again). Project checks run first, then yours.
 
@@ -64,7 +70,7 @@ The sandbox image has lizard. `keel checks run <file>` measures on the host too:
 ## Commands
 
 - `keel checks list [--global]`: the checks, with their files and commands.
-- `keel checks add <id> --files <globs> [--fail-on-output] [--timeout <s>] [--global] -- <command>`: add one. Anything left out is asked for.
+- `keel checks add <id> --files <globs> [--format] [--fix "<command>"] [--fail-on-output] [--timeout <s>] [--global] -- <command>`: add one. Anything left out is asked for.
 - `keel checks remove <id> [--global]`.
 - `keel checks edit [--global]`: edit the file in `$EDITOR`; saved only if valid.
 - `keel checks run <file>`: run the checks that apply to a file now and show each result. Use it to try a check on the host before the agent meets it.

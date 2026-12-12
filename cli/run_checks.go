@@ -52,7 +52,7 @@ func (r *planRun) preflightChecks(ctx context.Context, files []string) error {
 		r.logf("quality checks: every check the plan's files need can run")
 		return nil
 	case checks.ExitUnchecked:
-		return fmt.Errorf("the run did not start: %s\nInstall what is missing in the sandbox image (image/Dockerfile, then make keel-image), or change the checks (keel checks edit)", strings.TrimSpace(out))
+		return fmt.Errorf("the run did not start: %s\nInstall what is missing in the sandbox image (image/Dockerfile, then make keel-image), add a formatter (keel checks add <id> --format ...), or change the checks (keel checks edit)", strings.TrimSpace(out))
 	}
 	return fmt.Errorf("the run did not start: the tool check of the quality checks failed (exit %d). Is the sandbox image older than keel? Run make keel-image.\n%s", code, lastLines(out, 15))
 }

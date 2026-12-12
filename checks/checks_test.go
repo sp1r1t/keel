@@ -3,6 +3,7 @@ package checks
 import (
 	"encoding/json"
 	"os"
+	"os/exec"
 	"path/filepath"
 	"strings"
 	"testing"
@@ -164,9 +165,19 @@ func TestRunFiles(t *testing.T) {
 	if err != nil || root != dir {
 		t.Fatal(root, err)
 	}
-	if out, code := RunFiles(root, []string{"b.txt", "deleted.txt"}, sets); code != 0 || out != "" {
+	for _, args := range [][]string{{"init", "-q"}, {"add", "-A"}, {"-c", "user.name=t", "-c", "user.email=t@t", "commit", "-qm", "one"}} {
+		if out, err := exec.Command("git", append([]string{"-C", dir}, args...)...).CombinedOutput(); err != nil {
+			t.Fatalf("git %v: %s", args, out)
+		}
+	}
+	os.Remove(filepath.Join(dir, "a.txt"))
+	if out, code := RunFiles(root, []string{"b.txt", "a.txt"}, sets); code != 0 || out != "" {
 		t.Errorf("passing and deleted files: %d %q", code, out)
 	}
+	if out, code := RunFiles(root, []string{"rc/app.txt"}, sets); code != ExitUnchecked || !strings.Contains(out, "rc/app.txt: not found") {
+		t.Errorf("a file that never existed is unchecked, not passed: %d %q", code, out)
+	}
+	os.WriteFile(filepath.Join(dir, "a.txt"), []byte("foo\n"), 0o644)
 	if out, code := RunFiles(root, []string{"c.md"}, sets); code != ExitUnchecked || !strings.Contains(out, "unchecked, not passed") {
 		t.Errorf("a check that could not run is unchecked: %d %q", code, out)
 	}
@@ -179,7 +190,8 @@ func TestPreflight(t *testing.T) {
 	dir := project(t, `{"checks":[{"id":"gone","files":["*.txt"],"run":["definitely-not-installed-xyz","{file}"]},
 	  {"id":"local","files":["*.js"],"run":["node_modules/.bin/eslint","{file}"]},
 	  {"id":"fine","files":["*.txt"],"run":["grep","x","{file}"]},
-	  {"id":"own","files":["*.go"],"run":["host","complexity","{file}"]}]}`)
+	  {"id":"own","files":["*.go"],"run":["host","complexity","{file}"]},
+	  {"id":"fmt","files":["*.js","*.go"],"run":["true"],"format":true}]}`)
 	sets, root, _ := Sets(dir, "")
 	if p := Preflight(root, []string{"docs/a.md"}, sets); len(p) != 0 {
 		t.Errorf("no check applies: %v", p)
@@ -255,5 +267,20 @@ func TestTrim(t *testing.T) {
 	}
 	if got := Trim("short\n"); got != "short" {
 		t.Errorf("short output changed: %q", got)
+	}
+}
+
+// Every code file needs a formatter: a run whose plan writes one without it does not start.
+func TestUnformattedCodeFilesStopThePreflight(t *testing.T) {
+	dir := project(t, `{"checks":[{"id":"lint","files":["*.js"],"run":["true"]},
+	  {"id":"prettier","files":["src/**/*.js"],"run":["true"],"format":true}]}`)
+	sets, root, _ := Sets(dir, "")
+	p := Preflight(root, []string{"src/app.js", "tools/x.js", "tools/y.js", "main.go", "README.md"}, sets)
+	if len(p) != 2 || !strings.Contains(p[0], "no formatter for .go files (1, for example main.go)") ||
+		!strings.Contains(p[1], "no formatter for .js files (2, for example tools/x.js)") {
+		t.Errorf("got %q", p)
+	}
+	if got := Ordered(sets); got[0].ID != "prettier" || got[1].ID != "lint" {
+		t.Errorf("formatters run first: %v", got)
 	}
 }

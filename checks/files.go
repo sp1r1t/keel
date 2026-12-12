@@ -41,26 +41,30 @@ func Sets(dir, shared string) (sets []*File, root string, err error) {
 
 // RunFiles runs every check that applies on each file (relative to root) and returns a report and
 // an exit code: 0 when all passed, 1 when a check failed, ExitUnchecked when none failed but one
-// could not run. A file that no longer exists is left out. It is the gate's second look at the files
-// of a group: it also checks files written without the edit tools, which the hook never saw.
+// could not run. A file deleted from the work tree is left out; a file that is not there and that
+// git never knew is unchecked, not passed: a wrong name once hid a group's first file from the gate.
+// It is the gate's second look at the files of a group: it also checks files written without the
+// edit tools, which the hook never saw. Formatters run first.
 func RunFiles(root string, rels []string, sets []*File) (string, int) {
 	var failed, unchecked []string
+	ordered := Ordered(sets)
 	for _, rel := range rels {
 		if _, err := os.Stat(filepath.Join(root, rel)); errors.Is(err, os.ErrNotExist) {
+			if !knownToGit(root, rel) {
+				unchecked = append(unchecked, fmt.Sprintf("%s: not found, and git does not know it, so it was not checked", rel))
+			}
 			continue
 		}
-		for _, set := range sets {
-			for _, c := range set.Checks {
-				if !c.Applies(rel) {
-					continue
-				}
-				o := RunCheck(root, rel, c)
-				switch {
-				case o.Unchecked != "":
-					unchecked = append(unchecked, fmt.Sprintf("check %q on %s: %s", c.ID, rel, o.Unchecked))
-				case o.Failed:
-					failed = append(failed, fmt.Sprintf("Check %q failed on %s. Command: %s\n\n%s", c.ID, rel, strings.Join(o.Command, " "), Trim(o.Output)))
-				}
+		for _, c := range ordered {
+			if !c.Applies(rel) {
+				continue
+			}
+			o := RunCheck(root, rel, c)
+			switch {
+			case o.Unchecked != "":
+				unchecked = append(unchecked, fmt.Sprintf("check %q on %s: %s", c.ID, rel, o.Unchecked))
+			case o.Failed:
+				failed = append(failed, fmt.Sprintf("Check %q failed on %s. Command: %s\n\n%s", c.ID, rel, strings.Join(o.Command, " "), Trim(o.Output)))
 			}
 		}
 	}
@@ -81,9 +85,63 @@ func RunFiles(root string, rels []string, sets []*File) (string, int) {
 	return "", 0
 }
 
+// knownToGit says whether git has the file in HEAD or in the index: a file that was deleted.
+func knownToGit(root, rel string) bool {
+	for _, args := range [][]string{{"cat-file", "-e", "HEAD:./" + filepath.ToSlash(rel)}, {"ls-files", "--error-unmatch", "--", rel}} {
+		cmd := exec.Command("git", append([]string{"-C", root}, args...)...)
+		if cmd.Run() == nil {
+			return true
+		}
+	}
+	return false
+}
+
+// CodeExts are the extensions of source code, which must have a formatter: every file of them is
+// always formatted the same way.
+var CodeExts = map[string]bool{
+	".go": true, ".js": true, ".mjs": true, ".cjs": true, ".jsx": true, ".ts": true, ".tsx": true,
+	".py": true, ".rb": true, ".rs": true, ".kt": true, ".kts": true, ".java": true, ".swift": true,
+	".c": true, ".h": true, ".cc": true, ".cpp": true, ".hpp": true, ".cs": true, ".scala": true,
+	".php": true, ".lua": true, ".dart": true,
+}
+
+// Unformatted lists, per extension, the code files (relative to root) that no formatter check covers,
+// as "no formatter for .js files (3, for example src/app.js)".
+func Unformatted(rels []string, sets []*File) []string {
+	byExt := map[string][]string{}
+	for _, rel := range rels {
+		ext := strings.ToLower(filepath.Ext(rel))
+		if !CodeExts[ext] {
+			continue
+		}
+		covered := false
+		for _, c := range Ordered(sets) {
+			if c.Format && c.Applies(rel) {
+				covered = true
+				break
+			}
+		}
+		if !covered {
+			byExt[ext] = append(byExt[ext], rel)
+		}
+	}
+	var exts []string
+	for e := range byExt {
+		exts = append(exts, e)
+	}
+	sort.Strings(exts)
+	var out []string
+	for _, e := range exts {
+		fs := byExt[e]
+		sort.Strings(fs)
+		out = append(out, fmt.Sprintf("no formatter for %s files (%d, for example %s): formatting is required; add one with keel checks add <id> --format --files \"**/*%s\" --fix \"<formatter> --write {file}\" -- <formatter> --check {file}", e, len(fs), fs[0], e))
+	}
+	return out
+}
+
 // Preflight says what is missing for the checks that apply to the files (relative to root; they need
-// not exist yet) to run here: a program that is not installed, or a tool one of Keel's own checks
-// needs for these languages. nil means every check can run.
+// not exist yet) to run here: a code file without a formatter, a program that is not installed, or a
+// tool one of Keel's own checks needs for these languages. nil means every check can run.
 func Preflight(root string, rels []string, sets []*File) []string {
 	var problems []string
 	seen := map[string]bool{}
@@ -92,6 +150,9 @@ func Preflight(root string, rels []string, sets []*File) []string {
 			seen[p] = true
 			problems = append(problems, p)
 		}
+	}
+	for _, p := range Unformatted(rels, sets) {
+		add(p)
 	}
 	for _, set := range sets {
 		for _, c := range set.Checks {

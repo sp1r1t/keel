@@ -8,6 +8,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"sort"
 	"strconv"
 	"strings"
 
@@ -18,8 +19,8 @@ import (
 const checksHelpText = `keel checks: quality checks that run on every file an agent edits
 
   keel checks list [--global] [--project <folder>]
-  keel checks add <id> --files <globs> [--fail-on-output] [--timeout <seconds>]
-                  [--global] [--project <folder>] -- <command> [<args>...]
+  keel checks add <id> --files <globs> [--format] [--fix "<command>"] [--fail-on-output]
+                  [--timeout <seconds>] [--global] [--project <folder>] -- <command> [<args>...]
   keel checks remove <id> [--global] [--project <folder>]
   keel checks edit [--global] [--project <folder>]
   keel checks run <file> [--project <folder>]
@@ -35,7 +36,10 @@ which applies to every project; keel copies it into the sandboxes' shared agent 
              matches the file name anywhere; src/**/*.js matches the path, ** any folders.
              The check fails when the command exits non-zero. With --fail-on-output it fails
              when the command prints anything instead, whatever its exit status (for gofmt -l,
-             rg and grep). --timeout defaults to 20 seconds.
+             rg and grep). --timeout defaults to 20 seconds. --fix is a command that runs first
+             and repairs what the check reports. --format marks a formatter: it runs before
+             the other checks, and every code file must have one: keel run refuses to start a
+             plan that writes code no formatter covers.
   remove     removes the check with that id.
   edit       opens the file in $EDITOR and saves it only if it is valid. A check can also have
              "fix": a command that runs first, for tools that repair what they report, and
@@ -106,6 +110,8 @@ type checkFlags struct {
 	project      string
 	files        string
 	failOnOutput bool
+	format       bool
+	fix          string
 	timeout      int
 	words        []string // positional words before --
 	run          []string // everything after --
@@ -131,6 +137,10 @@ func parseCheckFlags(args []string) (checkFlags, error) {
 			f.global = true
 		case "--fail-on-output":
 			f.failOnOutput = true
+		case "--format":
+			f.format = true
+		case "--fix":
+			f.fix, err = value()
 		case "--project":
 			f.project, err = value()
 		case "--files":
@@ -233,6 +243,9 @@ func checksList(args []string) error {
 		for _, c := range set.Checks {
 			n++
 			fmt.Printf("\n%s [%s]\n  files:   %s\n  run:     %s\n", c.ID, src, strings.Join(c.Files, ", "), strings.Join(c.Run, " "))
+			if c.Format {
+				fmt.Printf("  format:  yes (runs first; every code file needs one)\n")
+			}
 			if len(c.Fix) > 0 {
 				fmt.Printf("  fix:     %s\n", strings.Join(c.Fix, " "))
 			}
@@ -291,7 +304,7 @@ func checksAdd(args []string) error {
 			return fmt.Errorf("a check %q exists in %s; remove it first, or keel checks edit", id, tilde(set.Path))
 		}
 	}
-	c := checks.Check{ID: id, Files: globs, Run: f.run, FailOnOutput: f.failOnOutput, Timeout: f.timeout}
+	c := checks.Check{ID: id, Files: globs, Run: f.run, Fix: strings.Fields(f.fix), FailOnOutput: f.failOnOutput, Format: f.format, Timeout: f.timeout}
 	set.Checks = append(set.Checks, c)
 	b, _ := json.Marshal(set)
 	if _, err := checks.Parse(set.Path, b); err != nil {
@@ -461,27 +474,22 @@ func checksRun(args []string) error {
 		return fmt.Errorf("%s is not inside the project %s", file, tilde(root))
 	}
 	ran := 0
-	for _, set := range []*checks.File{p, g} {
-		if set == nil {
+	for _, c := range checks.Ordered([]*checks.File{p, g}) {
+		if !c.Applies(rel) {
 			continue
 		}
-		for _, c := range set.Checks {
-			if !c.Applies(rel) {
-				continue
+		ran++
+		o := checks.RunCheck(root, rel, c)
+		switch {
+		case o.Unchecked != "":
+			fmt.Printf("UNCHECKED %s: %s\n", c.ID, o.Unchecked)
+		case o.Failed:
+			fmt.Printf("FAILED   %s: %s\n", c.ID, strings.Join(o.Command, " "))
+			if out := checks.Trim(o.Output); out != "" {
+				fmt.Println(indent(out))
 			}
-			ran++
-			o := checks.RunCheck(root, rel, c)
-			switch {
-			case o.Unchecked != "":
-				fmt.Printf("UNCHECKED %s: %s\n", c.ID, o.Unchecked)
-			case o.Failed:
-				fmt.Printf("FAILED   %s: %s\n", c.ID, strings.Join(o.Command, " "))
-				if out := checks.Trim(o.Output); out != "" {
-					fmt.Println(indent(out))
-				}
-			default:
-				fmt.Printf("passed   %s\n", c.ID)
-			}
+		default:
+			fmt.Printf("passed   %s\n", c.ID)
 		}
 	}
 	if ran == 0 {
@@ -547,20 +555,22 @@ func checksInit(args []string) error {
 	has := func(f string) bool { _, err := os.Stat(filepath.Join(dir, f)); return err == nil }
 	set := &checks.File{Path: p, Checks: []checks.Check{}}
 	var found []string
-	if has("node_modules/.bin/eslint") {
-		set.Checks = append(set.Checks, checks.Check{ID: "eslint", Files: []string{"**/*.js", "**/*.mjs", "**/*.cjs"},
-			Run: []string{"node_modules/.bin/eslint", "--quiet", "{file}"}, Fix: []string{"node_modules/.bin/eslint", "--fix", "--quiet", "{file}"}})
-		found = append(found, "ESLint (node_modules/.bin/eslint)")
-	}
 	if has("node_modules/.bin/prettier") {
-		set.Checks = append(set.Checks, checks.Check{ID: "prettier", Files: []string{"**/*.js", "**/*.json", "**/*.css", "**/*.md"},
-			Exclude: []string{"package-lock.json"},
+		set.Checks = append(set.Checks, checks.Check{ID: "prettier", Format: true,
+			Files:   []string{"**/*.js", "**/*.mjs", "**/*.cjs", "**/*.jsx", "**/*.ts", "**/*.tsx", "**/*.json", "**/*.css", "**/*.md"},
+			Exclude: []string{"package-lock.json", "node_modules/**"},
 			Run:     []string{"node_modules/.bin/prettier", "--check", "{file}"}, Fix: []string{"node_modules/.bin/prettier", "--write", "{file}"}})
 		found = append(found, "Prettier (node_modules/.bin/prettier)")
 	}
 	if has("go.mod") {
-		set.Checks = append(set.Checks, checks.Check{ID: "gofmt", Files: []string{"**/*.go"}, Run: []string{"gofmt", "-l", "{file}"}, FailOnOutput: true})
+		set.Checks = append(set.Checks, checks.Check{ID: "gofmt", Format: true, Files: []string{"**/*.go"},
+			Run: []string{"gofmt", "-l", "{file}"}, Fix: []string{"gofmt", "-w", "{file}"}, FailOnOutput: true})
 		found = append(found, "gofmt (go.mod)")
+	}
+	if has("node_modules/.bin/eslint") {
+		set.Checks = append(set.Checks, checks.Check{ID: "eslint", Files: []string{"**/*.js", "**/*.mjs", "**/*.cjs"},
+			Run: []string{"node_modules/.bin/eslint", "--quiet", "{file}"}, Fix: []string{"node_modules/.bin/eslint", "--fix", "--quiet", "{file}"}})
+		found = append(found, "ESLint (node_modules/.bin/eslint)")
 	}
 	if globs := healthGlobs(dir); len(globs) > 0 {
 		set.Checks = append(set.Checks, checks.Check{ID: "complexity", Files: globs, Timeout: 60,
@@ -574,6 +584,45 @@ func checksInit(args []string) error {
 		fmt.Printf("wrote %s with no checks: no ESLint, Prettier or Go module found.\nAdd one, for example:\n\n    keel checks add nofoo --files \"**/*.js\" --fail-on-output -- rg -n TODO {file}\n", tilde(p))
 		return nil
 	}
-	fmt.Printf("wrote %s with checks for: %s\n\nTry one on a file:\n\n    keel checks run <file>\n", tilde(p), strings.Join(found, ", "))
+	fmt.Printf("wrote %s with checks for: %s\n", tilde(p), strings.Join(found, ", "))
+	if missing := missingFormatters(dir, set); len(missing) > 0 {
+		fmt.Printf("\nNo formatter for %s files: keel run refuses to start a plan that writes them, since all code\nis always formatted the same way. Install one (for JavaScript: npm i -D prettier) and run keel checks init\nagain, or add it: keel checks add <id> --format --files \"**/*.js\" --fix \"<formatter> --write {file}\" -- <formatter> --check {file}\n", strings.Join(missing, ", "))
+	}
+	fmt.Printf("\nTry one on a file:\n\n    keel checks run <file>\n")
 	return nil
+}
+
+// missingFormatters lists the code extensions in the project (outside node_modules, vendor and
+// hidden folders) that no formatter check covers.
+func missingFormatters(dir string, set *checks.File) []string {
+	seen := map[string]bool{}
+	var rels []string
+	filepath.WalkDir(dir, func(p string, d os.DirEntry, err error) error {
+		if err != nil {
+			return nil
+		}
+		name := d.Name()
+		if d.IsDir() {
+			if p != dir && (strings.HasPrefix(name, ".") || name == "node_modules" || name == "vendor") {
+				return filepath.SkipDir
+			}
+			return nil
+		}
+		ext := strings.ToLower(filepath.Ext(name))
+		if checks.CodeExts[ext] && !seen[ext] {
+			seen[ext] = true
+			if rel, err := filepath.Rel(dir, p); err == nil {
+				rels = append(rels, rel)
+			}
+		}
+		return nil
+	})
+	var missing []string
+	for _, rel := range rels {
+		if len(checks.Unformatted([]string{rel}, []*checks.File{set})) > 0 {
+			missing = append(missing, strings.ToLower(filepath.Ext(rel)))
+		}
+	}
+	sort.Strings(missing)
+	return missing
 }

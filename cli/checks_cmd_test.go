@@ -96,12 +96,20 @@ func TestChecksInit(t *testing.T) {
 	os.WriteFile(filepath.Join(project, "go.mod"), []byte("module x\n"), 0o644)
 	os.MkdirAll(filepath.Join(project, "node_modules", ".bin"), 0o755)
 	os.WriteFile(filepath.Join(project, "node_modules", ".bin", "eslint"), []byte("#!/bin/sh\nexit 0\n"), 0o755)
-	if err := checksInit([]string{project}); err != nil {
-		t.Fatal(err)
-	}
+	os.WriteFile(filepath.Join(project, "main.go"), []byte("package main\n"), 0o644)
+	os.WriteFile(filepath.Join(project, "b.js"), []byte("x\n"), 0o644)
+	initOut := capture(t, func() error { return checksInit([]string{project}) })
 	f, _, err := checks.FindProject(project)
-	if err != nil || f == nil || len(f.Checks) != 2 {
+	if err != nil || f == nil || len(f.Checks) < 2 {
 		t.Fatalf("starter: %+v %v", f, err)
+	}
+	// gofmt is the Go formatter: marked, first, and it repairs what it reports.
+	if c := f.Checks[0]; c.ID != "gofmt" || !c.Format || len(c.Fix) == 0 {
+		t.Errorf("gofmt: %+v", c)
+	}
+	// JavaScript has no formatter here, and init says that a run will refuse.
+	if !strings.Contains(initOut, "No formatter for .js files") {
+		t.Errorf("init output: %s", initOut)
 	}
 	if checksInit([]string{project}) == nil {
 		t.Error("init must not overwrite")

@@ -26,6 +26,7 @@ type Check struct {
 	Run          []string `json:"run"`
 	Fix          []string `json:"fix,omitempty"`
 	FailOnOutput bool     `json:"fail_on_output,omitempty"` // fail when the command prints anything, whatever its exit status
+	Format       bool     `json:"format,omitempty"`         // a formatter: runs before the other checks; every code file needs one
 	Timeout      int      `json:"timeout,omitempty"`        // seconds; 0 means DefaultTimeout
 }
 
@@ -75,6 +76,25 @@ func Parse(p string, b []byte) (*File, error) {
 		seen[c.ID] = true
 	}
 	return f, nil
+}
+
+// Ordered lists the checks of the sets with the formatters first, so the other checks see the file
+// as it will be committed; otherwise in file order.
+func Ordered(sets []*File) []Check {
+	var format, rest []Check
+	for _, set := range sets {
+		if set == nil {
+			continue
+		}
+		for _, c := range set.Checks {
+			if c.Format {
+				format = append(format, c)
+			} else {
+				rest = append(rest, c)
+			}
+		}
+	}
+	return append(format, rest...)
 }
 
 // Load reads a checks file. A missing file is no checks and no error.
@@ -405,32 +425,30 @@ func Decide(data []byte, opt Options) (string, error) {
 	state := newState(opt.StateDir, p.SessionID)
 	var report, unchecked []string
 	stuck := false
-	for _, set := range sets {
-		for _, c := range set.Checks {
-			if !c.Applies(rel) {
-				continue
-			}
-			o := RunCheck(root, rel, c)
-			key := rel + "\x00" + c.ID
-			if o.Unchecked != "" {
-				if told := "unchecked\x00" + c.ID; !opt.Quiet && state.M[told].Count == 0 {
-					state.M[told] = entry{Count: 1}
-					unchecked = append(unchecked, fmt.Sprintf("Check %q could not run on %s (%s).", c.ID, rel, o.Unchecked))
-				}
-				continue
-			}
-			if !o.Failed {
-				state.clear(key)
-				continue
-			}
-			n := state.record(key, o.Output)
-			if n >= RepeatLimit {
-				stuck = true
-				report = append(report, fmt.Sprintf("Check %q has failed on %s with the same output %d times in a row.", c.ID, rel, n))
-				continue
-			}
-			report = append(report, fmt.Sprintf("Check %q failed on %s. Command: %s\n\n%s", c.ID, rel, strings.Join(o.Command, " "), Trim(o.Output)))
+	for _, c := range Ordered(sets) {
+		if !c.Applies(rel) {
+			continue
 		}
+		o := RunCheck(root, rel, c)
+		key := rel + "\x00" + c.ID
+		if o.Unchecked != "" {
+			if told := "unchecked\x00" + c.ID; !opt.Quiet && state.M[told].Count == 0 {
+				state.M[told] = entry{Count: 1}
+				unchecked = append(unchecked, fmt.Sprintf("Check %q could not run on %s (%s).", c.ID, rel, o.Unchecked))
+			}
+			continue
+		}
+		if !o.Failed {
+			state.clear(key)
+			continue
+		}
+		n := state.record(key, o.Output)
+		if n >= RepeatLimit {
+			stuck = true
+			report = append(report, fmt.Sprintf("Check %q has failed on %s with the same output %d times in a row.", c.ID, rel, n))
+			continue
+		}
+		report = append(report, fmt.Sprintf("Check %q failed on %s. Command: %s\n\n%s", c.ID, rel, strings.Join(o.Command, " "), Trim(o.Output)))
 	}
 	state.save()
 	note := ""

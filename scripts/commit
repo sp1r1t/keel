@@ -5,12 +5,11 @@
 #
 # Every commit goes through these steps, in this order, and stops at the first that fails:
 #   1. Stage: the paths given, or what is already staged. Nothing staged is an error.
-#   2. Message: a subject of at most 72 characters, no trailers that credit a tool or a model
-#      (Co-Authored-By, "Generated with"), no Signed-off-by from anyone but the author.
+#   2. Message: a subject of at most 72 characters, no lines that credit a tool or a model
+#      (Co-Authored-By, "Generated with").
 #   3. Author: Julian Konrath with the public GitHub address, never a private mail address.
-#   4. Checks: gofmt on the whole tree (formatting is a hard gate), go vet for Go changes,
-#      bash -n for staged shell scripts,
-#      go test ./... when Go changed. Set KEEL_COMMIT_SKIP_TESTS=1 to skip only the tests,
+#   4. Checks: gofmt on the whole tree (formatting is a hard gate), bash -n for staged shell
+#      scripts, and go vet and go test ./... when Go changed. Set KEEL_COMMIT_SKIP_TESTS=1 to skip only the tests,
 #      for example for a docs-only fix while the tests need a sandbox you do not have.
 #   5. Commit, and print the new commit.
 #

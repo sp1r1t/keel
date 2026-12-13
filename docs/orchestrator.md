@@ -20,7 +20,7 @@ The design follows the Software Factory Workshop's workflow tooling. Whether it 
 
 Two slash commands are in every sandboxed Claude, put there by `keel init` (see [agent homes](agent-homes.md)):
 
-- `/impact-analysis [plan]`: reads the plan file and the code, checks the plan's claims against the source, asks you questions in rounds, and writes an `## Impact Analysis` section into the plan: clarified requirements, functional gaps with examples, affected files, risks, how the project is verified. It states what must change, not how.
+- `/impact-analysis [plan]`: reads the plan file and the code, checks the plan's claims against the source, and asks you only the questions worth asking: those whose answer changes what you see or the plan's shape, that the brief, the code and common practice do not settle, and whose options you can judge. It decides the rest itself and lists each decision with its reason under *Decided without asking*, so you can object. It writes an `## Impact Analysis` section into the plan: clarified requirements, the decisions it made, functional gaps with examples, affected files, risks, how the project is verified. It states what must change, not how.
 - `/plan-execution <plan>`: proposes a phase outline for your approval, then writes the `## Implementation Plan` (the steps) and the sidecar, proposes the groups for your approval, and checks the result with `keel-plan check` until it is clean. It ends with the `keel run` command alone in a copy block.
 
 A plan is three files with one name, in the project's `plans/` folder:

@@ -57,23 +57,38 @@ does not address, test gaps, data and interface changes with their compatibility
 requirements (performance, security, access), documentation gaps, and anything that risks a stated
 anti-goal (name the anti-goal and the conflicting change).
 
-### Step 5: Interactive clarification
+### Step 5: Decide, and ask only what is worth asking
 
-Clarify the open questions with AskUserQuestion, in rounds: up to 4 questions per round, the most
-important first. After each round, check whether the answers raise follow-up questions, and continue
-until every significant ambiguity is resolved. Record every answer; the answers become part of the
-analysis. Priority: core functionality, scope, integration with existing components, edge cases and
-errors, non-functional requirements.
+Sort every open question from Step 4 into one of two lists.
 
-### Step 6: Out-of-scope resolution
+**Ask the user** only when all three hold:
 
-For each item that looks out of scope, classify it with the user (AskUserQuestion) as **Next** (right
-after this change), **Later** (planned, not now) or **Never** (not planned). For Next, give a rough
-impact analysis (where it would be implemented, what of the current work it extends, which current
-decisions must accommodate it). For Later, a feasibility check (whether the current work would block or
-complicate it). Where a current gap conflicts with a Next or Later item, ask the user and update the
-gaps. Ask whether to save each rough analysis as its own file in `plans/`; if not, summarise it in the
-Scope Refinements.
+1. the answer changes what the user sees, or the shape of the plan (its phases, its files, its scope);
+2. the brief, the code, the project's conventions and common practice do not settle it;
+3. the options differ in a way the user can judge without reading code.
+
+**Decide yourself** everything else: technical choices with a clear common answer (how to step time,
+how to structure a module, a default for an edge case), and details where any reasonable option works.
+Choose what a careful senior engineer on this project would choose, and record each decision with its
+reason in one line. The user reads that list and objects where they disagree, so a decision you made is
+never hidden.
+
+A question that would only confirm what the brief already says, or that offers one sensible option and
+some padding, is not asked. There is no fixed number of rounds and no minimum: a small, clear change
+often needs one round or none.
+
+Ask with AskUserQuestion, up to 4 questions per round, the most important first, and put your
+recommendation first with the reason it is recommended. After each round, check whether an answer
+raises a question that again meets all three conditions, and ask only that.
+
+### Step 6: Scope
+
+Classify each item that looks out of scope yourself as **Next** (right after this change), **Later**
+(planned, not now) or **Never** (not planned), and list it with its class in **Decided without asking**.
+Ask the user only about an item the brief names, or one whose class changes the current plan. For a Next
+item, give a rough impact analysis (where it would be implemented, what of the current work it extends,
+which current decisions must accommodate it); for a Later item, a feasibility check (whether the current
+work would block or complicate it).
 
 ### Step 7: Write the impact analysis
 
@@ -89,7 +104,12 @@ _Generated: YYYY-MM-DD_
 
 ### Clarified Requirements
 
-[The questions resolved in Step 5, grouped by topic. Each item states the question and the answer.]
+[The questions the user answered in Step 5, grouped by topic. Each item states the question and the answer.]
+
+### Decided without asking
+
+[Every decision you made yourself in Steps 5 and 6, one line each: the decision and its reason. Scope
+items with their class (Next, Later, Never). The user objects here where they disagree.]
 
 ### Functional Gaps
 
@@ -174,7 +194,8 @@ user what you corrected.
 ### Step 9: Present
 
 Read the updated file to confirm the section was written correctly. Tell the user how many functional
-gaps, affected files and risks the analysis holds. Suggest `/plan-execution <plan>` as the next step.
+gaps, affected files and risks the analysis holds, and list the **Decided without asking** items in
+short, so the user can object before the plan is written. Suggest `/plan-execution <plan>` as the next step.
 
 ## Rules
 
@@ -184,7 +205,7 @@ gaps, affected files and risks the analysis holds. Suggest `/plan-execution <pla
 - **No mitigation strategies** in Risks — state the risks.
 - **Keep file descriptions short.** Do not detail individual changes. No release sequence.
 - **Replace an existing Impact Analysis**; treat it as outdated.
-- **All output goes into the same plan file.** The only exception is an out-of-scope document the user
-  asked to save in Step 6.
+- **All output goes into the same plan file.**
 - **Verify claims about the current code** before you treat them as constraints.
-- **Resolve every out-of-scope item** as Next, Later or Never with the user.
+- **Classify every out-of-scope item** as Next, Later or Never; ask the user only as Step 6 says.
+- **Ask only questions worth asking** (Step 5); decide the rest and show it in Decided without asking.

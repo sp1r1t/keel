@@ -61,11 +61,13 @@ type Entry struct {
 	TS    int64   `json:"ts"`
 	Cost  float64 `json:"cost"`
 	Agent string  `json:"agent,omitempty"` // the subagent the reply came from
-	// Token counts, kept only in the temporary state of sessionTokens.
-	In         float64 `json:"-"`
-	Out        float64 `json:"-"`
-	CacheRead  float64 `json:"-"`
-	CacheWrite float64 `json:"-"`
+	// The reply's model and token counts, kept for long-term analysis of cost against the
+	// provider's windows. Entries written before they were recorded have none.
+	Model      string  `json:"model,omitempty"`
+	In         float64 `json:"in,omitempty"`
+	Out        float64 `json:"out,omitempty"`
+	CacheRead  float64 `json:"cache_read,omitempty"`
+	CacheWrite float64 `json:"cache_write,omitempty"`
 }
 
 type FileState struct {
@@ -250,7 +252,7 @@ type line struct {
 }
 
 // scan reads new complete lines of one transcript file into the state.
-func scan(c *Config, st *State, path string, since int64) error {
+func scan(c *Config, st *State, path string) error {
 	f, err := os.Open(path)
 	if err != nil {
 		return err
@@ -291,30 +293,29 @@ func scan(c *Config, st *State, path string, since int64) error {
 			continue // not a priced Claude model (for example a synthetic message)
 		}
 		t, err := time.Parse(time.RFC3339Nano, l.Timestamp)
-		if err != nil || t.Unix() < since {
+		if err != nil {
 			continue
 		}
 		u := l.Message.Usage
 		cost := (u.Input*p.Input + u.CacheWrite*p.Input*c.CacheWriteFactor + u.CacheRead*p.CacheRead + u.Output*p.Output) / 1e6
-		st.Entries[l.Message.ID+"|"+l.RequestID] = Entry{TS: t.Unix(), Cost: cost, Agent: agent,
+		st.Entries[l.Message.ID+"|"+l.RequestID] = Entry{TS: t.Unix(), Cost: cost, Agent: agent, Model: l.Message.Model,
 			In: u.Input, Out: u.Output, CacheRead: u.CacheRead, CacheWrite: u.CacheWrite}
 	}
 	return nil
 }
 
-// usage updates the state from all of the session's transcripts and returns the window's cost in USD.
+// usage updates the state from all of the session's transcripts and returns the window's cost in
+// USD. Entries outside the window are kept for long-term analysis; they only stop counting.
 func usage(c *Config, st *State, transcript, session string, now time.Time) float64 {
 	since := now.Add(-time.Duration(c.WindowHours * float64(time.Hour))).Unix()
 	for _, f := range sessionFiles(transcript, session) {
-		_ = scan(c, st, f, since)
+		_ = scan(c, st, f)
 	}
 	total := 0.0
-	for k, e := range st.Entries {
-		if e.TS < since {
-			delete(st.Entries, k)
-			continue
+	for _, e := range st.Entries {
+		if e.TS >= since {
+			total += e.Cost
 		}
-		total += e.Cost
 	}
 	return total
 }
@@ -365,7 +366,7 @@ func sessionTokens(c *Config, transcript, session string, now time.Time) (total,
 	since := now.Add(-time.Duration(c.WindowHours * float64(time.Hour))).Unix()
 	tmp := &State{Entries: map[string]Entry{}, Files: map[string]*FileState{}}
 	for _, f := range sessionFiles(transcript, session) {
-		_ = scan(c, tmp, f, 0)
+		_ = scan(c, tmp, f)
 	}
 	for _, e := range tmp.Entries {
 		total.add(e)

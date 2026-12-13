@@ -59,6 +59,10 @@ type Reading struct {
 	Windows []MeasuredWindow `json:"windows,omitempty"`
 	Claim   string           `json:"claim,omitempty"` // the window that limits the account now
 	Err     string           `json:"error,omitempty"`
+	// TrackedUSD is the Keel-tracked API cost of the account's sessions since the previous
+	// reading, summed when this reading was recorded. Calibration uses it; readings recorded
+	// before it existed have none.
+	TrackedUSD *float64 `json:"tracked_usd,omitempty"`
 }
 
 // Measured is an account's readings, oldest first.
@@ -106,7 +110,9 @@ func loadMeasured(account string) (*Measured, error) {
 	return m, nil
 }
 
-// recordReading appends a reading to the account's file, under a lock, keeping the last day.
+// recordReading appends a reading to the account's file, under a lock. The file keeps the last
+// day for quick lookups; every reading is also appended to the account's history file, which is
+// never shortened.
 func recordReading(account, provider string, r Reading) error {
 	if err := os.MkdirAll(measuredDir(), 0o700); err != nil {
 		return err
@@ -126,6 +132,15 @@ func recordReading(account, provider string, r Reading) error {
 		m = &Measured{Account: account} // a broken file is replaced, not kept forever
 	}
 	m.Provider = provider
+	if prev := m.latest(); prev != nil && r.Err == "" && r.TrackedUSD == nil {
+		if dir := readingConfigDir(account); dir != "" {
+			usd := accountCostBetween(dir, prev.Taken, r.Taken)
+			r.TrackedUSD = &usd
+		}
+	}
+	if err := appendHistory(account, provider, r); err != nil {
+		return err
+	}
 	m.Readings = append(m.Readings, r)
 	if len(m.Readings) > keepReadings {
 		m.Readings = m.Readings[len(m.Readings)-keepReadings:]
@@ -139,6 +154,41 @@ func recordReading(account, provider string, r Reading) error {
 		return err
 	}
 	return os.Rename(tmp, path)
+}
+
+// historyLine is one line of an account's history file.
+type historyLine struct {
+	Account  string `json:"account"`
+	Provider string `json:"provider"`
+	Reading
+}
+
+// appendHistory appends a reading to the account's history file, one JSON line per reading.
+func appendHistory(account, provider string, r Reading) error {
+	line, err := json.Marshal(historyLine{account, provider, r})
+	if err != nil {
+		return err
+	}
+	f, err := os.OpenFile(filepath.Join(measuredDir(), account+".history.jsonl"), os.O_CREATE|os.O_APPEND|os.O_WRONLY, 0o600)
+	if err != nil {
+		return err
+	}
+	defer f.Close()
+	_, err = f.Write(append(line, '\n'))
+	return err
+}
+
+// readingConfigDir is what the budget state records as the account of the sessions that a
+// reading of this Keel account measures: its Claude config folder, or "codex".
+func readingConfigDir(account string) string {
+	if account == codexAccount {
+		return codexAccount
+	}
+	s, err := loadAccounts()
+	if err != nil || s.Accounts[account] == nil {
+		return ""
+	}
+	return s.Accounts[account].ConfigDir
 }
 
 // --- Anthropic ---
@@ -346,11 +396,11 @@ func codexWindowName(minutes float64) string {
 // --- Calibration ---
 
 // measuredUSDPerPct estimates an account's dollars per 1% of its 5-hour window from its readings:
-// Keel-tracked API cost between consecutive readings of the same window, divided by how much
-// the window grew. Use outside Keel (claude.ai, sessions without the hook) grows the window
-// without Keel seeing the cost, so the figure is a lower bound. It needs at least minGrowth
-// points of growth; ok is false otherwise.
-func measuredUSDPerPct(m *Measured, costBetween func(from, to int64) float64) (usdPerPct, growth float64, ok bool) {
+// the Keel-tracked cost recorded with each reading, divided by how much the window grew since the
+// reading before, within one window. Use outside Keel (claude.ai, sessions without the hook) grows the window
+// without Keel seeing the cost, so the figure is a lower bound. Readings without a recorded cost
+// are skipped. It needs at least minGrowth points of growth; ok is false otherwise.
+func measuredUSDPerPct(m *Measured) (usdPerPct, growth float64, ok bool) {
 	const minGrowth = 2
 	var usd float64
 	var prev *Reading
@@ -359,11 +409,13 @@ func measuredUSDPerPct(m *Measured, costBetween func(from, to int64) float64) (u
 		if r.Err != "" || r.window("5h") == nil {
 			continue
 		}
-		if prev != nil {
+		if prev != nil && r.TrackedUSD != nil {
 			a, b := prev.window("5h"), r.window("5h")
-			if a.ResetsAt == b.ResetsAt && b.UsedPct > a.UsedPct {
+			// The provider reports whole percents, so cost spent while the figure stood still
+			// counts too; across a reset neither counts.
+			if a.ResetsAt == b.ResetsAt && b.UsedPct >= a.UsedPct {
 				growth += b.UsedPct - a.UsedPct
-				usd += costBetween(prev.Taken, r.Taken)
+				usd += *r.TrackedUSD
 			}
 		}
 		prev = r
@@ -484,7 +536,7 @@ func printMeasured(s *AccountStore, c *Config, now time.Time) {
 		fmt.Printf("- %s: %s\n", n, describeReading(r, now))
 		if a := s.Accounts[n]; a != nil && a.ConfigDir != "" {
 			dir := a.ConfigDir
-			if usd, growth, ok := measuredUSDPerPct(m, func(from, to int64) float64 { return accountCostBetween(dir, from, to) }); ok {
+			if usd, growth, ok := measuredUSDPerPct(m); ok {
 				line := fmt.Sprintf("  measured $%.3f per 1%% of 5h over %.0f points", usd, growth)
 				if c != nil {
 					if cal, ok := c.Accounts[dir]; ok && cal.USDPerPct > 0 {

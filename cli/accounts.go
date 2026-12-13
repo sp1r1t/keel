@@ -335,8 +335,8 @@ func accountToken(name string) (string, error) {
 
 // accountUsage sums the Keel-tracked usage of an account's sessions in the window, in API dollars.
 func accountUsage(c *Config, configDir string) float64 {
+	since := accountWindowStart(c, configDir, time.Now())
 	paths, _ := filepath.Glob(filepath.Join(stateDir(), "*.json"))
-	since := time.Now().Add(-time.Duration(c.WindowHours * float64(time.Hour))).Unix()
 	total := 0.0
 	for _, p := range paths {
 		var st State
@@ -351,6 +351,39 @@ func accountUsage(c *Config, configDir string) float64 {
 		}
 	}
 	return total
+}
+
+// accountWindowStart is when the account's current 5-hour window began, as far as Keel knows.
+// The provider's window is fixed: it starts with the first request and resets at a set time.
+// The latest reading's reset time gives it; a window that has reset since began at that reset
+// at the earliest. Without a reading it is the last WindowHours.
+func accountWindowStart(c *Config, configDir string, now time.Time) int64 {
+	window := time.Duration(c.WindowHours * float64(time.Hour))
+	rolling := now.Add(-window).Unix()
+	name := keelAccountName(configDir)
+	if configDir == codexAccount {
+		name = codexAccount
+	}
+	if name == "" {
+		return rolling
+	}
+	m, err := loadMeasured(name)
+	if err != nil {
+		return rolling
+	}
+	l := m.latest()
+	if l == nil {
+		return rolling
+	}
+	w := l.window("5h")
+	if w == nil || w.ResetsAt == 0 {
+		return rolling
+	}
+	start := w.ResetsAt
+	if w.ResetsAt > now.Unix() {
+		start = w.ResetsAt - int64(window/time.Second)
+	}
+	return max(start, rolling)
 }
 
 func accountsList() error {

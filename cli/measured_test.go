@@ -1,6 +1,7 @@
 package main
 
 import (
+	"encoding/json"
 	"fmt"
 	"net/http"
 	"net/http/httptest"
@@ -110,22 +111,52 @@ func TestLastCodexWindows(t *testing.T) {
 }
 
 func TestMeasuredUSDPerPct(t *testing.T) {
-	r := func(taken int64, used float64, reset int64) Reading {
-		return Reading{Taken: taken, Windows: []MeasuredWindow{{Name: "5h", UsedPct: used, ResetsAt: reset}}}
+	r := func(taken int64, used float64, reset int64, usd float64) Reading {
+		return Reading{Taken: taken, Windows: []MeasuredWindow{{Name: "5h", UsedPct: used, ResetsAt: reset}}, TrackedUSD: &usd}
 	}
+	old := Reading{Taken: 0, Windows: []MeasuredWindow{{Name: "5h", UsedPct: 5, ResetsAt: 100}}} // recorded before tracked_usd
 	m := &Measured{Readings: []Reading{
-		r(0, 10, 100), r(10, 14, 100), {Taken: 15, Err: "down"}, r(20, 16, 100),
-		r(30, 1, 200), // a new window: no growth counted across the reset
-		r(40, 3, 200),
+		old, r(5, 10, 100, 9), // no growth before it is known: its 5 points are counted with $9
+		r(10, 14, 100, 1), {Taken: 15, Err: "down"}, r(20, 16, 100, 1), r(25, 16, 100, 2), // flat: its $2 counts
+		r(30, 1, 200, 5), // a new window: no growth counted across the reset
+		r(40, 3, 200, 1),
 	}}
-	cost := func(from, to int64) float64 { return float64(to-from) * 0.1 } // $1 per 10 s
-	usd, growth, ok := measuredUSDPerPct(m, cost)
-	// growth 4 + 2 + 2 = 8 points; cost over (0,10], (10,20], (30,40] = $3
-	if !ok || growth != 8 || fmt.Sprintf("%.4f", usd) != "0.3750" {
+	usd, growth, ok := measuredUSDPerPct(m)
+	// growth 5 + 4 + 2 + 0 + 2 = 13 points for $9 + $1 + $1 + $2 + $1
+	if !ok || growth != 13 || fmt.Sprintf("%.4f", usd) != "1.0769" {
 		t.Errorf("usd %v growth %v ok %v", usd, growth, ok)
 	}
-	if _, _, ok := measuredUSDPerPct(&Measured{Readings: []Reading{r(0, 10, 1), r(1, 11, 1)}}, cost); ok {
-		t.Error("calibration from one point of growth")
+	if _, _, ok := measuredUSDPerPct(&Measured{Readings: []Reading{old, {Taken: 1, Windows: []MeasuredWindow{{Name: "5h", UsedPct: 20, ResetsAt: 100}}}}}); ok {
+		t.Error("calibration from readings without a recorded cost")
+	}
+}
+
+func TestRecordReadingTracksCostAndHistory(t *testing.T) {
+	t.Setenv("HOME", t.TempDir())
+	if err := (&AccountStore{Accounts: map[string]*KeelAccount{"a": {Provider: "anthropic", ConfigDir: "/cfg/a"}}}).save(); err != nil {
+		t.Fatal(err)
+	}
+	os.MkdirAll(stateDir(), 0o700)
+	st := State{Account: "/cfg/a", Entries: map[string]Entry{
+		"m1": {TS: 50, Cost: 2}, "m2": {TS: 150, Cost: 3}, "m3": {TS: 250, Cost: 4}}}
+	b, _ := json.Marshal(st)
+	os.WriteFile(filepath.Join(stateDir(), "s.json"), b, 0o600)
+	w := []MeasuredWindow{{Name: "5h", UsedPct: 1, ResetsAt: 999}}
+	for _, rd := range []Reading{{Taken: 100, Windows: w}, {Taken: 120, Err: "down"}, {Taken: 200, Windows: w}} {
+		if err := recordReading("a", "anthropic", rd); err != nil {
+			t.Fatal(err)
+		}
+	}
+	m, _ := loadMeasured("a")
+	if m.Readings[0].TrackedUSD != nil || m.Readings[1].TrackedUSD != nil {
+		t.Errorf("first reading or error reading got a cost: %+v", m.Readings[:2])
+	}
+	if u := m.Readings[2].TrackedUSD; u == nil || *u != 3 {
+		t.Errorf("cost since the last good reading: %v, want 3", u)
+	}
+	h, _ := os.ReadFile(filepath.Join(measuredDir(), "a.history.jsonl"))
+	if n := strings.Count(string(h), "\n"); n != 3 {
+		t.Errorf("history has %d lines, want 3", n)
 	}
 }
 
@@ -138,5 +169,32 @@ func TestDescribeReading(t *testing.T) {
 	want := "5h 52% (resets 19:20), 7d 21% (resets Thu 08:00) allowed_warning, 4m ago (probe)"
 	if got := describeReading(r, now); got != want {
 		t.Errorf("got  %q\nwant %q", got, want)
+	}
+}
+
+func TestAccountWindowStart(t *testing.T) {
+	t.Setenv("HOME", t.TempDir())
+	if err := (&AccountStore{Accounts: map[string]*KeelAccount{"a": {Provider: "anthropic", ConfigDir: "/cfg/a"}}}).save(); err != nil {
+		t.Fatal(err)
+	}
+	c := &Config{WindowHours: 5}
+	now := time.Unix(100_000, 0)
+	rolling := now.Unix() - 5*3600
+	if got := accountWindowStart(c, "/cfg/a", now); got != rolling {
+		t.Errorf("no reading: %d, want the last 5 hours %d", got, rolling)
+	}
+	reading := func(resets int64) {
+		recordReading("a", "anthropic", Reading{Taken: now.Unix() - 60, Windows: []MeasuredWindow{{Name: "5h", UsedPct: 50, ResetsAt: resets}}})
+	}
+	reading(now.Unix() + 2*3600) // the window began 3 hours ago
+	if got := accountWindowStart(c, "/cfg/a", now); got != now.Unix()-3*3600 {
+		t.Errorf("running window: %d, want %d", got, now.Unix()-3*3600)
+	}
+	reading(now.Unix() - 600) // reset 10 minutes ago: nothing before the reset counts
+	if got := accountWindowStart(c, "/cfg/a", now); got != now.Unix()-600 {
+		t.Errorf("reset window: %d, want %d", got, now.Unix()-600)
+	}
+	if got := accountWindowStart(c, "/cfg/other", now); got != rolling {
+		t.Errorf("unknown account: %d, want %d", got, rolling)
 	}
 }

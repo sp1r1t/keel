@@ -26,7 +26,7 @@ Use of an account's own window, for its room and reserve, is in percent of that 
 
 ## How usage is counted
 
-- **Rolling window:** the budget counts usage in the last 5 hours. Older usage drops out, so a stopped session can continue later without a grant. Extensions and grants last one window too.
+- **Rolling window:** a session's budget counts its usage in the last 5 hours. Older usage stops counting, so a stopped session can continue later without a grant. Extensions and grants last one window too. Keel keeps every reply's cost, model and token counts in the session's state for long-term analysis; only `keel sessions prune` deletes them.
 - **In API dollars:** each model reply is priced with the model's API prices: input, output, cache reads, and cache writes at 1.25 times the input price.
 - **Per session:** a session's usage is its main transcript plus all its subagents' transcripts. Each reply is counted once, even though Claude Code writes it in several parts.
 - **Calibration:** to turn dollars into a share of an account's window, each account has a calibration in dollars per 1% of its window. For example, a Claude Max 5x account is about $0.74 per 1%, so about $74 per window. `keel accounts` shows a calibration measured from the account's readings next to the configured one.
@@ -151,6 +151,8 @@ Besides its own estimate, Keel reads each account's usage as the provider report
 - **Codex:** every Codex transcript reports the account's windows; the budget hook records them as it reads the transcript, without extra requests.
 - `keel accounts` shows each account's latest reading and its age. When the readings cover enough growth of a window, it also shows a measured calibration: Keel-tracked dollars per 1% of the window. Use outside Keel grows the window without Keel seeing the cost, so the measured figure is lower than the true one when you use the account elsewhere.
 - `keel budget measure [<account>]` reads one account now.
+- **Kept for analysis:** every reading is also appended to `measured/<account>.history.jsonl` in Keel's budget state, which is never shortened (`measured/<account>.json` holds the last day for quick lookups). Each reading records the Keel-tracked dollars since the account's previous good reading; the measured calibration is built from those, including the cost spent while the reported whole percent stood still.
+- **The account's window is fixed:** the provider's 5-hour window starts with the first request and resets at a set time. Keel's own count for an account (the `keel accounts` column, and the room when no fresh reading exists) starts at the window's start as the latest reading gives it, not 5 hours back.
 
 ## Limits of the budget
 

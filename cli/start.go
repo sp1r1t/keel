@@ -390,6 +390,9 @@ func describeSandbox(project, profile string) (*sandboxSpec, error) {
 	if err := os.MkdirAll(agentHome, 0o700); err != nil {
 		return nil, err
 	}
+	if err := seedAgentHome(agentHome, project); err != nil {
+		return nil, err
+	}
 	rw(agentHome)
 	if _, err := os.Stat(filepath.Join(sharedHome(), "managed-settings.json")); err != nil {
 		return nil, errors.New("no agent home yet: run keel init first")

@@ -558,8 +558,14 @@ func status(session string) error {
 	case st.SetPct != nil:
 		fmt.Printf("limit   %.1f%% of a Pro window (set by you; keel %s %s undoes it)\n", st.LimitPct, cmdRevoke, session)
 	default:
-		fmt.Printf("limit   %.1f%% of a Pro window: base %.1f%%, %d extensions, %.1f%% granted\n",
-			st.LimitPct, baseProPct(k), st.Extensions, st.granted(now))
+		// The session's own starting limit, as the hook recorded it: it may differ from the
+		// kind's (KEEL_BUDGET_PCT in the session's environment).
+		base := baseProPct(k)
+		if s, ok := registrySession(session); ok && s.BaseUSD > 0 {
+			base = c.proPct(s.BaseUSD)
+		}
+		fmt.Printf("limit   %.2g%% of a Pro window: base %.2g%%, %d extensions, %.1f%% granted\n",
+			st.LimitPct, base, st.Extensions, st.granted(now))
 	}
 	fmt.Printf("agents  %d running\n", st.runningAgents(c, now))
 	total, window := sessionTokens(c, transcript, session, now)

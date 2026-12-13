@@ -189,6 +189,24 @@ func scanSession(rows *sql.Rows) (RegistrySession, error) {
 	return s, err
 }
 
+// registrySession returns one session's row.
+func registrySession(id string) (RegistrySession, bool) {
+	db, err := openRegistry()
+	if err != nil {
+		return RegistrySession{}, false
+	}
+	rows, err := db.Query(registrySelect+` WHERE id = ?`, id)
+	if err != nil {
+		return RegistrySession{}, false
+	}
+	defer rows.Close()
+	if !rows.Next() {
+		return RegistrySession{}, false
+	}
+	s, err := scanSession(rows)
+	return s, err == nil
+}
+
 // shownState is the state for display: a running session whose hook went quiet is idle.
 func (s RegistrySession) shownState(now time.Time) string {
 	if s.State == "running" && now.Sub(time.Unix(s.LastSeen, 0)) > idleAfter {

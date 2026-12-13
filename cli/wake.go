@@ -124,22 +124,26 @@ func lastWakes() map[string]int64 {
 	return out
 }
 
-// sessionWindowUSD is a session's use in the current window, from its budget state (no transcript
-// is read): what its use has aged down to since it was refused.
-func sessionWindowUSD(c *Config, session string, now time.Time) float64 {
+// sessionNow reads a waiting session's budget state (no transcript is read): its use in the
+// current window, which ages down after the refusal, and its limit now, which grows when the
+// user grants more or revokes a fixed limit.
+func sessionNow(c *Config, s RegistrySession, now time.Time) (used, limit float64) {
+	limit = s.LimitUSD
 	var st State
-	b, err := os.ReadFile(filepath.Join(stateDir(), session+".json"))
+	b, err := os.ReadFile(filepath.Join(stateDir(), s.ID+".json"))
 	if err != nil || json.Unmarshal(b, &st) != nil {
-		return 0
+		return 0, limit
 	}
 	since := now.Add(-time.Duration(c.WindowHours * float64(time.Hour))).Unix()
-	sum := 0.0
 	for _, e := range st.Entries {
 		if e.TS >= since {
-			sum += e.Cost
+			used += e.Cost
 		}
 	}
-	return sum
+	if st.SetPct != nil {
+		return used, c.usd(*st.SetPct)
+	}
+	return used, s.BaseUSD*float64(1+st.Extensions) + c.usd(st.granted(now))
 }
 
 func markSession(session, set string, args ...any) {
@@ -200,9 +204,9 @@ func wakeDue(now time.Time) {
 		if !ok || acct.USDPerPct <= 0 || s.BaseUSD <= 0 {
 			continue
 		}
-		used := sessionWindowUSD(c, s.ID, now)
-		if s.Wake == wakeNeedsUser && used+s.BaseUSD > s.LimitUSD {
-			notifyOnce(s, fmt.Sprintf("%s stopped: %s. It needs you: grant it more (keel budget status %s), or it continues once its use ages out.",
+		used, limit := sessionNow(c, s, now)
+		if s.Wake == wakeNeedsUser && used+s.BaseUSD > limit {
+			notifyOnce(s, fmt.Sprintf("%s stopped: %s. It needs you: give it more (see keel budget status %s) and it continues within a minute, or it continues once its use ages out.",
 				sessionLabel(s), s.Reason, shortID(s.ID)), now)
 			continue
 		}
@@ -221,7 +225,7 @@ func wakeDue(now time.Time) {
 			continue
 		}
 		msg := fmt.Sprintf("Keel budget: budget is available again. The account has room for about %.0f%% of a Pro window; this session has used %.1f%% of its %.1f%% limit in the current window, and gets more as it goes while the account has room. Continue from your handoff note.",
-			roomPro, c.proPct(used), c.proPct(s.LimitUSD))
+			roomPro, c.proPct(used), c.proPct(limit))
 		if err := runHappier("session", "send", s.Happier, msg); err != nil {
 			fmt.Fprintln(os.Stderr, "keel broker: waking", shortID(s.ID)+":", err)
 			continue

@@ -76,7 +76,7 @@ A refused session writes its handoff note and stops; it is then `waiting`. Once 
 
 - **Waiting for room** (the account's reserve was reached, or it had no room for another extension): when the account has room for 3 starting limits of the session again, the broker sends it a message through Happier: how much room the account has, what the session has used of its limit, and to continue from its handoff note. Happier continues the session, also when its agent had ended.
 - **In order:** `main` sessions before `worker` sessions, then the one that has waited longest. One session per account at a time, and the next only 10 minutes later, so the first one's use shows in the account's readings before another starts. A session does not overtake the first in line.
-- **Needing you** (its limit reached the ceiling of extensions, or you fixed it): you get one push notification through Happier, with the session and the reason. It is woken by itself only once its use in the window has aged down enough for another starting limit.
+- **Needing you** (its limit reached the ceiling of extensions, or you fixed it): you get one push notification through Happier, with the session and the reason. It is woken within a minute once you give it more (a grant, or revoking a fixed limit), or by itself once its use in the window has aged down enough for another starting limit.
 - **Not run by Happier:** a session that could continue but has no Happier session gets one push notification instead; resume it yourself.
 - Each wake and notification is an event in the registry, and `keel budget sessions` shows waiting sessions as "will wake" or "needs you", and when a session was woken.
 

@@ -108,7 +108,16 @@ func TestNeedsUserNotifiesOnce(t *testing.T) {
 	wakeDue(time.Now())
 	wakeDue(time.Now())
 	if len(*calls) != 1 || (*calls)[0][0] != "notify" || !strings.Contains(strings.Join((*calls)[0], " "), "needs you") {
-		t.Errorf("calls %v", *calls)
+		t.Fatalf("calls %v", *calls)
+	}
+	// The user gives it more: it is woken. (The session has no Happier ID, so it is a notification.)
+	st, unlock, _ := lockState(e.session)
+	st.Grants = append(st.Grants, Grant{Pct: 10, Expires: time.Now().Add(time.Hour).Unix()})
+	unlock(st)
+	markSession(e.session, `notified_at = 0`)
+	wakeDue(time.Now())
+	if len(*calls) != 2 || !strings.Contains(strings.Join((*calls)[1], " "), "can continue") {
+		t.Errorf("not woken after a grant: %v", *calls)
 	}
 }
 

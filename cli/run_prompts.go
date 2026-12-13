@@ -48,7 +48,8 @@ For each step that was sent, state its claim in one line and TRY TO REFUTE it. A
 Evidence is a file, a line and a name, never "the summary says so". Ask what goes red if the claim becomes false; if the answer is nothing, it is notProvable.
 Each claim that is not held gets a repair (resendStep: the work is not there; needsAssertion: it is there and nothing reports it false; needsNewStep: the plan covers it nowhere; planDisagreement) and an inspect: the shortest path for a person to see it.
 
-Start with git diff, never a whole-file read. Read-only commands only (git status, git diff, git log, git show, the test of one file). Also check that the step headings and the plan sidecar agree and report each disagreement in planFaults. Order claims: steps that answered nothing first, then notHeld, most serious first.`
+Start with git diff, never a whole-file read. Read-only commands only (git status, git diff, git log, git show, the test of one file). Also check that the step headings and the plan sidecar agree and report each disagreement in planFaults.
+planFaults is only for the plan disagreeing with itself in ways a program cannot see, such as two steps that state one contract differently. keel-plan check already proved the structure, so never report it: a group may hold steps that depend on each other, because Keel runs a group in stages ordered by its dependency edges, and steps of different stages may write the same file. Code that differs from the plan is not a plan fault: it is a notHeld claim of the step that wrote it (a field named otherwise than the plan's contract, for example). Order claims: steps that answered nothing first, then notHeld, most serious first.`
 
 func init() {
 	// the role prompts are looked up by rolePrompt in worker.go

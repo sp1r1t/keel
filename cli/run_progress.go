@@ -51,6 +51,8 @@ type ProgressLine struct {
 	Blocked string          `json:"blocked,omitempty"`
 	Tail    string          `json:"tail,omitempty"` // gate: last lines of the goal's output
 
+	Hook string `json:"hook,omitempty"` // hook: the post-plan hook
+
 	// check
 	Claims     []Claim     `json:"claims,omitempty"`
 	PlanFaults []PlanFault `json:"planFaults,omitempty"`

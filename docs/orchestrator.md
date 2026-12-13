@@ -22,7 +22,7 @@ Three slash commands are in every sandboxed Claude, put there by `keel init` (se
 
 - `/impact-analysis [plan]`: reads the plan file and the code, checks the plan's claims against the source, and asks you only the questions worth asking: those whose answer changes what you see or the plan's shape, that the brief, the code and common practice do not settle, and whose options you can judge. It decides the rest itself and lists each decision with its reason under *Decided without asking*, so you can object. It writes an `## Impact Analysis` section into the plan: clarified requirements, the decisions it made, functional gaps with examples, affected files, risks, how the project is verified. It states what must change, not how.
 - `/plan-execution <plan>`: proposes a phase outline for your approval, then writes the `## Implementation Plan` (the steps) and the sidecar, proposes the groups for your approval, and checks the result with `keel-plan check` until it is clean. It ends with the `keel run` command alone in a copy block.
-- `/simplify [base]`: reviews the whole body of work on the branch, not the last edit: missed simplifications, code worth sharing, code that is now dead, leftovers from earlier attempts, and shortcuts to do properly. It applies them without changing behaviour, runs the tests of what it touched, and lists what it changed and what it left. `keel run` runs the same review after the last group (see below).
+- `/simplify [base]`: reviews the whole body of work on the branch, not the last edit: missed simplifications, code worth sharing, code that is now dead, leftovers from earlier attempts, and shortcuts to do properly. It applies them without changing behaviour, runs the tests of what it touched, and lists what it changed and what it left. `keel run` runs it after the last group as a post-plan hook (see below).
 
 A plan is three files with one name, in the project's `plans/` folder:
 
@@ -67,7 +67,7 @@ keel run <plan>
 3. uses the project's **factory floor** (see [sandboxes](sandboxes.md)), creating it the first time, with the logins of the accounts it needs attached together, and checks there that every [quality check](checks.md) the plan's files need can run. If a tool is missing, the run does not start, and says what to install;
 4. runs each group's stages in order: one worker agent per step, at the same time up to `--parallel`, each allowed to edit only its step's files (see run modes below for one agent per group or per plan);
 5. after each group runs the **gate**, started by the program in the factory floor: the quality checks again, on every file the group changed, and a makefile goal. Green: the group is committed to the branch. A check that could not run stops the run, because no agent can fix that. Red: one repair agent is started, steps it names are sent back, and the gate runs again, twice at most, then the run halts;
-6. after the last group a **simplify agent** reviews the run's whole body of work, like `/simplify`: missed simplifications, code worth sharing, dead code, leftovers, shortcuts. It may change only the files the run's steps owned and must not change behaviour; it lists what it changed and what it left, in the report's *Simplify* section. `--no-simplify` skips it. Then runs the **final gate**, which also judges the simplify agent's changes, then the **check agent**: a read-only agent that tries to refute the claim of every step ("held", "not held", "not provable") and checks that the plan agrees with itself;
+6. after the last group the **post-plan hooks** run: one agent per hook, in order, with the slash command's text as its task. By default that is `/simplify`. A hook may change only the files the run's steps owned and reports what it changed and left, in the report's *Hook* section. `--no-hooks` skips them for one run. Then runs the **final gate**, which also judges the simplify agent's changes, then the **check agent**: a read-only agent that tries to refute the claim of every step ("held", "not held", "not provable") and checks that the plan agrees with itself;
 7. prints a report and writes it to `plans/<name>.report.md` (`keel run report <plan>` shows it again; on a terminal it is wrapped to the window, with a mark per step and claim, ✓ done, ! something to look at, ✗ not done or not held, and the cost in aligned columns), and detaches the worktree from the branch so that you can check the branch out or merge it.
 
 Keel never merges and never pushes. Review with `git log keel/<name>` and `git diff`, then merge it yourself.
@@ -147,6 +147,15 @@ The mode decides when a fresh agent session starts. Everything around the agents
 - `plan`: one session for the whole plan. It carries the first group; after the gate is green and the group is committed, the same session is continued with the next group, so it keeps what it read. Its context grows with every group.
 
 A step that a red gate sends back is given to a fresh agent in every mode.
+
+### Post-plan hooks
+
+A post-plan hook is a slash command that `keel run` gives to one agent after the last group, before the final gate, so the gate and the check agent judge its changes. It is one of Keel's commands (`simplify`) or a command of the project in `.claude/commands/<name>.md`, which is how you add your own. `$ARGUMENTS` in its text becomes the commit the run started from.
+
+- `keel run hooks` lists the hooks that are on, in order, and where that is set.
+- `keel run hooks on <command>` and `keel run hooks off <command>` turn one on or off for the project, in `.keel/run.json` (commit it so it travels with the project). With `--global` they change the setting for every project without one, in `run.json` beside Keel's config.
+- Without any setting, `/simplify` is on.
+- `keel run <plan> --no-hooks` skips them for one run.
 
 ## Reading the result
 

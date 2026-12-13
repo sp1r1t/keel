@@ -41,15 +41,19 @@ type runReport struct {
 	Groups                 []reportGroup
 	Allowances             []string
 	Unruled                []string // patterns of refused commands no rule allowed
-	Simplified             bool
-	SimplifyError          string
-	Simplify               simplifyAnswer
+	Hooks                  []reportHook
 	Checked                bool
 	CheckError             string
 	Claims                 []Claim
 	PlanFaults             []PlanFault
 	Costs                  []reportCost
 	Total                  reportCost
+}
+
+// reportHook is what one post-plan hook did.
+type reportHook struct {
+	Name, Error string
+	hookAnswer
 }
 
 // buildReport gathers the run's lines of the progress file. titles names the plan's steps.
@@ -69,7 +73,7 @@ func buildReport(lines []ProgressLine, runID, plan string, titles map[string]str
 		if l.Run != runID {
 			continue
 		}
-		kind := map[string]string{"step": "worker", "repair": "repair", "simplify": "simplify", "check": "check"}[l.Kind]
+		kind := map[string]string{"step": "worker", "repair": "repair", "hook": "hooks", "check": "check"}[l.Kind]
 		if kind != "" && l.Usage != nil {
 			c := costs[kind]
 			if c == nil {
@@ -120,9 +124,10 @@ func buildReport(lines []ProgressLine, runID, plan string, titles map[string]str
 				g := group(l.Group)
 				g.Repairs = append(g.Repairs, a.Summary)
 			}
-		case "simplify":
-			rep.Simplified, rep.SimplifyError = true, l.Error
-			_ = json.Unmarshal(l.Answer, &rep.Simplify)
+		case "hook":
+			h := reportHook{Name: l.Hook, Error: l.Error}
+			_ = json.Unmarshal(l.Answer, &h.hookAnswer)
+			rep.Hooks = append(rep.Hooks, h)
 		case "check":
 			rep.Checked, rep.CheckError = true, l.Error
 			rep.Claims, rep.PlanFaults = l.Claims, l.PlanFaults
@@ -133,7 +138,7 @@ func buildReport(lines []ProgressLine, runID, plan string, titles map[string]str
 	for _, g := range rep.Groups {
 		sort.SliceStable(g.Steps, func(i, j int) bool { return stepLess(g.Steps[i].Num, g.Steps[j].Num) })
 	}
-	for _, k := range []string{"worker", "repair", "simplify", "check"} {
+	for _, k := range []string{"worker", "repair", "hooks", "check"} {
 		if c := costs[k]; c != nil {
 			rep.Costs = append(rep.Costs, *c)
 			rep.Total.Input += c.Input
@@ -314,19 +319,19 @@ func (rep runReport) terminal(width int, st style) string {
 		}
 	}
 
-	if rep.Simplified {
-		rule(&b, st, "Simplify", fmt.Sprintf("%d changed · %d left", len(rep.Simplify.Changed), len(rep.Simplify.Left)), width)
-		if rep.SimplifyError != "" {
-			para(&b, st, rep.SimplifyError, 1, 8, width, "no answer")
+	for _, h := range rep.Hooks {
+		rule(&b, st, "Hook /"+h.Name, fmt.Sprintf("%d changed · %d left", len(h.Changed), len(h.Left)), width)
+		if h.Error != "" {
+			para(&b, st, h.Error, 1, 8, width, "no answer")
 		}
-		for _, c := range rep.Simplify.Changed {
+		for _, c := range h.Changed {
 			para(&b, st, c, 1, 8, width, "changed")
 		}
-		for _, l := range rep.Simplify.Left {
+		for _, l := range h.Left {
 			para(&b, st, l, 1, 8, width, "left")
 		}
-		if rep.Simplify.Checks != "" {
-			para(&b, st, rep.Simplify.Checks, 1, 8, width, "checks")
+		if h.Checks != "" {
+			para(&b, st, h.Checks, 1, 8, width, "checks")
 		}
 		b.WriteString("\n")
 	}
@@ -483,19 +488,19 @@ func (rep runReport) markdown() string {
 	if len(rep.Allowances) > 0 {
 		fmt.Fprintf(&b, "\n## Exempt from the code health standard\n\n- %s\n", strings.Join(rep.Allowances, "\n- "))
 	}
-	if rep.Simplified {
-		b.WriteString("\n## Simplify\n\n")
-		if rep.SimplifyError != "" {
-			fmt.Fprintf(&b, "No usable answer: %s\n\n", rep.SimplifyError)
+	for _, h := range rep.Hooks {
+		fmt.Fprintf(&b, "\n## Hook /%s\n\n", h.Name)
+		if h.Error != "" {
+			fmt.Fprintf(&b, "No usable answer: %s\n\n", h.Error)
 		}
-		for _, c := range rep.Simplify.Changed {
+		for _, c := range h.Changed {
 			fmt.Fprintf(&b, "- **changed:** %s\n", c)
 		}
-		for _, l := range rep.Simplify.Left {
+		for _, l := range h.Left {
 			fmt.Fprintf(&b, "- **left as is:** %s\n", l)
 		}
-		if rep.Simplify.Checks != "" {
-			fmt.Fprintf(&b, "- **checks:** %s\n", rep.Simplify.Checks)
+		if h.Checks != "" {
+			fmt.Fprintf(&b, "- **checks:** %s\n", h.Checks)
 		}
 	}
 	if rep.Checked {

@@ -22,6 +22,7 @@ const runHelpText = `keel run: execute an implementation plan with worker agents
   keel run <plan> [options]
   keel run status <plan>
   keel run report <plan>                show the report of the plan's last run again
+  keel run hooks [on|off <command>]     the slash commands run after the last group (keel run hooks --help)
   keel run clean [--profile <p>] [<folder>]
 
 <plan> is a path, or a name for plans/<name>.md. Plan it first with an agent, check it with
@@ -35,9 +36,8 @@ nothing reaches your agent session while it runs.
   4. after each group a gate runs: a make goal, run by this program. A red gate starts one repair
      agent; steps it names are sent back; at most two rounds, then the run halts
   5. when a gate is green the group is committed to the branch
-  6. after the last group a simplify agent reviews the whole body of work and makes it simpler
-     without changing what it does (only the run's files; --no-simplify skips it); then the
-     final gate runs, then a read-only check agent tries to refute the claim of every step
+  6. after the last group the post-plan hooks run, one agent each (default /simplify; see
+     keel run hooks); then the final gate runs, then a read-only check agent tries to refute the claim of every step
   7. a report is printed and written to <plan>.report.md; progress goes to <plan>.progress.jsonl
 
 Keel never merges and never pushes: the branch is yours to review.
@@ -59,7 +59,7 @@ Options:
   --gate <command>     gate between groups (default: make workflow-serial-gate)
   --final-gate <cmd>   gate after the last group (default: make workflow-final-gate)
   --no-check           no check agent at the end (it only writes a report for you)
-  --no-simplify        no simplify agent after the last group
+  --no-hooks           no post-plan hooks for this run (keel run hooks sets them)
   --max-usd <n>        stop starting agents once this much was spent, at list price (default: no limit)
   --clean              afterwards delete the factory worktree and the factory floor (default: keep both)
 
@@ -80,7 +80,7 @@ type runOpts struct {
 	maxUSD                         float64
 	clean                          bool
 	noCheck                        bool // no check agent at the end
-	noSimplify                     bool // no simplify agent after the last group
+	noHooks                        bool // no post-plan hooks
 }
 
 type stepRecord struct {
@@ -120,6 +120,9 @@ func planRunCmd(args []string) error {
 	}
 	if args[0] == "report" {
 		return runReportCmd(args[1:])
+	}
+	if args[0] == "hooks" {
+		return runHooksCmd(args[1:])
 	}
 	if args[0] == "clean" {
 		return runClean(args[1:])
@@ -178,8 +181,8 @@ func planRunCmd(args []string) error {
 			o.clean = true
 		case "--no-check":
 			o.noCheck = true
-		case "--no-simplify":
-			o.noSimplify = true
+		case "--no-hooks":
+			o.noHooks = true
 		default:
 			if strings.HasPrefix(args[i], "-") {
 				return fmt.Errorf("unknown option %s (see keel run --help)", args[i])
@@ -507,7 +510,7 @@ func (r *planRun) execute(ctx context.Context, complete map[string]bool) error {
 	if lastGroup == "" {
 		return nil
 	}
-	r.runSimplify(ctx)
+	r.runPostPlanHooks(ctx)
 	if err := r.gateWithRepair(ctx, lastGroup, r.opts.finalGate, true, r.sent); err != nil {
 		return err
 	}
@@ -903,25 +906,21 @@ type checkAnswer struct {
 	PlanFaults []PlanFault `json:"planFaults"`
 }
 
-// runSimplify starts one agent that reviews the run's whole body of work and makes it simpler
-// without changing what it does. It may write only the files the run's steps owned. It runs
-// before the final gate, so the gate and the check agent judge its changes too. A simplify agent
-// that fails or gives no usable answer is reported; it never stops the run.
-func (r *planRun) runSimplify(ctx context.Context) {
-	if r.opts.noSimplify {
-		r.logf("no simplify agent (--no-simplify)")
+// runPostPlanHooks starts one agent per post-plan hook, in order, after the last group and before
+// the final gate, so the gate and the check agent judge their changes too. Each may write only the
+// files the run's steps owned. A hook that fails or gives no usable answer is reported; it never
+// stops the run.
+func (r *planRun) runPostPlanHooks(ctx context.Context) {
+	if r.opts.noHooks {
+		r.logf("no post-plan hooks (--no-hooks)")
 		return
 	}
 	if len(r.sent) == 0 {
 		return
 	}
-	if r.overBudget() {
-		r.logf("the simplify agent was not started: --max-usd reached")
-		return
-	}
-	p, err := r.pool()
+	hooks, _, err := postPlanHooks(r.repo)
 	if err != nil {
-		r.logf("simplify agent: %v", err)
+		r.logf("post-plan hooks: %v", err)
 		return
 	}
 	var files []string
@@ -934,30 +933,52 @@ func (r *planRun) runSimplify(ctx context.Context) {
 			}
 		}
 	}
-	r.logf("simplify agent started: %d file(s)", len(files))
-	res, err := p.Run(ctx, WorkerSpec{Role: roleWorker, Account: r.opts.account, Schema: simplifyAnswerSchema, System: simplifySystemPrompt,
+	for _, name := range hooks {
+		r.runHook(ctx, name, files)
+	}
+}
+
+func (r *planRun) runHook(ctx context.Context, name string, files []string) {
+	line := ProgressLine{Run: r.id, Kind: "hook", Hook: name}
+	command, err := hookCommand(r.repo, name)
+	if err != nil {
+		line.Error = err.Error()
+		appendProgress(r.progress, line)
+		r.logf("hook /%s: %v", name, err)
+		return
+	}
+	if r.overBudget() {
+		r.logf("hook /%s was not started: --max-usd reached", name)
+		return
+	}
+	p, err := r.pool()
+	if err != nil {
+		r.logf("hook /%s: %v", name, err)
+		return
+	}
+	r.logf("hook /%s started: %d file(s)", name, len(files))
+	res, err := p.Run(ctx, WorkerSpec{Role: roleWorker, Account: r.opts.account, Schema: hookAnswerSchema, System: hookSystemPrompt,
 		Model: r.opts.model, Effort: r.opts.effort, AllowedFiles: files,
-		Prompt: simplifyPrompt(r.agentPlanPath(".md"), r.base, files)})
-	r.account("simplify", res)
-	line := ProgressLine{Run: r.id, Kind: "simplify"}
+		Prompt: hookPrompt(r.agentPlanPath(".md"), r.base, files, name, command)})
+	r.account("hook", res)
 	if res != nil {
 		u := res.Usage
 		line.Session, line.Usage, line.CostUSD, line.Turns, line.Denials = res.SessionID, &u, res.CostUSD, res.Turns, res.Denials
 		line.Refused, line.Unruled = res.Refused, r.unruled(res)
 		line.Answer = res.Answer
 	}
-	var ans simplifyAnswer
+	var ans hookAnswer
 	if err == nil {
 		err = json.Unmarshal(res.Answer, &ans)
 	}
 	if err != nil {
 		line.Error = err.Error()
 		appendProgress(r.progress, line)
-		r.logf("simplify agent: no usable answer: %v", err)
+		r.logf("hook /%s: no usable answer: %v", name, err)
 		return
 	}
 	appendProgress(r.progress, line)
-	r.logf("simplify agent: %d change(s), %d left as is", len(ans.Changed), len(ans.Left))
+	r.logf("hook /%s: %d change(s), %d left as is", name, len(ans.Changed), len(ans.Left))
 }
 
 func (r *planRun) runCheck(ctx context.Context) error {

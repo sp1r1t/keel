@@ -149,7 +149,7 @@ git push, go in a fenced code block as well.
 To plan a larger change, use /impact-analysis, then /plan-execution. They write a plan the user runs
 on the host with keel run; you never run a plan. Check a plan with keel-plan check <plan>.
 /simplify reviews the whole body of work on the branch and makes it simpler without changing
-what it does; keel run also runs it after the last group.
+what it does; keel run runs it after the last group as a post-plan hook (keel run hooks).
 
 After you edit a file, Keel may run quality checks on it. A failed check shows its output:
 fix the file and go on. If the same check fails the same way three times, stop and ask the

@@ -40,6 +40,7 @@ type runReport struct {
 	Branch, Base, Worktree string
 	Groups                 []reportGroup
 	Allowances             []string
+	Unruled                []string // patterns of refused commands no rule allowed
 	Checked                bool
 	CheckError             string
 	Claims                 []Claim
@@ -78,6 +79,7 @@ func buildReport(lines []ProgressLine, runID, plan string, titles map[string]str
 			c.Output += l.Usage.Output
 			c.USD += l.CostUSD
 		}
+		rep.Unruled = mergeUnruled(rep.Unruled, l.Unruled)
 		switch l.Kind {
 		case "runStarted":
 			rep.Branch, rep.Base = l.Branch, l.Base
@@ -342,6 +344,13 @@ func (rep runReport) terminal(width int, st style) string {
 		}
 	}
 
+	if len(rep.Unruled) > 0 {
+		rule(&b, st, "Refused for lack of a rule", "", width)
+		para(&b, st, "These commands were refused because no rule allows them: "+strings.Join(rep.Unruled, ", ")+
+			". To let agents run them in this project:", 1, 0, width, "")
+		fmt.Fprintf(&b, " %s\n", allowLine(rep.Unruled, rep.project()))
+	}
+
 	rule(&b, st, "Cost", "", width)
 	b.WriteString(costTable(rep, st))
 	b.WriteString(st.dim(" list price; a cache read costs a tenth of an input token") + "\n")
@@ -444,6 +453,10 @@ func (rep runReport) markdown() string {
 			fmt.Fprintf(&b, "\n**Repair agent:** %s\n", r)
 		}
 	}
+	if len(rep.Unruled) > 0 {
+		fmt.Fprintf(&b, "\n## Refused for lack of a rule\n\nThese commands were refused because no rule allows them: `%s`. To let agents run them in this project:\n\n```\n%s\n```\n",
+			strings.Join(rep.Unruled, "`, `"), allowLine(rep.Unruled, rep.project()))
+	}
 	if len(rep.Allowances) > 0 {
 		fmt.Fprintf(&b, "\n## Exempt from the code health standard\n\n- %s\n", strings.Join(rep.Allowances, "\n- "))
 	}
@@ -521,4 +534,12 @@ func stepTitles(text string) map[string]string {
 		titles[s.Number] = s.Title
 	}
 	return titles
+}
+
+// project is the user's project folder: the factory worktree <repo>-keel-runs/<name> sits next to it.
+func (rep runReport) project() string {
+	if rep.Worktree == "" {
+		return "."
+	}
+	return tilde(filepath.Join(filepath.Dir(filepath.Dir(rep.Worktree)), filepath.Base(rep.Worktree)))
 }

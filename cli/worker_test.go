@@ -80,7 +80,7 @@ func TestSchemaIsJSON(t *testing.T) {
 func TestClaudeArgv(t *testing.T) {
 	argv := claudeArgv(WorkerSpec{Role: "worker", Prompt: "do it", Model: "sonnet", Effort: "high", MaxUSD: 2.5}, "sid")
 	joined := strings.Join(argv, "\x00")
-	for _, want := range []string{"claude\x00-p", "--output-format\x00json", "--json-schema", "--session-id\x00sid", "--permission-mode\x00acceptEdits",
+	for _, want := range []string{"claude\x00-p", "--output-format\x00json", "--json-schema", "--session-id\x00sid", "--permission-mode\x00bypassPermissions",
 		"--tools=Bash,Read,Edit,Write,Grep,Glob", "--model\x00sonnet", "--effort\x00high", "--max-budget-usd\x002.5"} {
 		if !strings.Contains(joined, want) {
 			t.Errorf("missing %q in %q", want, argv)

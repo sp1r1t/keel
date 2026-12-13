@@ -61,9 +61,9 @@ Options:
   --max-usd <n>        stop starting agents once this much was spent, at list price (default: no limit)
   --clean              afterwards delete the factory worktree and the factory floor (default: keep both)
 
-A worker has nobody to ask: a shell command that no rule allows is refused. Allow the project's own
-test and lint commands first (keel regulate add allow "go test *" --project <folder>). The run
-copies the project's .keel/regulator.json and .keel/checks.json into the worktree.
+A worker has nobody to ask: a shell command that no rule allows is refused. The standard rules
+already allow the usual editing, build and test commands; the report lists every refused command and
+gives one line that allows them in the project. The run copies the project's .keel/regulator.json and .keel/checks.json into the worktree.
 See: keel docs orchestrator
 `
 
@@ -693,7 +693,7 @@ func (r *planRun) runSteps(ctx context.Context, group string, nums []string, rew
 		if i == 0 && res != nil { // the agent's usage is counted once, on its first step
 			u := res.Usage
 			line.Session, line.Usage, line.CostUSD, line.Turns, line.Denials = res.SessionID, &u, res.CostUSD, res.Turns, res.Denials
-			line.Refused = res.Refused
+			line.Refused, line.Unruled = res.Refused, r.unruled(res)
 		}
 		rec := &stepRecord{}
 		answer, perr := ParseWorkerAnswer(byStep[n])
@@ -763,7 +763,7 @@ func (r *planRun) runStep(ctx context.Context, group, num string, siblings []str
 	if res != nil {
 		u := res.Usage
 		line.Session, line.Usage, line.CostUSD, line.Turns, line.Denials = res.SessionID, &u, res.CostUSD, res.Turns, res.Denials
-		line.Refused = res.Refused
+		line.Refused, line.Unruled = res.Refused, r.unruled(res)
 	}
 	var answer *WorkerAnswer
 	if err == nil {
@@ -865,7 +865,7 @@ func (r *planRun) gateWithRepair(ctx context.Context, group string, goal []strin
 		if res != nil {
 			u := res.Usage
 			line.Session, line.Usage, line.CostUSD, line.Turns, line.Denials, line.Answer = res.SessionID, &u, res.CostUSD, res.Turns, res.Denials, res.Answer
-			line.Refused = res.Refused
+			line.Refused, line.Unruled = res.Refused, r.unruled(res)
 		}
 		var ans gateAnswer
 		if err == nil {
@@ -932,7 +932,7 @@ func (r *planRun) runCheck(ctx context.Context) error {
 	if res != nil {
 		u := res.Usage
 		line.Session, line.Usage, line.CostUSD, line.Turns, line.Denials = res.SessionID, &u, res.CostUSD, res.Turns, res.Denials
-		line.Refused = res.Refused
+		line.Refused, line.Unruled = res.Refused, r.unruled(res)
 	}
 	var ans checkAnswer
 	if err == nil {

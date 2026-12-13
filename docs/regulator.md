@@ -28,7 +28,11 @@ The line is parsed as Bash, so the regulator sees every command in it, also thos
 - **Allowed:** read and inspect tools (`cat`, `ls`, `grep`, `rg`, `find` without `-exec` or `-delete`, `head`, `tail`, `wc`, `diff`, `jq`, `stat`, `sort`, `tee`, `cd`, `echo`, and similar); read-only git (`status`, `diff`, `log`, `show`, `blame`, `grep`, `ls-files`, `stash list`).
 - **Asked:** git that changes the local repository or working tree (`add`, `commit`, `checkout`, `switch`, `restore`, `reset`, `revert`, `rebase`, `merge`, `cherry-pick`, `clean`, `mv`, `rm`, `stash`).
 - **Denied, with advice:** git that uses the remote (`push`, `pull`, `fetch`, `clone`); `sudo`; `export NAME=value`; a variable as the command word; `sleep` over 30 seconds; an interpreter fed a script on stdin.
-- **No rule:** everything else, such as `make`, `jest` and `npm`, until the project says otherwise (next section). Claude Code's own prompt decides those.
+- **Standard:** the everyday commands of editing, building and testing, the same in every project, so no project has to list them:
+  - editing and formatting files: `sed`, `perl`, `cp`, `mv`, `mkdir`, `touch`, `ln`, `rm` without `-r`, `chmod` without `-R`, `prettier`, `gofmt`, `goimports`, `black`, `isort`, `rustfmt`, `ktlint`, `shfmt`, `clang-format`, `biome`;
+  - building, running and testing: `node`, `jest`, `vitest`, `mocha`, `tsc`, `eslint`, `pytest`, `mypy`, `ruff`, `cargo`, `rustc`, `deno`, `bun`, `javac`, `java`, `kotlinc`, `python` on a file (not `-c`), anything in `node_modules/.bin/`, `npx` of a dev tool (`prettier`, `eslint`, `jest`, `vitest`, `tsc`, `mocha`, `biome`, `playwright`), `npm`/`pnpm`/`yarn` `test`, `run` and `exec`, `go build`, `test`, `vet`, `run`, `fmt` and the like, `uv run`.
+  Paths are not checked; the sandbox's mounts are the limit. A project or you can deny any of them.
+- **No rule:** everything else, such as `make`, `curl` or `npm install`, until the project says otherwise (next section). In the planning room, which runs in bypass mode, such a command runs. An agent of a run (worker, repair agent, check agent) has nobody to ask, so it is refused, and the run report lists it (see below).
 
 ## Your rules: project and global
 
@@ -42,7 +46,7 @@ Commands like `make test`, `jest` or `npm run lint` are specific to a project, s
 
 - A command is matched word by word from the program on, after wrappers (`timeout 60 jest x` is `jest x`) are removed. `npm run` matches `npm run lint`; a `*` matches any one word. A word with an expansion (`$x`) matches only `*`.
 - `ask` and `deny` entries need a `reason`: it is what the agent is told, so say what to do instead.
-- **Order:** the project's denies and asks, then yours, then the built-in denies, then the project's allows, then yours, then the other built-ins. The first match decides. So a project is more specific than your own file, and neither can allow what the built-ins deny (remote git, `sudo`, and so on). You can allow what they only ask about, such as `git commit`.
+- **Order:** the project's denies and asks, then yours, then the built-in denies, then the project's allows, then yours, then the other built-ins and the standard rules. The first match decides. So a project is more specific than your own file, and neither can allow what the built-ins deny (remote git, `sudo`, and so on). You can allow what they only ask about, such as `git commit`.
 - The broker reads both files on every command, so changes apply at once. A file with an error is ignored, with a note in the broker log, and the other rules apply. `keel regulate explain` shows the error.
 - Commit the project file. The sandbox mounts `.keel` read-only, so the agent cannot change its own rules; it can ask you to.
 
@@ -105,8 +109,11 @@ Agents that an orchestrator starts (see `design/orchestrator.md`) run with `KEEL
 - `worker`: no `make` goal (the gate runs those), and no git command that records: add, commit, stash, checkout, reset, branch. `git rm` and `git mv` are allowed.
 - `gate`: no git command that records, `git rm` and `git mv` included.
 - `check`: no `make`, and no git command that records.
+- `gate` may run `make`, to see whether its repair holds.
 
-Role rules are denies, so a project's allow rule cannot override them. `keel regulate explain --role worker <command>` shows the decision.
+These agents run in Claude Code's bypass mode, so the regulator decides every shell command alone, and a command no rule allows is refused with advice to use the commands it has. The run report has a section "Refused for lack of a rule" with every such command as a pattern (the program, and its subcommand: `curl`, `go get`), and one line that allows them all in the project. The allow list grows from real runs this way.
+
+The role denies cannot be overridden by a project's allow rule. `keel regulate explain --role worker <command>` shows the decision.
 
 A worker can also have a file boundary: `KEEL_ALLOWED_FILES` lists the files it may write, one per line or comma separated, relative to `KEEL_BOUNDARY_ROOT` (default: its working folder). Edit, MultiEdit and Write on any other file are refused with advice to report the problem instead. The boundary stops the agent's file tools only; a shell command can still write a file, so the mounts remain the hard limit.
 

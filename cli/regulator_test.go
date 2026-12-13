@@ -134,7 +134,7 @@ func TestRegulate(t *testing.T) {
 		{"sleep 0.5", "", DecAllow, ""},
 		{"python3 <<EOF\nprint(1)\nEOF", "", DecDeny, "interpreter-heredoc"},
 		{"make test", "", DecNone, ""},
-		{"jest a.test.js | tee out.log", "", DecNone, ""},
+		{"jest a.test.js | tee out.log", "", DecAllow, ""},
 		{"find . -name '*.go'", "", DecAllow, ""},
 		{"find . -name x -delete", "", DecNone, ""},
 		{"find . -exec rm {} ;", "", DecNone, ""},

@@ -221,6 +221,8 @@ func ruleSource(id string) string {
 		return "project"
 	case strings.HasPrefix(id, "global-"):
 		return "global"
+	case strings.HasPrefix(id, "standard-"):
+		return "standard"
 	}
 	return "default"
 }

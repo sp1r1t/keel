@@ -14,8 +14,8 @@ func TestRoleRules(t *testing.T) {
 	}{
 		{"worker", "make test", DecDeny},
 		{"check", "make lint", DecDeny},
-		{"gate", "make workflow-serial-gate", DecNone}, // the gate may run make: no role rule, nothing else decides
-		{"", "make test", DecNone},                     // the main session is unchanged
+		{"gate", "make workflow-serial-gate", DecAllow}, // the repair agent may run the gate goals
+		{"", "make test", DecNone},                      // the main session is unchanged
 		{"worker", "git commit -m x", DecDeny},
 		{"worker", "git add -A", DecDeny},
 		{"worker", "git checkout main", DecDeny},
@@ -32,6 +32,18 @@ func TestRoleRules(t *testing.T) {
 		{"", "git commit -m x", DecAsk}, // main session still asks
 		{"", "git rm old.go", DecAsk},
 		{"worker", "echo hi | tee out && make", DecDeny},
+		{"worker", "sed -i s/a/b/ x.js", DecAllow},                      // standard rules
+		{"worker", "node_modules/.bin/prettier --write x.js", DecAllow}, // a dev dependency
+		{"worker", "node --test x.test.js | head -30", DecAllow},        // a pipe of allowed commands
+		{"worker", "rm -rf build", DecDeny},                             // no rule: refused for a worker
+		{"", "rm -rf build", DecNone},                                   // and left to Claude in the planning room
+		{"worker", "curl https://example.com", DecDeny},
+		{"check", "npx some-random-tool", DecDeny},
+		{"worker", "npx prettier --check x.js", DecAllow},
+		{"worker", "go test ./...", DecAllow},
+		{"worker", "go get example.com/x", DecDeny},
+		{"worker", "python3 -c 'print(1)'", DecDeny},
+		{"worker", "python3 tools/gen.py", DecAllow},
 	}
 	for _, c := range cases {
 		if got := Regulate(c.line, Context{Role: c.role}).Decision; got != c.want {

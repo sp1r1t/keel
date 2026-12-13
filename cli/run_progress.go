@@ -62,6 +62,7 @@ type ProgressLine struct {
 	Turns   int      `json:"turns,omitempty"`
 	Denials int      `json:"denials,omitempty"`
 	Refused []string `json:"refused,omitempty"` // each refused tool call: tool and command or file
+	Unruled []string `json:"unruled,omitempty"` // patterns of refused commands that no rule allowed
 	Error   string   `json:"error,omitempty"`
 
 	// runEnded

@@ -124,6 +124,9 @@ func regulateWith(line string, ctx Context, rules []Rule) Verdict {
 	if v.Decision == DecAsk {
 		v.Reason = firstAsk
 	}
+	if v.Decision == DecNone && len(cmds) > 0 && isRole(ctx, unruledRoles...) {
+		v.Decision, v.Reason = DecDeny, unruledReasonText
+	}
 	return v
 }
 
@@ -446,9 +449,13 @@ func roleRules() []Rule {
 }
 
 func defaultRules() []Rule {
-	rules := append(defaultRuleList(), roleRules()...)
+	rules := append(append(defaultRuleList(), standardRules()...), roleRules()...)
+	descs := defaultDescs()
+	for id, d := range standardDescs() {
+		descs[id] = d
+	}
 	for i := range rules {
-		rules[i].Desc = defaultDescs()[rules[i].ID]
+		rules[i].Desc = descs[rules[i].ID]
 	}
 	return rules
 }

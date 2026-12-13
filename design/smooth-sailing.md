@@ -19,8 +19,7 @@ Keel's promise is smooth sailing with reasonable safety guards: an agent works w
 - **Workers run in bypass mode.** Claude Code's own shell checks (the heredoc refusals) then no longer apply; the regulator, which runs as Keel's PreToolUse hook and whose deny holds in bypass mode, decides alone.
 - **A command no rule allows is refused for agents that have nobody to ask** (worker, gate, check), with the reason "not on the allow list; the run report lists it so the user can allow it". The planning room keeps bypass mode: a command without a rule runs there, as today.
 - **The list grows from real runs.** The run report has a section "Commands refused for lack of a rule", one line per distinct command pattern, and ends with one line that allows them all:
-  `keel regulate add allow "<pattern>" "<pattern>" … --project <folder>`.
-  `keel regulate add` takes several patterns for this.
+  `keel regulate add allow "<pattern>" --project <folder> && keel regulate add allow …`.
 - **Worker instructions** say up front: write files with the Edit and Write tools, never through the shell; formatting runs by itself after each edit.
 
 ## 2. No welcome screens

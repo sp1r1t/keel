@@ -55,6 +55,7 @@ type WorkerResult struct {
 	DurationMS int
 	Denials    int      // tool calls a permission rule refused
 	Refused    []string // what each refused call was: tool and command or file
+	RefusedSh  []string // the full command line of each refused Bash call
 }
 
 // workerAnswerSchema is the answer of a worker: it is the record of the step.
@@ -87,7 +88,7 @@ Your answer is the record of the step; nothing else is written for you.`
 
 // agentBasePrompt replaces Claude Code's own system prompt, which is written for an interactive
 // session with a person: a factory agent needs a short frame, its role and its task.
-const agentBasePrompt = `You are an agent on Keel's factory floor. You run alone, in a sandbox, without a person: nobody answers questions, and your final answer is the JSON object your schema asks for. The current directory is a git worktree of the project; the project's own instructions (CLAUDE.md) follow. Read a file before you change it, keep the conventions of the code around you, and use the tools you have: Read, Grep and Glob to look, Bash for the commands your task names, Edit and Write to change files where you may.`
+const agentBasePrompt = `You are an agent on Keel's factory floor. You run alone, in a sandbox, without a person: nobody answers questions, and your final answer is the JSON object your schema asks for. The current directory is a git worktree of the project; the project's own instructions (CLAUDE.md) follow. Read a file before you change it, keep the conventions of the code around you, and use the tools you have: Read, Grep and Glob to look, Bash for the commands your task names, Edit and Write to change files where you may. Create and change files only with Edit and Write, never through the shell (no redirection into a file, no heredoc): the file boundary and the quality checks run on those tools, and formatting runs by itself after every edit.`
 
 // roleTools are the built-in tools of each role. Every other tool definition would cost every agent
 // thousands of tokens of context on every turn without being used.
@@ -125,7 +126,9 @@ func claudeArgv(spec WorkerSpec, sessionID string) []string {
 	}
 	// The prompt comes first: some flags take several values and would swallow a prompt after them.
 	argv := []string{"claude", "-p", spec.Prompt, "--output-format", "json", "--json-schema", compactJSON(schema),
-		"--permission-mode", "acceptEdits"}
+		// Bypass mode: Claude's own prompts and shell checks stand down, and Keel's regulator, whose
+		// deny holds in this mode, decides every shell command alone (design/smooth-sailing.md).
+		"--permission-mode", "bypassPermissions"}
 	if spec.Resume != "" {
 		argv = append(argv, "--resume", spec.Resume)
 	} else {
@@ -200,6 +203,9 @@ func parseClaudeResult(raw []byte) (*WorkerResult, error) {
 	out := &WorkerResult{SessionID: r.SessionID, CostUSD: r.Cost, Usage: r.Usage, Turns: r.Turns, DurationMS: r.Duration, Denials: len(r.Denials)}
 	for _, d := range r.Denials {
 		out.Refused = append(out.Refused, d.String())
+		if c, ok := d.Input["command"].(string); ok && d.Tool == "Bash" {
+			out.RefusedSh = append(out.RefusedSh, c)
+		}
 	}
 	if r.IsError || r.Subtype != "success" {
 		msg := r.Result

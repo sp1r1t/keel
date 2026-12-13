@@ -37,7 +37,7 @@ func TestProjectRules(t *testing.T) {
 		"cd app && make test | tee out.log": DecAllow,
 		"npm test":                          DecAllow,
 		"npm run lint":                      DecAllow,
-		"npm run":                           DecNone, // * needs a word
+		"npm run":                           DecAllow, // the standard rules allow npm run
 		"npm install":                       DecAsk,
 		"npm install left-pad":              DecAsk,
 		"npm publish":                       DecNone,

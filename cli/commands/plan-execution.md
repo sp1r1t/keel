@@ -163,9 +163,13 @@ Write "the whole suite answers at the gate", never the command.
 siblings and reports their failures as the step's own. Name the test files or tests the step lists.
 
 **A worker has nobody to ask.** A shell command that no regulator rule allows is refused and the worker
-cannot verify its step. After the validator is clean, list every command the steps run, check each
-against `.keel/regulator.json` (`keel regulate` is a host command: read the file), and for each one that
-is not allowed end your reply with the command that would allow it, alone in a fenced code block:
+cannot verify its step. Keel's standard rules already allow the everyday commands in every project:
+reading tools, `sed`, `perl`, `cp`, `mv`, `mkdir`, `rm` without `-r`, formatters (`prettier`, `gofmt`,
+`black`, `rustfmt`), `node`, `jest`, `vitest`, `tsc`, `eslint`, `pytest`, `ruff`, `cargo`, `python` on a
+file, `node_modules/.bin/*`, `npm|pnpm|yarn test|run|exec`, `go build|test|vet|run`. After the validator
+is clean, list every command the steps run that is not one of these, check it against
+`.keel/regulator.json` (`keel regulate` is a host command: read the file), and for each one that is not
+allowed end your reply with the command that would allow it, alone in a fenced code block:
 
     keel regulate add allow "go test *" --project <the project folder>
 

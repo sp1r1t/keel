@@ -29,12 +29,19 @@ type Price struct {
 }
 
 type Kind struct {
-	SessionPct float64 `json:"session_pct"`
+	// BaseProPct is a Claude session's starting limit, in percent of a Pro 5-hour window.
+	BaseProPct float64 `json:"base_pro_pct,omitempty"`
+	// SessionPct is a Codex session's limit, in percent of Codex's own window.
+	SessionPct float64 `json:"session_pct,omitempty"`
 	MaxAgents  int     `json:"max_agents"`
+	// Control sessions are the user's own: never refused for budget, only warned.
+	Control bool `json:"control,omitempty"`
 }
 
 type Account struct {
 	USDPerPct float64 `json:"usd_per_pct"`
+	// ReservePct of the account's windows is kept free for control sessions.
+	ReservePct float64 `json:"reserve_pct,omitempty"`
 }
 
 type Config struct {
@@ -43,14 +50,18 @@ type Config struct {
 	AgentStaleMin    float64            `json:"agent_stale_minutes"`
 	AgentGuardPct    float64            `json:"agent_guard_pct"`
 	DefaultKind      string             `json:"default_kind"`
+	ProUSDPerPct     float64            `json:"pro_usd_per_pct"`   // budget dollars per 1% of a Pro window
+	SubagentProPct   float64            `json:"subagent_pro_pct"`  // each subagent's own starting limit
+	ExtensionCeiling float64            `json:"extension_ceiling"` // a limit grows to at most this many base limits
 	Kinds            map[string]Kind    `json:"kinds"`
 	Accounts         map[string]Account `json:"accounts"`
 	Prices           map[string]Price   `json:"prices"`
 }
 
 type Entry struct {
-	TS   int64   `json:"ts"`
-	Cost float64 `json:"cost"`
+	TS    int64   `json:"ts"`
+	Cost  float64 `json:"cost"`
+	Agent string  `json:"agent,omitempty"` // the subagent the reply came from
 	// Token counts, kept only in the temporary state of sessionTokens.
 	In         float64 `json:"-"`
 	Out        float64 `json:"-"`
@@ -81,6 +92,12 @@ type State struct {
 	SetPct     *float64 `json:"set_pct,omitempty"`
 	Transcript string   `json:"transcript,omitempty"`
 	Cwd        string   `json:"cwd,omitempty"`
+	// Extensions the budgeteer added to the session's base limit in the current window, and
+	// to each subagent's; when each was last added; control-session warnings given.
+	Extensions int              `json:"extensions,omitempty"`
+	AgentExt   map[string]int   `json:"agent_ext,omitempty"`
+	ExtendedAt int64            `json:"extended_at,omitempty"`
+	Warned     map[string]int64 `json:"warned,omitempty"`
 }
 
 type HookInput struct {
@@ -129,6 +146,7 @@ func loadConfig() (*Config, error) {
 	if c.DefaultKind == "" {
 		c.DefaultKind = "main"
 	}
+	c.applyDefaults()
 	return c, nil
 }
 
@@ -254,6 +272,7 @@ func scan(c *Config, st *State, path string, since int64) error {
 	if _, err := f.Seek(fs.Offset, io.SeekStart); err != nil {
 		return err
 	}
+	agent := transcriptAgent(path)
 	r := bufio.NewReaderSize(f, 1<<20)
 	for {
 		raw, err := r.ReadBytes('\n')
@@ -278,7 +297,7 @@ func scan(c *Config, st *State, path string, since int64) error {
 		}
 		u := l.Message.Usage
 		cost := (u.Input*p.Input + u.CacheWrite*p.Input*c.CacheWriteFactor + u.CacheRead*p.CacheRead + u.Output*p.Output) / 1e6
-		st.Entries[l.Message.ID+"|"+l.RequestID] = Entry{TS: t.Unix(), Cost: cost,
+		st.Entries[l.Message.ID+"|"+l.RequestID] = Entry{TS: t.Unix(), Cost: cost, Agent: agent,
 			In: u.Input, Out: u.Output, CacheRead: u.CacheRead, CacheWrite: u.CacheWrite}
 	}
 	return nil
@@ -397,6 +416,7 @@ func kindName(c *Config, override string) string {
 	return c.DefaultKind
 }
 
+// limitPct is a Codex session's limit in percent of Codex's window: KEEL_BUDGET_PCT or the kind's.
 func limitPct(c *Config, kind Kind) float64 {
 	if v := os.Getenv("KEEL_BUDGET_PCT"); v != "" {
 		if f, err := strconv.ParseFloat(v, 64); err == nil {
@@ -468,50 +488,7 @@ func runHook(data []byte, w io.Writer, kind, accountDir string) error {
 	if isCodexTranscript(in.TranscriptPath) {
 		return codexHook(w, c, st, in, kind, now)
 	}
-	account, acct, ok := c.account(in.TranscriptPath)
-	if a, found := c.Accounts[accountDir]; accountDir != "" && found {
-		account, acct, ok = accountDir, a, true
-	}
-	if !ok || acct.USDPerPct <= 0 {
-		fmt.Fprintf(os.Stderr, "keel: no calibration for %q, not enforcing\n", account)
-		return nil
-	}
-	st.Account = account
-	kn := kindName(c, kind)
-	k, ok := c.Kinds[kn]
-	if !ok {
-		return fmt.Errorf("unknown kind %q", kn)
-	}
-	st.Kind = kn
-	st.LimitPct = limitPct(c, k)
-	if st.SetPct != nil {
-		st.LimitPct = *st.SetPct
-	}
-	st.Transcript = in.TranscriptPath
-	usedPct := usage(c, st, in.TranscriptPath, in.SessionID, now) / acct.USDPerPct
-	limit := st.LimitPct + st.granted(now)
-
-	if usedPct >= limit {
-		deny(w, fmt.Sprintf("Token budget used up: this session used %.1f%% of the %g-hour usage window; its limit is %.1f%%. "+
-			"Do not call any more tools. Reply to the user with a short handoff note: what is done, what is left, and the next step. "+
-			"The budget frees up as usage ages out of the window. To give more now, end your reply with this command alone in a fenced code block, "+
-			"so the user can copy it, and tell them to change 10 to the percentage points to add:\n\n```\nkeel %s %s 10\n```",
-			usedPct, c.WindowHours, limit, cmdGrant, in.SessionID))
-		return nil
-	}
-	if in.ToolName == "Agent" || in.ToolName == "Task" {
-		if n := st.runningAgents(c, now); k.MaxAgents > 0 && n >= k.MaxAgents {
-			deny(w, fmt.Sprintf("Agent limit reached: %d subagents are running and this session allows %d at once. "+
-				"Wait for one to finish, or do the work without a new subagent.", n, k.MaxAgents))
-			return nil
-		}
-		if usedPct >= limit*c.AgentGuardPct/100 {
-			deny(w, fmt.Sprintf("Budget nearly used up (%.1f%% of %.1f%%): no new subagents. Finish the work yourself or write a handoff note.", usedPct, limit))
-			return nil
-		}
-		st.Pending = append(st.Pending, now.Unix())
-	}
-	return nil
+	return claudeHook(w, c, st, in, kind, accountDir, now)
 }
 
 // protected reports whether a tool call touches Keel's budget grants, config or state.
@@ -556,19 +533,26 @@ func status(session string) error {
 	account, acct, _ := c.account(transcript)
 	usd := usage(c, st, transcript, session, now)
 	fmt.Printf("session %s\ntitle   %s\naccount %s\nproject %s\n", session, sessionTitle(transcript), tilde(account), tilde(sessionCwd(st, transcript)))
+	fmt.Printf("kind    %s\n", st.Kind)
 	if acct.USDPerPct > 0 {
-		fmt.Printf("used    %.3f%% of the %g-hour window ($%.4f at API prices)\n", usd/acct.USDPerPct, c.WindowHours, usd)
+		fmt.Printf("used    %.1f%% of a Pro window, %.1f%% of this account's %g-hour window ($%.2f at API prices)\n",
+			c.proPct(usd), usd/acct.USDPerPct, c.WindowHours, usd)
+		room := accountRoom(c, account, acct, now)
+		fmt.Printf("account %.0f%% used (%s), %.0f%% kept in reserve, room %.0f%%\n", room.UsedPct, room.Source, reservePct(acct), room.Pct)
 	} else {
 		fmt.Printf("used    $%.4f at API prices in the last %g hours (account not calibrated)\n", usd, c.WindowHours)
 	}
-	if st.Kind != "" {
-		if st.SetPct != nil {
-			fmt.Printf("limit   %.1f%% (set by you; keel %s %s undoes it)\n", st.LimitPct, cmdRevoke, session)
-		} else {
-			fmt.Printf("limit   %.1f%% (%s) + %.1f%% granted\n", st.LimitPct, st.Kind, st.granted(now))
-		}
-	} else {
+	k, known := c.Kinds[st.Kind]
+	switch {
+	case st.Kind == "":
 		fmt.Printf("limit   none: the budget hook has not run for this session\n")
+	case known && k.Control:
+		fmt.Printf("limit   none: a control session is only warned\n")
+	case st.SetPct != nil:
+		fmt.Printf("limit   %.1f%% of a Pro window (set by you; keel %s %s undoes it)\n", st.LimitPct, cmdRevoke, session)
+	default:
+		fmt.Printf("limit   %.1f%% of a Pro window: base %.1f%%, %d extensions, %.1f%% granted\n",
+			st.LimitPct, baseProPct(k), st.Extensions, st.granted(now))
 	}
 	fmt.Printf("agents  %d running\n", st.runningAgents(c, now))
 	total, window := sessionTokens(c, transcript, session, now)
@@ -595,6 +579,6 @@ func grant(session, pct string) error {
 	expires := time.Now().Add(time.Duration(c.WindowHours * float64(time.Hour)))
 	st.Grants = append(st.Grants, Grant{Pct: p, Expires: expires.Unix()})
 	unlock(st)
-	fmt.Printf("granted %.1f%% to %s until %s\n", p, session, expires.Format("15:04"))
+	fmt.Printf("granted %.1f%% of a Pro window to %s until %s\n", p, session, expires.Format("15:04"))
 	return nil
 }

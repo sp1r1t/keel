@@ -44,52 +44,66 @@ Examples:
 
 const budgetHelp = `keel budget: token budget for Claude Code sessions
 
-Each session may use a share of the account's 5-hour usage window,
-counted over the last 5 hours. Over its limit, every tool call of the
-session is denied and the agent is told to write a handoff note and stop.
+Limits are shown and entered in percent of a Pro 5-hour window, counted
+over the last 5 hours, the same on every account. A session that reaches
+its limit gets one more base limit (an extension) while its account has
+room, up to 8 base limits; then every tool call is denied and the agent
+is told to write a handoff note and stop. Each account keeps a reserve
+(5% on Max, 10% on Pro) for control sessions, which are never limited.
 
 Usage:
-  keel budget status <session>            show usage, limit, grants, agents, tokens
-  keel budget grant <session> <percent>   add percentage points for one window
-  keel {{b}} set <session> <percent>     fix the limit at that value (replaces kind
-                                          and grants) until revoked; 0 stops it
+  keel budget sessions                    sessions of the last day: kind, state,
+                                          use and limit
+  keel budget status <session>            show usage, limit, extensions, the
+                                          account's room, agents, tokens
+  keel {{b}} grant <session> <percent>   add percent of a Pro window for one window
+  keel {{b}} set <session> <percent>     fix the limit at that value (replaces kind,
+                                          extensions and grants) until revoked; 0 stops it
   keel {{b}} revoke <session>            remove grants and a fixed limit
-  keel budget hook                        run as a Claude Code hook (stdin JSON)
   keel budget measure [<account>]         read the account's usage windows from the
                                           provider now (the broker does this every
                                           5 minutes while sessions run on it)
+  keel budget hook                        run as a Claude Code hook (stdin JSON)
 
 <session> is a session ID as listed by keel sessions.
 
-Examples:
-  keel budget status 0184d612-28ac-42e0-864e-8fd17c105c5e
-  keel budget grant 0184d612-28ac-42e0-864e-8fd17c105c5e 10
-      a main session at 25% may then use 35% until the grant expires
+Kinds (starting limit, subagents at once):
+  main      25% of a Pro window, 4     sessions you start (the default)
+  worker    6.25%, 2                   agents the orchestrator starts
+  control   no limit, 2                your steering sessions: warned at 10%,
+                                       25% and 50% of the account's window
+Each subagent has its own starting limit of 6.25%, extended the same way,
+and counts against its session too.
 
 Changing limits:
-  For one session now     keel budget grant <session> <percent>
+  For one session now     keel {{b}} grant <session> <percent>
                           keel {{b}} set <session> <percent>   (exactly)
                           keel {{b}} revoke <session>          (back to default)
-  For all sessions        edit "kinds" in the config file; applies at once:
-                            "main":   { "session_pct": 25, "max_agents": 4 }
-                            "worker": { "session_pct": 10, "max_agents": 2 }
+  For all sessions        edit the config file; applies at once:
+                            "kinds": { "main": { "base_pro_pct": 25, "max_agents": 4 } }
+                            "subagent_pro_pct": 6.25, "extension_ceiling": 8
+                            "accounts": { "<dir>": { "usd_per_pct": 0.742, "reserve_pct": 5 } }
   For one new session     KEEL_BUDGET_PCT=40 claude
-                          KEEL_KIND=worker claude
+                          KEEL_KIND=control claude
 
 Environment:
-  KEEL_KIND             main or worker (default: "default_kind" in the config)
-  KEEL_BUDGET_PCT       limit in percent of the window, overrides the kind
-  KEEL_BUDGET_CONFIG    config file (default: ~/.config/keel/budget.json)
+  KEEL_KIND             main, worker or control (default: "default_kind" in the config)
+  KEEL_BUDGET_PCT       starting limit in percent of a Pro window, overrides the kind
+  KEEL_BUDGET_CONFIG    config file: window, kinds, accounts, prices (default below)
 
-Files:
-  ~/.config/keel/budget.json          window, kinds, account calibration, prices
-  ~/.local/state/keel/budget/*.json   per-session usage, grants, agents
+Files (in Keel's config and state folders):
+  budget.json           the config file
+  budget/*.json         per-session usage, grants, extensions, agents
+  budget/registry.db    the registry of sessions and budget events (SQLite)
+  budget/measured/      each account's measured usage windows
 
 Install as hooks in <config dir>/settings.json: PreToolUse (matcher ""),
 SubagentStart and SubagentStop, each running "keel budget hook".
-Agents cannot grant themselves more: tool calls that mention "budget grant"
-or Keel's config and state folders are denied.
-`
+Agents cannot give themselves more: tool calls that mention the grant, set
+or revoke commands, or Keel's config and state folders, are denied.
+
+Default config file:
+  KEEL_BUDGET_CONFIG    config file (default: ~/.config/keel/budget.json)`
 
 func isHelp(a string) bool { return a == "-h" || a == "--help" || a == "help" }
 
@@ -121,6 +135,8 @@ func budget(args []string) error {
 		return status(args[1])
 	case "measure":
 		return measureCmd(args[1:])
+	case "sessions":
+		return budgetSessions()
 	case "grant":
 		if len(args) != 3 {
 			return errors.New("usage: keel budget grant <session> <percent> (see keel budget --help)")

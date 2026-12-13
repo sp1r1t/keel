@@ -92,6 +92,9 @@ func codexHook(w io.Writer, c *Config, st *State, in HookInput, kind string, now
 	}
 	st.Account = "codex"
 	st.Kind = kn
+	if k.Control {
+		return nil // the user's own session: not limited
+	}
 	st.LimitPct = limitPct(c, k)
 	if st.SetPct != nil {
 		st.LimitPct = *st.SetPct

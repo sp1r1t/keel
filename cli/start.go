@@ -913,6 +913,10 @@ func execArgv(name, dir string, acct *sessionAccount, env, command []string) (st
 		}
 		argv = append(argv, "--env", "KEEL_ACCOUNT="+acct.name)
 	}
+	if k := os.Getenv("KEEL_KIND"); k != "" {
+		// The session's budget kind, for example control from a Happier launch profile.
+		argv = append(argv, "--env", "KEEL_KIND="+k)
+	}
 	for _, e := range env {
 		argv = append(argv, "--env", e)
 	}

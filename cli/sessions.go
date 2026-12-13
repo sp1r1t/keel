@@ -31,8 +31,10 @@ Columns:
   ACCOUNT   Claude config dir (~/.claude-7bit, ...)
   PROJECT   working directory of the session
   ACTIVE    time since the last model reply (or file change, without usage)
-  USED      share of the account's window used in the last hours
-  LIMIT     limit + grants; "-" when the budget hook has not run for it
+  USED      use in the last hours, in percent of a Pro window (Claude) or of
+            Codex's window
+  LIMIT     limit with extensions and grants, same unit; "no limit" for a
+            control session; "-" when the budget hook has not run for it
   AGENTS    subagents running now
   TITLE     the session's title, as Claude Code named it
 
@@ -299,10 +301,12 @@ func sessions(args []string) error {
 					row.account = tilde(st.Account) + " (sandbox)"
 				}
 				if cal.USDPerPct > 0 {
-					row.usedPct, row.calibrated = usd/cal.USDPerPct, true
+					row.usedPct, row.calibrated = c.proPct(usd), true
 				}
-				if st.Kind != "" {
-					row.limit = fmt.Sprintf("%.0f%%", st.LimitPct+st.granted(now))
+				if k, ok := c.Kinds[st.Kind]; ok && k.Control {
+					row.limit = "no limit"
+				} else if st.Kind != "" {
+					row.limit = fmt.Sprintf("%.0f%%", st.LimitPct)
 				}
 				row.agents = st.runningAgents(c, now)
 				row.project = tilde(sessionCwd(st, transcript))

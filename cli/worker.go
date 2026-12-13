@@ -167,7 +167,7 @@ func compactJSON(s string) string {
 func agentEnv(spec WorkerSpec, dir string) []string {
 	// An agent's turns are seconds apart: the 5-minute prompt cache is enough and costs less to write
 	// than the 1-hour cache Claude Code gives a main session.
-	env := []string{"KEEL_BOUNDARY_ROOT=" + dir, "FORCE_PROMPT_CACHING_5M=1"}
+	env := []string{"KEEL_BOUNDARY_ROOT=" + dir, "FORCE_PROMPT_CACHING_5M=1", "KEEL_KIND=worker"}
 	if spec.Role != "" {
 		env = append(env, "KEEL_ROLE="+spec.Role)
 	}

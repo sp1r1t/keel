@@ -36,7 +36,7 @@ func setLimit(session, pct string) error {
 	st.Grants = nil
 	st.LimitPct = p
 	unlock(st)
-	fmt.Printf("limit of %s set to %.1f%% of the window, until: keel %s %s\n", session, p, cmdRevoke, session)
+	fmt.Printf("limit of %s set to %.1f%% of a Pro window, until: keel %s %s\n", session, p, cmdRevoke, session)
 	return nil
 }
 
@@ -58,13 +58,13 @@ func revokeLimits(session string) error {
 	st.SetPct = nil
 	st.Grants = nil
 	if k, ok := c.Kinds[st.Kind]; ok {
-		st.LimitPct = k.SessionPct
+		st.LimitPct = baseProPct(k) * float64(1+st.Extensions)
 	}
 	unlock(st)
 	if !had {
 		fmt.Printf("%s had no grants or fixed limit\n", session)
 		return nil
 	}
-	fmt.Printf("removed grants and fixed limit of %s; its limit is %.1f%% (%s) again\n", session, st.LimitPct, st.Kind)
+	fmt.Printf("removed grants and fixed limit of %s; its limit is %.1f%% of a Pro window (%s) again\n", session, st.LimitPct, st.Kind)
 	return nil
 }

@@ -124,6 +124,7 @@ func hook() {
 	req.Header.Set("Authorization", "Bearer "+token())
 	req.Header.Set("X-Keel-Account", os.Getenv("KEEL_ACCOUNT"))
 	req.Header.Set("X-Keel-Role", os.Getenv("KEEL_ROLE"))
+	req.Header.Set("X-Keel-Kind", os.Getenv("KEEL_KIND"))
 	resp, err := http.DefaultClient.Do(req)
 	if err != nil {
 		fmt.Fprintln(os.Stderr, "host: budget check skipped, broker unreachable:", err)

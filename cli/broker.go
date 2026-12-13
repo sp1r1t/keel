@@ -864,7 +864,11 @@ func handleHook(w http.ResponseWriter, req *http.Request) {
 		logRequest(name, []string{"hook", in.HookEventName}, "ignored: transcript outside the sandbox's mounts")
 		return
 	}
-	kind := sb.Kind
+	// The session's own kind (KEEL_KIND in the sandbox) comes before the sandbox's.
+	kind := req.Header.Get("X-Keel-Kind")
+	if kind == "" {
+		kind = sb.Kind
+	}
 	if kind == "" {
 		kind = "main"
 	}

@@ -1,6 +1,6 @@
 # Keel budgeteer: design
 
-Status: phase 1 built: measured usage per account (`cli/measured.go`, `keel budget measure`, readings in `keel accounts`). The rest is design. Extends the per-session token budget (`docs/budget.md`, `cli/budget.go`).
+Status: phase 1 built (measured usage per account: `cli/measured.go`). Phase 2a built (`cli/budget_pool.go`, `cli/registry.go`): limits in budget dollars shown in Pro percent, extensions, reserve, kind per session, control sessions, subagent limits, the registry and `keel budget sessions`. Not built: waking (2b), placement and account switching, spare-capacity hand-outs, weekly pace, the rate limit per account, the web interface. Extends the per-session token budget (`docs/budget.md`, `cli/budget.go`).
 
 ## Purpose
 

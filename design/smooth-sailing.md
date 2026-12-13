@@ -45,7 +45,7 @@ Keel's promise is smooth sailing with reasonable safety guards: an agent works w
 
 **Today:** `keel budget status` looks for a transcript in the account folders only, so it never finds sandboxed sessions (workers, planning rooms), whose transcripts live in Keel's agent homes. It also needs the full session ID, while `keel budget sessions` prints 8 characters.
 
-**Design:** status looks the session up in the registry, which knows every session and its transcript path, and accepts any unique prefix of the ID. With several matches it lists them. The grant, set and revoke commands take a prefix the same way. `keel sessions` lists sandboxed planning-room sessions too.
+**Design:** status looks the session up in the registry, which knows every session and its transcript path, and accepts any unique prefix of the ID. With several matches it lists them. The grant, set and revoke commands take a prefix the same way.
 
 ## 5. Questions worth asking
 

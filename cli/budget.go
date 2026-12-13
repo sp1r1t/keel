@@ -10,7 +10,6 @@ package main
 import (
 	"bufio"
 	"encoding/json"
-	"errors"
 	"fmt"
 	"io"
 	"os"
@@ -508,29 +507,19 @@ func protected(input string) bool {
 	return false
 }
 
-// findSession locates a session's transcript in the configured accounts.
-func findSession(c *Config, session string) (string, error) {
-	for acct := range c.Accounts {
-		matches, _ := filepath.Glob(filepath.Join(acct, "projects", "*", session+".jsonl"))
-		if len(matches) > 0 {
-			return matches[0], nil
-		}
-	}
-	return "", errors.New("session not found in any configured account")
-}
-
 func status(session string) error {
 	c, err := loadConfig()
 	if err != nil {
 		return err
 	}
-	transcript, err := findSession(c, session)
+	id, transcript, err := resolveSession(c, session)
 	if err != nil {
 		if cx := findCodexSession(session); cx != "" {
 			return codexStatus(session, cx)
 		}
 		return err
 	}
+	session = id
 	st, unlock, err := lockState(session)
 	if err != nil {
 		return err
@@ -538,6 +527,9 @@ func status(session string) error {
 	defer func() { unlock(st) }()
 	now := time.Now()
 	account, acct, _ := c.account(transcript)
+	if a, known := c.Accounts[st.Account]; known { // the account the hook saw: a sandbox's transcript is in an agent home
+		account, acct = st.Account, a
+	}
 	usd := usage(c, st, transcript, session, now)
 	fmt.Printf("session %s\ntitle   %s\naccount %s\nproject %s\n", session, sessionTitle(transcript), tilde(account), tilde(sessionCwd(st, transcript)))
 	fmt.Printf("kind    %s\n", st.Kind)
@@ -582,9 +574,11 @@ func grant(session, pct string) error {
 	if err != nil || p <= 0 {
 		return fmt.Errorf("percent must be a positive number")
 	}
-	if _, err := findSession(c, session); err != nil {
+	id, _, err := resolveSession(c, session)
+	if err != nil {
 		return err
 	}
+	session = id
 	st, unlock, err := lockState(session)
 	if err != nil {
 		return err

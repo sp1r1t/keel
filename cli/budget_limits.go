@@ -25,9 +25,11 @@ func setLimit(session, pct string) error {
 	if err != nil || p < 0 || p > 100 {
 		return fmt.Errorf("percent must be a number from 0 to 100")
 	}
-	if _, err := findSession(c, session); err != nil {
+	id, _, err := resolveSession(c, session)
+	if err != nil {
 		return err
 	}
+	session = id
 	st, unlock, err := lockState(session)
 	if err != nil {
 		return err
@@ -46,9 +48,11 @@ func revokeLimits(session string) error {
 	if err != nil {
 		return err
 	}
-	if _, err := findSession(c, session); err != nil {
+	id, _, err := resolveSession(c, session)
+	if err != nil {
 		return err
 	}
+	session = id
 	st, unlock, err := lockState(session)
 	if err != nil {
 		return err

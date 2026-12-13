@@ -880,7 +880,13 @@ func handleHook(w http.ResponseWriter, req *http.Request) {
 		}
 	}
 	var out strings.Builder
-	if err := runHook(data, &out, kind, accountDir); err != nil {
+	// The session's Happier ID, accepted only when keel-claude registered it for this sandbox.
+	happier := req.Header.Get("X-Keel-Happier")
+	if happier != "" && !happierRegistered(name, happier) {
+		logRequest(name, []string{"hook", in.HookEventName}, "ignored an unregistered Happier session ID")
+		happier = ""
+	}
+	if err := runHookFrom(data, &out, kind, accountDir, happier); err != nil {
 		logRequest(name, []string{"hook", in.HookEventName}, "error: "+err.Error())
 		return
 	}

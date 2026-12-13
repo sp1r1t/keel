@@ -48,7 +48,8 @@ Limits are shown and entered in percent of a Pro 5-hour window, counted
 over the last 5 hours, the same on every account. A session that reaches
 its limit gets one more base limit (an extension) while its account has
 room, up to 8 base limits; then every tool call is denied and the agent
-is told to write a handoff note and stop. Each account keeps a reserve
+is told to write a handoff note and stop. When its account has room
+again, the broker wakes it through Happier. Each account keeps a reserve
 (5% on Max, 10% on Pro) for control sessions, which are never limited.
 
 Usage:

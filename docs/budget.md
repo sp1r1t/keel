@@ -70,6 +70,18 @@ An account's room is 100% minus its reserve minus its use: the higher of the 5-h
 
 Every hook call is written to a registry (`{{state}}/budget/registry.db`, SQLite): each session's latest state, and every extension, refusal and warning as an event. It is the record for tuning the starting limits.
 
+## Waking
+
+A refused session writes its handoff note and stops; it is then `waiting`. Once a minute the broker looks at the waiting sessions:
+
+- **Waiting for room** (the account's reserve was reached, or it had no room for another extension): when the account has room for 3 starting limits of the session again, the broker sends it a message through Happier: how much room the account has, what the session has used of its limit, and to continue from its handoff note. Happier continues the session, also when its agent had ended.
+- **In order:** `main` sessions before `worker` sessions, then the one that has waited longest. One session per account at a time, and the next only 10 minutes later, so the first one's use shows in the account's readings before another starts. A session does not overtake the first in line.
+- **Needing you** (its limit reached the ceiling of extensions, or you fixed it): you get one push notification through Happier, with the session and the reason. It is woken by itself only once its use in the window has aged down enough for another starting limit.
+- **Not run by Happier:** a session that could continue but has no Happier session gets one push notification instead; resume it yourself.
+- Each wake and notification is an event in the registry, and `keel budget sessions` shows waiting sessions as "will wake" or "needs you", and when a session was woken.
+
+How Keel knows a session's Happier session: Happier gives the agent `HAPPIER_SESSION_ID`. A host session's hook reads it from its environment. For a sandbox, `keel-claude` registers the ID for that sandbox on the host and passes it in; the broker accepts it only from that sandbox, so an agent cannot make Keel message another of your sessions. The message is always Keel's own text, sent with Happier's login on the host.
+
 ## Changing limits
 
 - **One session, now:** `{{grant}} <session> <percent>` adds percent of a Pro window for one window.
@@ -144,6 +156,5 @@ Besides its own estimate, Keel reads each account's usage as the provider report
 
 - **One reply late:** a reply's usage reaches the transcript only after its tool calls run, so the hook sees usage up to the previous reply. A session can go over its budget by one reply, and all tool calls of one reply pass or fail together.
 - **No interruption:** a reply being generated cannot be stopped; the budget acts at the next tool call. A reply without tool calls is never stopped.
-- **No waking yet:** a refused session stays stopped until you write to it, even when its account has room again.
 - **Fails open:** without a calibration for the account, or on an error, the hook allows the call and logs to stderr. A bug in the hook cannot stop your work, but the budget is not enforced while it is broken. The registry never decides a call.
 - **On the host, it is a seatbelt, not a lock:** the guard only reads the text of tool calls. A host session could still change the budget files through a script that builds the path. It reliably stops runaway use; it does not stop an agent set on getting around it. In a sandbox, the budget files are simply not there.

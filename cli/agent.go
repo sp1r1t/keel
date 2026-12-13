@@ -405,6 +405,14 @@ func agentClaude(args []string) error {
 		env = []string{"KEEL_ROLE=" + roleObserve, "KEEL_CHECKS_SHARED=/etc/claude-code/checks.json"}
 		prog.Log("observe mode: Keel records what its regulator would say and does not steer the agent")
 	}
+	if id := os.Getenv("HAPPIER_SESSION_ID"); id != "" {
+		// So the budgeteer can wake the session: the broker accepts the ID from this sandbox only.
+		if err := registerHappier(sb, id); err != nil {
+			prog.Log("budget: cannot register the Happier session: %v", err)
+		} else {
+			env = append(env, "KEEL_HAPPIER_SESSION="+id)
+		}
+	}
 	bin, argv, err := execArgv(sb, project, login, env, append([]string{"claude"}, claudeArgs...))
 	if err != nil {
 		return err

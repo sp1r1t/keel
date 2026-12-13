@@ -161,15 +161,23 @@ func (st *State) agentUSD(agent string) float64 {
 // decision collects what the hook decided, for the registry.
 type decision struct {
 	state, reason string
+	wake          string  // for a waiting session: wakeOnRoom or wakeNeedsUser
+	happier       string  // the session's Happier session ID, if Happier runs it
+	base          float64 // the session's starting limit in budget dollars
 	events        []budgetEvent
 }
+
+const (
+	wakeOnRoom    = "room" // woken when its account has room again
+	wakeNeedsUser = "user" // needs the user: the user is notified; woken only once its use ages out
+)
 
 func (d *decision) event(typ string, usd float64, detail string) {
 	d.events = append(d.events, budgetEvent{Type: typ, USD: usd, Detail: detail})
 }
 
 // claudeHook decides a Claude Code tool call.
-func claudeHook(w io.Writer, c *Config, st *State, in HookInput, kind, accountDir string, now time.Time) error {
+func claudeHook(w io.Writer, c *Config, st *State, in HookInput, kind, accountDir, happier string, now time.Time) error {
 	account, acct, ok := c.account(in.TranscriptPath)
 	if a, found := c.Accounts[accountDir]; accountDir != "" && found {
 		account, acct, ok = accountDir, a, true
@@ -192,7 +200,7 @@ func claudeHook(w io.Writer, c *Config, st *State, in HookInput, kind, accountDi
 		st.Cwd = in.Cwd
 	}
 	usd := usage(c, st, in.TranscriptPath, in.SessionID, now)
-	d := &decision{state: "running"}
+	d := &decision{state: "running", happier: happier}
 	defer func() { registerHookCall(c, st, in.SessionID, usd, d, now) }()
 
 	if k.Control {
@@ -201,6 +209,7 @@ func claudeHook(w io.Writer, c *Config, st *State, in HookInput, kind, accountDi
 	}
 
 	base := c.usd(baseProPct(k))
+	d.base = base
 	limit := base*float64(1+st.Extensions) + c.usd(st.granted(now))
 	if st.SetPct != nil {
 		limit = c.usd(*st.SetPct)
@@ -208,7 +217,7 @@ func claudeHook(w io.Writer, c *Config, st *State, in HookInput, kind, accountDi
 	room := accountRoom(c, account, acct, now)
 	if room.Pct <= 0 {
 		st.LimitPct = c.proPct(limit)
-		d.state, d.reason = "waiting", "account reserve reached"
+		d.state, d.reason, d.wake = "waiting", "account reserve reached", wakeOnRoom
 		d.event("refused", usd, d.reason)
 		deny(w, fmt.Sprintf("Account reserve reached: the account has used %.0f%% of its window (%s); the last %.0f%% is kept for the user. "+
 			"Do not call any more tools. Reply to the user with a short handoff note: what is done, what is left, and the next step. "+
@@ -224,14 +233,14 @@ func claudeHook(w io.Writer, c *Config, st *State, in HookInput, kind, accountDi
 	}
 	st.LimitPct = c.proPct(limit)
 	if usd >= limit {
-		why := "its limit reached the ceiling of extensions"
+		why, wake := "its limit reached the ceiling of extensions", wakeNeedsUser
 		switch {
 		case st.SetPct != nil:
 			why = "its limit is fixed by the user"
 		case room.Pct < base/acct.USDPerPct:
-			why = "the account has no room for another extension"
+			why, wake = "the account has no room for another extension", wakeOnRoom
 		}
-		d.state, d.reason = "waiting", "limit reached: "+why
+		d.state, d.reason, d.wake = "waiting", "limit reached: "+why, wake
 		d.event("refused", usd, d.reason)
 		deny(w, fmt.Sprintf("Token budget used up: this session used %.1f%% of a Pro window; its limit is %.1f%% and %s. "+
 			"Do not call any more tools. Reply to the user with a short handoff note: what is done, what is left, and the next step. "+

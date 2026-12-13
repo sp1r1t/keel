@@ -1,0 +1,234 @@
+package main
+
+// Waking (design/budgeteer.md, phase 2b): a session refused for budget writes a handoff note and
+// stops. Once a minute the broker looks at the waiting sessions and, when one's account has room
+// again, sends it a message through Happier on the host, which continues it. Sessions that need
+// the user (their limit reached the ceiling or is fixed) and sessions Happier does not run are
+// not messaged: the user gets one push notification instead.
+
+import (
+	"context"
+	"encoding/json"
+	"fmt"
+	"os"
+	"os/exec"
+	"path/filepath"
+	"regexp"
+	"sort"
+	"time"
+)
+
+const (
+	wakeRoomFactor = 3                // wake when this many starting limits fit in the account's room
+	wakeSpacing    = 10 * time.Minute // between two wakes on one account, so the first one's use shows
+	happierTimeout = 60 * time.Second
+)
+
+var happierID = regexp.MustCompile(`^[A-Za-z0-9_-]{8,64}$`)
+
+func happierDir() string { return filepath.Join(stateDir(), "happier") }
+
+// registerHappier records that sandbox runs the Happier session id, so the broker accepts the ID
+// from that sandbox's hook calls.
+func registerHappier(sandbox, id string) error {
+	if !happierID.MatchString(id) {
+		return fmt.Errorf("unexpected Happier session ID %q", id)
+	}
+	dir := filepath.Join(happierDir(), sandbox)
+	if err := os.MkdirAll(dir, 0o700); err != nil {
+		return err
+	}
+	return os.WriteFile(filepath.Join(dir, id), nil, 0o600)
+}
+
+// happierRegistered reports whether keel-claude registered the Happier session id for sandbox.
+func happierRegistered(sandbox, id string) bool {
+	if !happierID.MatchString(id) {
+		return false
+	}
+	_, err := os.Stat(filepath.Join(happierDir(), sandbox, id))
+	return err == nil
+}
+
+// runHappier runs the happier CLI; a variable so tests can record the calls instead.
+var runHappier = func(args ...string) error {
+	bin, err := exec.LookPath("happier")
+	if err != nil {
+		bin = filepath.Join(home(), ".happier", "bin", "happier") // the broker's service PATH may lack it
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), happierTimeout)
+	defer cancel()
+	out, err := exec.CommandContext(ctx, bin, args...).CombinedOutput()
+	if err != nil {
+		return fmt.Errorf("happier %s: %v: %s", args[0], err, shortBody(out))
+	}
+	return nil
+}
+
+var kindOrder = map[string]int{"main": 0, "worker": 1}
+
+// waitingSessions returns the registry's waiting sessions: main before worker, then the one
+// waiting longest first.
+func waitingSessions() ([]RegistrySession, error) {
+	db, err := openRegistry()
+	if err != nil {
+		return nil, err
+	}
+	rows, err := db.Query(registrySelect + ` WHERE state = 'waiting'`)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var out []RegistrySession
+	for rows.Next() {
+		s, err := scanSession(rows)
+		if err != nil {
+			return nil, err
+		}
+		out = append(out, s)
+	}
+	order := func(k string) int {
+		if o, ok := kindOrder[k]; ok {
+			return o
+		}
+		return len(kindOrder)
+	}
+	sort.SliceStable(out, func(i, j int) bool {
+		if order(out[i].Kind) != order(out[j].Kind) {
+			return order(out[i].Kind) < order(out[j].Kind)
+		}
+		return out[i].WaitingSince < out[j].WaitingSince
+	})
+	return out, rows.Err()
+}
+
+// lastWakes returns the time of each account's latest wake.
+func lastWakes() map[string]int64 {
+	out := map[string]int64{}
+	db, err := openRegistry()
+	if err != nil {
+		return out
+	}
+	rows, err := db.Query(`SELECT account, MAX(woken_at) FROM sessions GROUP BY account`)
+	if err != nil {
+		return out
+	}
+	defer rows.Close()
+	for rows.Next() {
+		var a string
+		var t int64
+		if rows.Scan(&a, &t) == nil {
+			out[a] = t
+		}
+	}
+	return out
+}
+
+// sessionWindowUSD is a session's use in the current window, from its budget state (no transcript
+// is read): what its use has aged down to since it was refused.
+func sessionWindowUSD(c *Config, session string, now time.Time) float64 {
+	var st State
+	b, err := os.ReadFile(filepath.Join(stateDir(), session+".json"))
+	if err != nil || json.Unmarshal(b, &st) != nil {
+		return 0
+	}
+	since := now.Add(-time.Duration(c.WindowHours * float64(time.Hour))).Unix()
+	sum := 0.0
+	for _, e := range st.Entries {
+		if e.TS >= since {
+			sum += e.Cost
+		}
+	}
+	return sum
+}
+
+func markSession(session, set string, args ...any) {
+	db, err := openRegistry()
+	if err != nil {
+		return
+	}
+	if _, err := db.Exec(`UPDATE sessions SET `+set+` WHERE id = ?`, append(args, session)...); err != nil {
+		fmt.Fprintln(os.Stderr, "keel: budget registry:", err)
+	}
+}
+
+func addEvent(session, typ string, usd float64, detail string, now time.Time) {
+	db, err := openRegistry()
+	if err != nil {
+		return
+	}
+	_, _ = db.Exec(`INSERT INTO events (time, session, type, usd, detail) VALUES (?, ?, ?, ?, ?)`, now.Unix(), session, typ, usd, detail)
+}
+
+// notifyOnce sends the user one push notification about a waiting session.
+func notifyOnce(s RegistrySession, msg string, now time.Time) {
+	if s.NotifiedAt > 0 {
+		return
+	}
+	if err := runHappier("notify", "-t", "Keel budget", "-p", msg); err != nil {
+		fmt.Fprintln(os.Stderr, "keel broker:", err)
+		return
+	}
+	markSession(s.ID, `notified_at = ?`, now.Unix())
+	addEvent(s.ID, "notified", s.UsedUSD, msg, now)
+}
+
+func sessionLabel(s RegistrySession) string {
+	where := filepath.Base(s.Cwd)
+	if where == "." || where == "/" {
+		where = s.Cwd
+	}
+	return fmt.Sprintf("%s session %s in %s", s.Kind, shortID(s.ID), where)
+}
+
+// wakeDue wakes the waiting sessions that have room now, at most one per account and per
+// wakeSpacing, and notifies the user about the ones that need them.
+func wakeDue(now time.Time) {
+	c, err := loadConfig()
+	if err != nil {
+		return
+	}
+	list, err := waitingSessions()
+	if err != nil {
+		fmt.Fprintln(os.Stderr, "keel broker: budget registry:", err)
+		return
+	}
+	last := lastWakes()
+	done := map[string]bool{} // accounts that woke a session, or whose first in line has no room
+	for _, s := range list {
+		acct, ok := c.Accounts[s.Account]
+		if !ok || acct.USDPerPct <= 0 || s.BaseUSD <= 0 {
+			continue
+		}
+		used := sessionWindowUSD(c, s.ID, now)
+		if s.Wake == wakeNeedsUser && used+s.BaseUSD > s.LimitUSD {
+			notifyOnce(s, fmt.Sprintf("%s stopped: %s. It needs you: grant it more (keel budget status %s), or it continues once its use ages out.",
+				sessionLabel(s), s.Reason, shortID(s.ID)), now)
+			continue
+		}
+		if done[s.Account] || now.Unix()-last[s.Account] < int64(wakeSpacing.Seconds()) {
+			continue
+		}
+		room := accountRoom(c, s.Account, acct, now)
+		if room.Pct*acct.USDPerPct < wakeRoomFactor*s.BaseUSD {
+			done[s.Account] = true // strict order: a later session does not overtake the first in line
+			continue
+		}
+		roomPro := c.proPct(room.Pct * acct.USDPerPct)
+		if s.Happier == "" {
+			notifyOnce(s, fmt.Sprintf("%s can continue: its account has room for about %.0f%% of a Pro window again. Happier does not run it, so resume it yourself.",
+				sessionLabel(s), roomPro), now)
+			continue
+		}
+		msg := fmt.Sprintf("Keel budget: budget is available again. The account has room for about %.0f%% of a Pro window; this session has used %.1f%% of its %.1f%% limit in the current window, and gets more as it goes while the account has room. Continue from your handoff note.",
+			roomPro, c.proPct(used), c.proPct(s.LimitUSD))
+		if err := runHappier("session", "send", s.Happier, msg); err != nil {
+			fmt.Fprintln(os.Stderr, "keel broker: waking", shortID(s.ID)+":", err)
+			continue
+		}
+		markSession(s.ID, `state = 'woken', woken_at = ?`, now.Unix())
+		addEvent(s.ID, "woken", used, msg, now)
+		last[s.Account] = now.Unix()
+		done[s.Account] = true
+	}
+}

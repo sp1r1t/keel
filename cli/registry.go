@@ -42,6 +42,43 @@ CREATE TABLE IF NOT EXISTS events (
 CREATE INDEX IF NOT EXISTS events_session ON events(session, time);
 `
 
+// registryColumns are the sessions columns added after the first schema, added to an older
+// registry when it is opened.
+var registryColumns = []struct{ name, def string }{
+	{"happier_session", "TEXT NOT NULL DEFAULT ''"},
+	{"wake", "TEXT NOT NULL DEFAULT ''"},
+	{"base_usd", "REAL NOT NULL DEFAULT 0"},
+	{"waiting_since", "INTEGER NOT NULL DEFAULT 0"},
+	{"woken_at", "INTEGER NOT NULL DEFAULT 0"},
+	{"notified_at", "INTEGER NOT NULL DEFAULT 0"},
+}
+
+// migrateRegistry adds the columns an older registry lacks.
+func migrateRegistry(db *sql.DB) error {
+	rows, err := db.Query(`SELECT name FROM pragma_table_info('sessions')`)
+	if err != nil {
+		return err
+	}
+	have := map[string]bool{}
+	for rows.Next() {
+		var n string
+		if err := rows.Scan(&n); err != nil {
+			rows.Close()
+			return err
+		}
+		have[n] = true
+	}
+	rows.Close()
+	for _, c := range registryColumns {
+		if !have[c.name] {
+			if _, err := db.Exec(`ALTER TABLE sessions ADD COLUMN ` + c.name + ` ` + c.def); err != nil {
+				return err
+			}
+		}
+	}
+	return nil
+}
+
 // idleAfter: a running session whose hook has not run for this long is shown as idle.
 const idleAfter = 30 * time.Minute
 
@@ -78,6 +115,10 @@ func openRegistry() (*sql.DB, error) {
 		db.Close()
 		return nil, err
 	}
+	if err := migrateRegistry(db); err != nil {
+		db.Close()
+		return nil, err
+	}
 	if registryDB != nil {
 		registryDB.Close()
 	}
@@ -102,12 +143,19 @@ func writeRegistry(st *State, session string, limitUSD, usd float64, d *decision
 		return err
 	}
 	defer tx.Rollback()
-	_, err = tx.Exec(`INSERT INTO sessions (id, account, kind, cwd, transcript, first_seen, last_seen, used_usd, limit_usd, extensions, state, reason)
-		VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+	// waiting_since is kept while the session stays waiting; a call that is allowed clears the
+	// waiting and the notification, so a later refusal notifies again.
+	_, err = tx.Exec(`INSERT INTO sessions (id, account, kind, cwd, transcript, first_seen, last_seen, used_usd, limit_usd, extensions, state, reason,
+			happier_session, wake, base_usd, waiting_since)
+		VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, CASE WHEN ? = 'waiting' THEN ? ELSE 0 END)
 		ON CONFLICT(id) DO UPDATE SET account=excluded.account, kind=excluded.kind, cwd=excluded.cwd, transcript=excluded.transcript,
 			last_seen=excluded.last_seen, used_usd=excluded.used_usd, limit_usd=excluded.limit_usd, extensions=excluded.extensions,
-			state=excluded.state, reason=excluded.reason`,
-		session, st.Account, st.Kind, st.Cwd, st.Transcript, now.Unix(), now.Unix(), usd, limitUSD, st.Extensions, d.state, d.reason)
+			state=excluded.state, reason=excluded.reason, wake=excluded.wake, base_usd=excluded.base_usd,
+			happier_session=CASE WHEN excluded.happier_session != '' THEN excluded.happier_session ELSE sessions.happier_session END,
+			waiting_since=CASE WHEN excluded.state != 'waiting' THEN 0 WHEN sessions.state = 'waiting' THEN sessions.waiting_since ELSE excluded.last_seen END,
+			notified_at=CASE WHEN excluded.state = 'waiting' THEN sessions.notified_at ELSE 0 END`,
+		session, st.Account, st.Kind, st.Cwd, st.Transcript, now.Unix(), now.Unix(), usd, limitUSD, st.Extensions, d.state, d.reason,
+		d.happier, d.wake, d.base, d.state, now.Unix())
 	if err != nil {
 		return err
 	}
@@ -126,6 +174,19 @@ type RegistrySession struct {
 	FirstSeen, LastSeen                   int64
 	UsedUSD, LimitUSD                     float64
 	Extensions                            int
+	Happier, Wake                         string
+	BaseUSD                               float64
+	WaitingSince, WokenAt, NotifiedAt     int64
+}
+
+const registrySelect = `SELECT id, account, kind, cwd, state, reason, first_seen, last_seen, used_usd, limit_usd, extensions,
+	happier_session, wake, base_usd, waiting_since, woken_at, notified_at FROM sessions`
+
+func scanSession(rows *sql.Rows) (RegistrySession, error) {
+	var s RegistrySession
+	err := rows.Scan(&s.ID, &s.Account, &s.Kind, &s.Cwd, &s.State, &s.Reason, &s.FirstSeen, &s.LastSeen, &s.UsedUSD, &s.LimitUSD, &s.Extensions,
+		&s.Happier, &s.Wake, &s.BaseUSD, &s.WaitingSince, &s.WokenAt, &s.NotifiedAt)
+	return s, err
 }
 
 // shownState is the state for display: a running session whose hook went quiet is idle.
@@ -142,16 +203,15 @@ func registrySessions(since time.Duration, now time.Time) ([]RegistrySession, er
 	if err != nil {
 		return nil, err
 	}
-	rows, err := db.Query(`SELECT id, account, kind, cwd, state, reason, first_seen, last_seen, used_usd, limit_usd, extensions
-		FROM sessions WHERE last_seen >= ? ORDER BY last_seen DESC`, now.Add(-since).Unix())
+	rows, err := db.Query(registrySelect+` WHERE last_seen >= ? OR woken_at >= ? ORDER BY last_seen DESC`, now.Add(-since).Unix(), now.Add(-since).Unix())
 	if err != nil {
 		return nil, err
 	}
 	defer rows.Close()
 	var out []RegistrySession
 	for rows.Next() {
-		var s RegistrySession
-		if err := rows.Scan(&s.ID, &s.Account, &s.Kind, &s.Cwd, &s.State, &s.Reason, &s.FirstSeen, &s.LastSeen, &s.UsedUSD, &s.LimitUSD, &s.Extensions); err != nil {
+		s, err := scanSession(rows)
+		if err != nil {
 			return nil, err
 		}
 		out = append(out, s)
@@ -195,8 +255,13 @@ func budgetSessions() error {
 		}
 		line := fmt.Sprintf("- %s %s on %s, %s: used %.1f%%, %s, last action %s",
 			shortID(s.ID), s.Kind, acct, s.shownState(now), c.proPct(s.UsedUSD), limit, age(now.Sub(time.Unix(s.LastSeen, 0))))
-		if s.Reason != "" && s.shownState(now) == "waiting" {
-			line += " (" + s.Reason + ")"
+		switch {
+		case s.State == "waiting" && s.Wake == wakeNeedsUser:
+			line += " (needs you: " + s.Reason + ")"
+		case s.State == "waiting":
+			line += " (will wake: " + s.Reason + ")"
+		case s.State == "woken":
+			line += ", woken " + age(now.Sub(time.Unix(s.WokenAt, 0)))
 		}
 		fmt.Println(line)
 		if s.Cwd != "" {

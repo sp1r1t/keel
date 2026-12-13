@@ -440,12 +440,19 @@ func hook() error {
 	if err != nil {
 		return err
 	}
-	return runHook(b, os.Stdout, "", "")
+	// A host session started by Happier has its Happier session ID in the environment.
+	return runHookFrom(b, os.Stdout, "", "", os.Getenv("HAPPIER_SESSION_ID"))
 }
 
 // runHook handles one hook event. kind overrides KEEL_KIND (the broker passes the sandbox's kind);
 // accountDir, if set, is the calibrated account the session is logged in with.
 func runHook(data []byte, w io.Writer, kind, accountDir string) error {
+	return runHookFrom(data, w, kind, accountDir, "")
+}
+
+// runHookFrom is runHook for a session that Happier runs as happier (a Happier session ID), so
+// the budgeteer can wake it.
+func runHookFrom(data []byte, w io.Writer, kind, accountDir, happier string) error {
 	var in HookInput
 	if err := json.Unmarshal(data, &in); err != nil {
 		return err
@@ -488,7 +495,7 @@ func runHook(data []byte, w io.Writer, kind, accountDir string) error {
 	if isCodexTranscript(in.TranscriptPath) {
 		return codexHook(w, c, st, in, kind, now)
 	}
-	return claudeHook(w, c, st, in, kind, accountDir, now)
+	return claudeHook(w, c, st, in, kind, accountDir, happier, now)
 }
 
 // protected reports whether a tool call touches Keel's budget grants, config or state.

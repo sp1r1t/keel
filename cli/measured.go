@@ -268,11 +268,12 @@ func measureDue(now time.Time) {
 	}
 }
 
-// startMeasuring runs measureDue in the broker once a minute.
+// startMeasuring runs measureDue and wakeDue in the broker once a minute.
 func startMeasuring() {
 	go func() {
 		for {
 			measureDue(time.Now())
+			wakeDue(time.Now())
 			time.Sleep(measureTick)
 		}
 	}()

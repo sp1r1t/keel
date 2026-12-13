@@ -44,7 +44,9 @@ What the sandbox gets:
   - the token budget of a main session, checked on the host by the broker
 
 Options:
-  --account <a>   log in with this account (keel accounts), default: the default account
+  --account <a>   log in with this account (keel accounts); default: the login the
+                  sandbox already has, else the default account. Switching ends the
+                  login of sessions still running in the sandbox
   --profile <p>   broker profile (see keel broker status), default android
   --recreate      delete and create the sandbox again (picks up a new image,
                   new mounts or a new policy); the agent home is kept
@@ -764,6 +766,7 @@ func keelStart(args []string) error {
 	if err := offerSetup(project); err != nil {
 		return err
 	}
+	acct = keepAccount(acct, func() string { return sandboxAccountName(sandboxName(project, profile)) })
 	login, err := sessionLogin(acct)
 	if err != nil {
 		return err
@@ -1087,6 +1090,7 @@ func keelStartHappier(acct string, args []string, detached bool) error {
 	if err := offerSetup(project); err != nil {
 		return err
 	}
+	acct = keepAccount(acct, func() string { return sandboxAccountName(sandboxName(project, profile)) })
 	login, err := sessionLogin(acct) // resolves the account and asks for a missing login now
 	if err != nil {
 		return err

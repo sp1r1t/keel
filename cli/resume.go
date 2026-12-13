@@ -20,6 +20,10 @@ Usage:
   keel resume [--account <a>] [<folder>]          pick a session in the folder's planning room
   keel resume --ids                list sandbox sessions (for shell completion)
 
+Without --account, a session resumes on the account it last ran on, and a folder
+keeps the login its sandbox has. Switching a sandbox's login ends the login of every
+session still running in it, so only --account switches.
+
 The sandbox is started or resumed first if needed. Session IDs complete in
 zsh and bash, newest first, with age, folder and title.
 
@@ -170,7 +174,9 @@ func keelResume(args []string) error {
 			if !resumeCost(s, yes) {
 				return nil
 			}
-			login, err := sessionLogin(acctName)
+			acct := keepAccount(acctName, func() string { return sessionAccountName(s.id) },
+				func() string { return sandboxAccountName(s.sandbox) })
+			login, err := sessionLogin(acct)
 			if err != nil {
 				return err
 			}
@@ -190,7 +196,8 @@ func keelResume(args []string) error {
 	if err != nil {
 		return err
 	}
-	login, err := sessionLogin(acctName)
+	acct := keepAccount(acctName, func() string { return sandboxAccountName(sandboxName(project, profile)) })
+	login, err := sessionLogin(acct)
 	if err != nil {
 		return err
 	}

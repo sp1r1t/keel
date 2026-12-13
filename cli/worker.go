@@ -316,10 +316,18 @@ func newWorkerPool(dir, profile string, accounts ...string) (*workerPool, error)
 			p.first = l.name
 		}
 	}
-	if existing := sandboxName(dir, profile); sandboxPhase(existing) != "" {
+	// A factory floor holds no work of its own (the run's worktree is on the host), so a broken one
+	// is created again instead of stopping the run.
+	recreate := false
+	switch existing := sandboxName(dir, profile); sandboxPhase(existing) {
+	case "":
+	case "Error":
+		prog.Log("the factory floor %s is broken (phase Error); creating it again", existing)
+		recreate = true
+	default:
 		prog.Log("reusing the factory floor %s of this project", existing)
 	}
-	if p.name, err = ensureSandboxKind(dir, profile, false, "worker"); err != nil {
+	if p.name, err = ensureSandboxKind(dir, profile, recreate, "worker"); err != nil {
 		return nil, err
 	}
 	unlockSandbox()

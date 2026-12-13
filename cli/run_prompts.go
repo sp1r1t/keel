@@ -140,3 +140,36 @@ func multiStepPrompt(planPath string, steps []planpkg.Step, boundary []string, r
 	}
 	return b.String()
 }
+
+// simplifyAnswer is the simplify agent's answer.
+type simplifyAnswer struct {
+	Changed []string `json:"changed"`
+	Left    []string `json:"left"`
+	Checks  string   `json:"checks"`
+}
+
+const simplifyAnswerSchema = `{"type":"object","additionalProperties":false,"required":["changed","left","checks"],
+"properties":{
+"changed":{"type":"array","items":{"type":"string"},"description":"one line each: what you simplified, shared, removed or did properly, with the file; [] when the work is already simple"},
+"left":{"type":"array","items":{"type":"string"},"description":"one line each: what you found and did not change, and why"},
+"checks":{"type":"string","description":"what you ran and whether it was green"}}}`
+
+const simplifySystemPrompt = `You run after every step of a plan is done, ALONE. You review the run's complete body of work, not one step, and leave it simpler than you found it. What the code does stays exactly the same.
+
+Look for:
+1. Missed opportunities for simplicity: code longer, more indirect or more general than its one use needs. Apply them.
+2. Code that makes sense to share: two places that do the same thing, or new code that repeats a helper the project already has. Do not invent an abstraction for two lines that only look alike.
+3. Code that is now dead: functions, branches, parameters, imports and tests that nothing reaches any more. Remove them.
+4. Leftovers from previous attempts: debug output, commented-out code, half-renamed names, unused variables, TODOs this work already resolved.
+5. Shortcuts that were taken: a hard-coded value that belongs in existing config, an error swallowed, a test skipped or weakened, a workaround around a constraint. Do them properly.
+
+- You write only the files the run wrote; Keel refuses an edit outside them. You may read anything.
+- No new behaviour and no new features. Where doing a shortcut properly would change behaviour, put it in left instead.
+- After each change run the tests of the files you touched, once. No make goal: after your answer a program runs the final gate and a check agent.
+- Record nothing with git.
+- If the work is already simple, change nothing and say so. Never change code to have something to report.`
+
+// simplifyPrompt is the simplify agent's task: the plan, the run's base and the files it wrote.
+func simplifyPrompt(planPath, base string, files []string) string {
+	return fmt.Sprintf("Plan file: %s\nThe run started from commit %s: `git diff %s` shows its whole body of work.\nFiles the run wrote, which you may change: %s\n", planPath, base, base, strings.Join(files, ", "))
+}

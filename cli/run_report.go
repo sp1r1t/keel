@@ -41,6 +41,9 @@ type runReport struct {
 	Groups                 []reportGroup
 	Allowances             []string
 	Unruled                []string // patterns of refused commands no rule allowed
+	Simplified             bool
+	SimplifyError          string
+	Simplify               simplifyAnswer
 	Checked                bool
 	CheckError             string
 	Claims                 []Claim
@@ -66,7 +69,7 @@ func buildReport(lines []ProgressLine, runID, plan string, titles map[string]str
 		if l.Run != runID {
 			continue
 		}
-		kind := map[string]string{"step": "worker", "repair": "repair", "check": "check"}[l.Kind]
+		kind := map[string]string{"step": "worker", "repair": "repair", "simplify": "simplify", "check": "check"}[l.Kind]
 		if kind != "" && l.Usage != nil {
 			c := costs[kind]
 			if c == nil {
@@ -117,6 +120,9 @@ func buildReport(lines []ProgressLine, runID, plan string, titles map[string]str
 				g := group(l.Group)
 				g.Repairs = append(g.Repairs, a.Summary)
 			}
+		case "simplify":
+			rep.Simplified, rep.SimplifyError = true, l.Error
+			_ = json.Unmarshal(l.Answer, &rep.Simplify)
 		case "check":
 			rep.Checked, rep.CheckError = true, l.Error
 			rep.Claims, rep.PlanFaults = l.Claims, l.PlanFaults
@@ -127,7 +133,7 @@ func buildReport(lines []ProgressLine, runID, plan string, titles map[string]str
 	for _, g := range rep.Groups {
 		sort.SliceStable(g.Steps, func(i, j int) bool { return stepLess(g.Steps[i].Num, g.Steps[j].Num) })
 	}
-	for _, k := range []string{"worker", "repair", "check"} {
+	for _, k := range []string{"worker", "repair", "simplify", "check"} {
 		if c := costs[k]; c != nil {
 			rep.Costs = append(rep.Costs, *c)
 			rep.Total.Input += c.Input
@@ -308,6 +314,23 @@ func (rep runReport) terminal(width int, st style) string {
 		}
 	}
 
+	if rep.Simplified {
+		rule(&b, st, "Simplify", fmt.Sprintf("%d changed · %d left", len(rep.Simplify.Changed), len(rep.Simplify.Left)), width)
+		if rep.SimplifyError != "" {
+			para(&b, st, rep.SimplifyError, 1, 8, width, "no answer")
+		}
+		for _, c := range rep.Simplify.Changed {
+			para(&b, st, c, 1, 8, width, "changed")
+		}
+		for _, l := range rep.Simplify.Left {
+			para(&b, st, l, 1, 8, width, "left")
+		}
+		if rep.Simplify.Checks != "" {
+			para(&b, st, rep.Simplify.Checks, 1, 8, width, "checks")
+		}
+		b.WriteString("\n")
+	}
+
 	if rep.Checked {
 		count := map[string]int{}
 		for _, c := range rep.Claims {
@@ -459,6 +482,21 @@ func (rep runReport) markdown() string {
 	}
 	if len(rep.Allowances) > 0 {
 		fmt.Fprintf(&b, "\n## Exempt from the code health standard\n\n- %s\n", strings.Join(rep.Allowances, "\n- "))
+	}
+	if rep.Simplified {
+		b.WriteString("\n## Simplify\n\n")
+		if rep.SimplifyError != "" {
+			fmt.Fprintf(&b, "No usable answer: %s\n\n", rep.SimplifyError)
+		}
+		for _, c := range rep.Simplify.Changed {
+			fmt.Fprintf(&b, "- **changed:** %s\n", c)
+		}
+		for _, l := range rep.Simplify.Left {
+			fmt.Fprintf(&b, "- **left as is:** %s\n", l)
+		}
+		if rep.Simplify.Checks != "" {
+			fmt.Fprintf(&b, "- **checks:** %s\n", rep.Simplify.Checks)
+		}
 	}
 	if rep.Checked {
 		b.WriteString("\n## Check agent\n")

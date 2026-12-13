@@ -46,3 +46,22 @@ func TestReportFromProgress(t *testing.T) {
 		t.Errorf("markdown:\n%s", md)
 	}
 }
+
+func TestReportShowsSimplify(t *testing.T) {
+	ans, _ := json.Marshal(simplifyAnswer{Changed: []string{"scene.js: one obstacle field name instead of two"}, Left: []string{"game.js: the restart delay is a shortcut but changes the feel"}, Checks: "node --test green"})
+	lines := []ProgressLine{
+		{Run: "r1", Kind: "runStarted", Branch: "keel/p", Base: "0123456789"},
+		{Run: "r1", Kind: "simplify", Answer: ans, Usage: &Usage{Input: 1, Output: 2}, CostUSD: 0.07},
+		{Run: "r1", Kind: "runEnded", Ended: "completed"},
+	}
+	rep := buildReport(lines, "r1", "p", nil)
+	out := rep.terminal(100, style{})
+	for _, want := range []string{"Simplify", "1 changed · 1 left", "changed scene.js: one obstacle field", "left    game.js: the restart", "checks  node --test green", "simplify"} {
+		if !strings.Contains(out, want) {
+			t.Errorf("terminal report lacks %q:\n%s", want, out)
+		}
+	}
+	if md := rep.markdown(); !strings.Contains(md, "- **changed:** scene.js") || !strings.Contains(md, "| simplify |") {
+		t.Errorf("markdown:\n%s", md)
+	}
+}

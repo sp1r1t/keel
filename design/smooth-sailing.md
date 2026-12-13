@@ -1,6 +1,6 @@
 # Smooth sailing
 
-Status: designed, not built.
+Status: built (points 1 to 6).
 
 Keel's promise is smooth sailing with reasonable safety guards: an agent works without stopping for prompts, refusals or setup chores, and the sandbox, the broker and the budget keep it safe. The Fox Hop tutorial (see `design/tutorials.md`) measured where Keel falls short of that. This design removes those points. The rate limit per account is already dropped (see `design/budgeteer.md`, Limits).
 

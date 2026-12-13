@@ -486,7 +486,7 @@ func runHookFrom(data []byte, w io.Writer, kind, accountDir, happier string) err
 		return nil
 	}
 
-	if protected(string(in.ToolInput)) {
+	if guardedCall(in.ToolName, in.ToolInput) {
 		deny(w, "Keel budget settings and grants are managed by the user only. Do not change them; ask the user instead.")
 		return nil
 	}
@@ -495,16 +495,6 @@ func runHookFrom(data []byte, w io.Writer, kind, accountDir, happier string) err
 		return codexHook(w, c, st, in, kind, now)
 	}
 	return claudeHook(w, c, st, in, kind, accountDir, happier, now)
-}
-
-// protected reports whether a tool call touches Keel's budget grants, config or state.
-func protected(input string) bool {
-	for _, s := range []string{cmdGrant, cmdSet + " ", cmdRevoke, ".config/keel", ".local/state/keel"} {
-		if strings.Contains(input, s) {
-			return true
-		}
-	}
-	return false
 }
 
 func status(session string) error {

@@ -40,7 +40,7 @@ These are the hard limits of [layer 1](layers.md). Guidance inside the sandbox i
 - **Build scripts run on the host.** `build.gradle` and `gradlew` are project files the agent can edit, and the broker runs Gradle with your rights. Review changes to build scripts before building. A host-side sandbox for builds is planned.
 - **Approving refused requests widens the policy.** `openshell rule get <sandbox> --status pending` lets you allow a refused connection; once allowed, it stays allowed for that sandbox.
 - **`KEEL_ACCOUNT` can be changed by the agent.** It could name another configured account to the broker and be priced with that account's calibration. It cannot use that account's login.
-- **The budget on the host is a seatbelt.** On the host, the guard only reads the text of tool calls; a host session could reach the budget files through a script that builds the path.
+- **The budget on the host is a seatbelt.** On the host, the guard refuses commands and edits that change the budget, judged by what they do; a host session could still reach the budget files through a script that builds the path.
 - **The budget fails open.** Without a calibration, or when the hook errors, calls are allowed.
 - **Linux sandboxes share the kernel.** A kernel exploit would escape a container. On macOS each sandbox is a VM.
 - **Per-session budgets only.** Many sessions together can still use up the window.

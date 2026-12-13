@@ -34,6 +34,8 @@ Happier trusts every paired machine equally. A sandbox that holds such a login h
    Copy anything else your usual profile sets, such as `CLAUDE_CONFIG_DIR`.
 3. Start a session with that profile. You choose per session whether it runs sandboxed.
 
+From a terminal, `keel start --happier [--account <a>]` does the same without a profile: it starts `happier` in the project folder, in bypass mode like a plain `keel start`, with the kind `main` (or `KEEL_KIND` if set). The planning room then shows up in the Happier app, and Keel can wake it with a message when it waits for budget. Options after `--` go to `happier`. Happier started from a terminal passes Claude only a few variables of its environment (PATH, HOME, TERM and the like), so `--happier` points `HAPPIER_CLAUDE_PATH` at a small launcher script that sets `KEEL_ACCOUNT` and `KEEL_KIND` and runs `keel-claude`. The scripts are in `~/.local/state/keel/budget/happier-launch/`.
+
 The profile applies to every machine of your Happier account. On a machine without Keel, sessions with it fail with "executable not found".
 
 ## What keel-claude does
@@ -43,6 +45,7 @@ The profile applies to every machine of your Happier account. On a machine witho
 - uses the sandbox of the session's folder, creating or starting it if needed. Happier starts several Claude processes at once (version check, a short test call, the session), so one start waits for another while the login is being attached;
 - picks the account from `KEEL_ACCOUNT`, else the account whose config dir is `CLAUDE_CONFIG_DIR`, else the default account;
 - leaves out `--debug-file`, which names a file on the host;
+- passes a `--settings` file of the host (Happier writes one per session) to Claude as inline JSON, without its hooks, which would run host commands in the sandbox;
 - replaces Happier's MCP server with an entry that goes through the broker (see below). Other MCP servers are left out, as they would run commands on the host;
 - runs Claude as a child process, passes signals on, and ends with Claude's exit code;
 - links Claude's transcripts into the host's projects folder (see below).

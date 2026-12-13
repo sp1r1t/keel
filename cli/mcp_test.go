@@ -282,3 +282,21 @@ func TestACPErrorAgent(t *testing.T) {
 		}
 	}
 }
+
+func TestAgentArgsSettings(t *testing.T) {
+	p := filepath.Join(t.TempDir(), "session-hook-1.overlay.json")
+	os.WriteFile(p, []byte(`{"permissions":{"allow":["mcp__happier__change_title"]},"skipDangerousModePermissionPrompt":true,"hooks":{"SessionStart":[]}}`), 0o600)
+	out, notes, err := agentArgs([]string{"--settings", p, "--settings=" + `{"a":1}`}, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(out) != 4 || out[0] != "--settings" || strings.Contains(out[1], "hooks") || !strings.Contains(out[1], "mcp__happier__change_title") || !strings.Contains(out[1], "skipDangerousModePermissionPrompt") || out[3] != `{"a":1}` {
+		t.Errorf("args %q", out)
+	}
+	if len(notes) != 1 {
+		t.Errorf("notes %q", notes)
+	}
+	if _, _, err := agentArgs([]string{"--settings", "/no/such/file"}, nil); err == nil {
+		t.Error("a missing settings file passed")
+	}
+}

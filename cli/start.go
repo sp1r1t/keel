@@ -12,6 +12,7 @@ import (
 	"path/filepath"
 	"regexp"
 	"runtime"
+	"sort"
 	"strings"
 	"syscall"
 	"time"
@@ -21,6 +22,7 @@ const startHelp = `keel start: start the planning room of a project folder and r
 
 Usage:
   keel start [--account <a>] [--profile <p>] [--recreate] [<folder>] [-- <command>...]
+  keel start --happier [--account <a>] [--profile <p>] [<folder>] [-- <happier option>...]
   keel stop [--profile <p>] [<folder>]       stop it; keel start resumes it in seconds
   keel delete [--profile <p>] [<folder>]     delete it and its broker token; the agent
                                              home (settings, history) is kept
@@ -47,6 +49,11 @@ Options:
   --recreate      delete and create the sandbox again (picks up a new image,
                   new mounts or a new policy); the agent home is kept
   -- <command>    run this instead of claude, for example: -- bash
+  --happier       run the planning room as a Happier session, so it shows up in
+                  the Happier app and Keel can wake it with a message. Starts
+                  happier in this terminal with keel-claude as its Claude, the
+                  account and the kind main, in bypass mode (--yolo) like a plain
+                  keel start. Options after -- go to happier.
 
 Environment:
   KEEL_IMAGE      image (Linux) or root filesystem tar (macOS) to use
@@ -737,7 +744,11 @@ func keelStart(args []string) error {
 		fmt.Print(startHelp)
 		return nil
 	}
+	happier, args := takeFlag(args, "--happier")
 	acct, args := takeAccount(args)
+	if happier {
+		return keelStartHappier(acct, args)
+	}
 	project, profile, recreate, command, err := parseStartArgs(args, true)
 	if err != nil {
 		return err
@@ -1037,4 +1048,111 @@ func offerSetup(project string) error {
 		return err
 	}
 	return checksInit([]string{project})
+}
+
+// takeFlag removes a flag without a value from the arguments before any "--".
+func takeFlag(args []string, flag string) (bool, []string) {
+	found := false
+	var rest []string
+	for i, a := range args {
+		if a == "--" {
+			rest = append(rest, args[i:]...)
+			break
+		}
+		if a == flag {
+			found = true
+			continue
+		}
+		rest = append(rest, a)
+	}
+	return found, rest
+}
+
+// keelStartHappier is keel start --happier: the planning room as a Happier session. Happier stays
+// on the host and starts Claude through keel-claude, which runs it in the folder's sandbox (see
+// docs/happier.md); this sets the variables a Happier launch profile would.
+func keelStartHappier(acct string, args []string) error {
+	project, profile, _, extra, err := parseStartArgs(args, true)
+	if err != nil {
+		return err
+	}
+	if err := offerSetup(project); err != nil {
+		return err
+	}
+	login, err := sessionLogin(acct) // resolves the account and asks for a missing login now
+	if err != nil {
+		return err
+	}
+	happierBin, err := exec.LookPath("happier")
+	if err != nil {
+		return errors.New("happier is not installed on this machine (see docs/happier.md)")
+	}
+	claude, err := keelClaudePath()
+	if err != nil {
+		return err
+	}
+	launcher, err := happierLauncher(claude, happierVars(login.name, profile))
+	if err != nil {
+		return err
+	}
+	env := append(os.Environ(), "HAPPIER_CLAUDE_PATH="+launcher)
+	argv := append([]string{"happier", "--yolo"}, extra...)
+	if err := os.Chdir(project); err != nil {
+		return err
+	}
+	return syscall.Exec(happierBin, argv, env)
+}
+
+// happierVars are the variables keel-claude needs for this planning room. Happier starts Claude
+// with only a few variables of its own environment (PATH, HOME, TERM and the like), so they
+// cannot travel in the environment; the launcher sets them.
+func happierVars(account, profile string) map[string]string {
+	vars := map[string]string{"KEEL_ACCOUNT": account, "KEEL_KIND": "main"}
+	if k := os.Getenv("KEEL_KIND"); k != "" {
+		vars["KEEL_KIND"] = k
+	}
+	if profile != "android" {
+		vars["KEEL_PROFILE"] = profile
+	}
+	return vars
+}
+
+// happierLauncher writes a script that sets vars and runs keel-claude, for HAPPIER_CLAUDE_PATH.
+// Its name comes from its content, so starts with the same settings share one file.
+func happierLauncher(keelClaude string, vars map[string]string) (string, error) {
+	keys := make([]string, 0, len(vars))
+	for k := range vars {
+		keys = append(keys, k)
+	}
+	sort.Strings(keys)
+	var b strings.Builder
+	b.WriteString("#!/bin/sh\n# keel start --happier: Happier passes Claude only a few variables, so this sets Keel's.\n")
+	for _, k := range keys {
+		fmt.Fprintf(&b, "export %s=%s\n", k, shellQuote(vars[k]))
+	}
+	fmt.Fprintf(&b, "exec %s \"$@\"\n", shellQuote(keelClaude))
+	sum := sha256.Sum256([]byte(b.String()))
+	dir := filepath.Join(stateDir(), "happier-launch")
+	if err := os.MkdirAll(dir, 0o700); err != nil {
+		return "", err
+	}
+	path := filepath.Join(dir, hex.EncodeToString(sum[:6])+".sh")
+	return path, os.WriteFile(path, []byte(b.String()), 0o700)
+}
+
+// shellQuote quotes s for a POSIX shell.
+func shellQuote(s string) string { return "'" + strings.ReplaceAll(s, "'", `'\''`) + "'" }
+
+// keelClaudePath finds the keel-claude link: beside this keel, else on the PATH.
+func keelClaudePath() (string, error) {
+	if exe, err := os.Executable(); err == nil {
+		p := filepath.Join(filepath.Dir(exe), "keel-claude")
+		if _, err := os.Stat(p); err == nil {
+			return p, nil
+		}
+	}
+	if p, err := exec.LookPath("keel-claude"); err == nil {
+		return p, nil
+	}
+	return "", errors.New("keel-claude not found: run make install-cli")
 }

@@ -46,6 +46,7 @@ What it does:
   - picks the account from KEEL_ACCOUNT, else from CLAUDE_CONFIG_DIR (the account
     whose config dir it is), else the default account;
   - leaves out --debug-file, which names a file on the host;
+  - passes a --settings file of the host as inline JSON, without its hooks;
   - turns Happier's MCP server into an entry that goes through the broker, which lets
     through only tools that act on the session itself (title and goal). Other MCP
     servers in --mcp-config are left out: they would run commands of the host;
@@ -547,6 +548,30 @@ func agentAccount() (string, error) {
 	return "", nil // not a Keel account's config dir: the default account
 }
 
+// agentSettings turns a --settings value into inline JSON for the sandbox, where a file of the
+// host is not there (Happier passes one per session). Hooks are left out: they would run commands
+// of the host inside the sandbox. Inline JSON is passed on as it is.
+func agentSettings(value string) (string, []string, error) {
+	if strings.HasPrefix(strings.TrimSpace(value), "{") {
+		return value, nil, nil
+	}
+	data, err := os.ReadFile(value)
+	if err != nil {
+		return "", nil, fmt.Errorf("--settings %s: %w", value, err)
+	}
+	var m map[string]any
+	if err := json.Unmarshal(data, &m); err != nil {
+		return "", nil, fmt.Errorf("--settings %s: %w", value, err)
+	}
+	var notes []string
+	if _, ok := m["hooks"]; ok {
+		delete(m, "hooks")
+		notes = append(notes, "left out the hooks of "+value+": they would run commands of the host")
+	}
+	out, err := json.Marshal(m)
+	return string(out), notes, err
+}
+
 var happierBridgeURL = regexp.MustCompile(`^http://127\.0\.0\.1:\d+/?$`)
 
 // agentArgs rewrites Claude's arguments for the sandbox. route turns the address of
@@ -560,6 +585,21 @@ func agentArgs(args []string, route func(target string) (string, error)) (out, n
 			if !hasValue {
 				i++
 			}
+			continue
+		case "--settings":
+			if !hasValue {
+				if i+1 >= len(args) {
+					return nil, nil, errors.New("--settings needs a value")
+				}
+				i++
+				value = args[i]
+			}
+			inline, n, err := agentSettings(value)
+			if err != nil {
+				return nil, nil, err
+			}
+			notes = append(notes, n...)
+			out = append(out, "--settings", inline)
 			continue
 		case "--mcp-config":
 			if !hasValue {

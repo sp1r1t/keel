@@ -32,6 +32,7 @@ is the one setup command of a project for plans and runs. From what it finds, it
 - `.keel/checks.json`: ESLint and Prettier in `node_modules/.bin`, a Go module, the code health check;
 - `.keel/setup`: the install command for `keel run`'s worktree (`npm ci`);
 - the gate goals `workflow-serial-gate` and `workflow-final-gate` in the makefile (created if there is none), for Node, Go, Python and Rust. Goals that exist are never changed.
+- the toolchain's generated folders in `.gitignore` (created if there is none): `node_modules/` for Node, `target/` for Rust, `__pycache__/`, `.venv/` and `.pytest_cache/` for Python. Entries that exist are kept.
 
 Run again, it keeps what exists and adds only what is missing. `keel start` in a git project without `.keel/checks.json` offers to run it. Or add checks yourself:
 
@@ -80,7 +81,7 @@ The sandbox image has lizard. `keel checks run <file>` measures on the host too:
 - `keel checks remove <id> [--global]`.
 - `keel checks edit [--global]`: edit the file in `$EDITOR`; saved only if valid.
 - `keel checks run <file>`: run the checks that apply to a file now and show each result. Use it to try a check on the host before the agent meets it.
-- `keel checks init [<folder>]`: the project's setup for plans and runs: checks, install command and gate goals.
+- `keel checks init [<folder>]`: the project's setup for plans and runs: checks, install command, gate goals and `.gitignore`.
 
 Without `--global`, these work on the project of the current folder (found upward), or on `--project <folder>`.
 

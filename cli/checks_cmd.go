@@ -576,13 +576,24 @@ func initRest(dir string) error {
 			fmt.Printf("wrote %s: %s (%s)\n", tilde(sp), setup, note)
 		}
 	}
+	added, err := initIgnore(dir)
+	if err != nil {
+		return err
+	}
+	if len(added) > 0 {
+		fmt.Printf("added to .gitignore: %s\n", strings.Join(added, ", "))
+	}
 	msg, err := initGates(dir)
 	if err != nil {
 		return err
 	}
 	fmt.Println(msg)
 	fmt.Println("regulator: the standard rules allow the usual edit, build and test commands; a run's report lists any other command an agent needed")
-	fmt.Printf("\nCommit the setup, then plan with keel start:\n\n    git add .keel Makefile && git commit -m \"Keel setup\"\n")
+	add := ".keel Makefile"
+	if _, err := os.Stat(filepath.Join(dir, ".gitignore")); err == nil {
+		add = ".gitignore " + add
+	}
+	fmt.Printf("\nCommit the setup, then plan with keel start:\n\n    git add %s && git commit -m \"Keel setup\"\n", add)
 	return nil
 }
 

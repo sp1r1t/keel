@@ -22,7 +22,7 @@ const startHelp = `keel start: start the planning room of a project folder and r
 
 Usage:
   keel start [--account <a>] [--profile <p>] [--recreate] [<folder>] [-- <command>...]
-  keel start --happier [--account <a>] [--profile <p>] [<folder>] [-- <happier option>...]
+  keel start --happier [--detached] [--account <a>] [--profile <p>] [<folder>] [-- <happier option>...]
   keel stop [--profile <p>] [<folder>]       stop it; keel start resumes it in seconds
   keel delete [--profile <p>] [<folder>]     delete it and its broker token; the agent
                                              home (settings, history) is kept
@@ -54,6 +54,8 @@ Options:
                   happier in this terminal with keel-claude as its Claude, the
                   account and the kind main, in bypass mode (--yolo) like a plain
                   keel start. Options after -- go to happier.
+  --detached      with --happier: start the session through the Happier daemon and
+                  return; it has no terminal, you use it in the Happier app
 
 Environment:
   KEEL_IMAGE      image (Linux) or root filesystem tar (macOS) to use
@@ -747,9 +749,13 @@ func keelStart(args []string) error {
 		return nil
 	}
 	happier, args := takeFlag(args, "--happier")
+	detached, args := takeFlag(args, "--detached")
 	acct, args := takeAccount(args)
+	if detached && !happier {
+		return errors.New("--detached needs --happier: a detached planning room is used through the Happier app")
+	}
 	if happier {
-		return keelStartHappier(acct, args)
+		return keelStartHappier(acct, args, detached)
 	}
 	project, profile, recreate, command, err := parseStartArgs(args, true)
 	if err != nil {
@@ -1073,7 +1079,7 @@ func takeFlag(args []string, flag string) (bool, []string) {
 // keelStartHappier is keel start --happier: the planning room as a Happier session. Happier stays
 // on the host and starts Claude through keel-claude, which runs it in the folder's sandbox (see
 // docs/happier.md); this sets the variables a Happier launch profile would.
-func keelStartHappier(acct string, args []string) error {
+func keelStartHappier(acct string, args []string, detached bool) error {
 	project, profile, _, extra, err := parseStartArgs(args, true)
 	if err != nil {
 		return err
@@ -1097,6 +1103,9 @@ func keelStartHappier(acct string, args []string) error {
 	if err != nil {
 		return err
 	}
+	if detached {
+		return startHappierDetached(happierBin, project, launcher, extra)
+	}
 	env := append(os.Environ(), "HAPPIER_CLAUDE_PATH="+launcher)
 	argv := append([]string{"happier", "--yolo"}, extra...)
 	if err := os.Chdir(project); err != nil {
@@ -1105,14 +1114,54 @@ func keelStartHappier(acct string, args []string) error {
 	return syscall.Exec(happierBin, argv, env)
 }
 
+// startHappierDetached asks the Happier daemon to start the session in the project folder and
+// returns: the session has no terminal and is used through the Happier app.
+func startHappierDetached(happierBin, project, launcher string, extra []string) error {
+	argv := append([]string{"session", "create", "--path", project, "--permission-mode", "yolo",
+		"--env", "HAPPIER_CLAUDE_PATH=" + launcher, "--title", "Keel: " + filepath.Base(project), "--json"}, extra...)
+	cmd := exec.Command(happierBin, argv...)
+	var stderr strings.Builder
+	cmd.Stderr = &stderr
+	out, err := cmd.Output()
+	if err != nil {
+		return fmt.Errorf("happier session create: %v: %s", err, strings.TrimSpace(stderr.String()+string(out)))
+	}
+	id := happierCreatedID(out)
+	if id == "" {
+		return fmt.Errorf("happier session create gave no session ID: %s", strings.TrimSpace(string(out)))
+	}
+	fmt.Printf("started the planning room of %s as Happier session %s; open it in the Happier app\n", tilde(project), id)
+	return nil
+}
+
+// happierCreatedID finds the session ID in the answer of happier session create --json.
+func happierCreatedID(out []byte) string {
+	var ans struct {
+		Data struct {
+			ID        string `json:"id"`
+			SessionID string `json:"sessionId"`
+			Session   struct {
+				ID string `json:"id"`
+			} `json:"session"`
+		} `json:"data"`
+	}
+	if json.Unmarshal(out, &ans) != nil {
+		return ""
+	}
+	for _, id := range []string{ans.Data.SessionID, ans.Data.Session.ID, ans.Data.ID} {
+		if id != "" {
+			return id
+		}
+	}
+	return ""
+}
+
 // happierVars are the variables keel-claude needs for this planning room. Happier starts Claude
 // with only a few variables of its own environment (PATH, HOME, TERM and the like), so they
 // cannot travel in the environment; the launcher sets them.
 func happierVars(account, profile string) map[string]string {
+	// A planning room is a main session, also when started from a control session.
 	vars := map[string]string{"KEEL_ACCOUNT": account, "KEEL_KIND": "main"}
-	if k := os.Getenv("KEEL_KIND"); k != "" {
-		vars["KEEL_KIND"] = k
-	}
 	if profile != "android" {
 		vars["KEEL_PROFILE"] = profile
 	}

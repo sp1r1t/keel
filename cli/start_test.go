@@ -38,8 +38,18 @@ func TestHappierLauncher(t *testing.T) {
 	if p2, _ := happierLauncher("/k/keel-claude", happierVars("o'x", "ios")); p2 != p {
 		t.Errorf("same settings, new file: %s and %s", p, p2)
 	}
-	t.Setenv("KEEL_KIND", "control")
-	if v := happierVars("a", "android"); v["KEEL_KIND"] != "control" || v["KEEL_PROFILE"] != "" {
+	t.Setenv("KEEL_KIND", "control") // started from a control session: the planning room is still main
+	if v := happierVars("a", "android"); v["KEEL_KIND"] != "main" || v["KEEL_PROFILE"] != "" {
 		t.Errorf("vars %v", v)
+	}
+}
+
+func TestHappierCreatedID(t *testing.T) {
+	out := []byte(`{"v":1,"ok":true,"kind":"session_create","data":{"session":{"id":"cmxm8vnliaq23sd2z0lj0z8ib"},"created":true}}`)
+	if id := happierCreatedID(out); id != "cmxm8vnliaq23sd2z0lj0z8ib" {
+		t.Errorf("id %q", id)
+	}
+	if id := happierCreatedID([]byte("(node) warning\n{")); id != "" {
+		t.Errorf("id from no JSON: %q", id)
 	}
 }

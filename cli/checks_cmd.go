@@ -555,8 +555,39 @@ func checksInit(args []string) error {
 	}
 	p := filepath.Join(dir, checks.ProjectFile)
 	if _, err := os.Stat(p); err == nil {
-		return fmt.Errorf("%s exists; edit it, or delete it to start over", tilde(p))
+		fmt.Printf("kept %s (edit it, or delete it and run keel checks init to start over)\n", tilde(p))
+		return initRest(dir)
 	}
+	if err := writeChecks(dir, p); err != nil {
+		return err
+	}
+	return initRest(dir)
+}
+
+// initRest writes what a project needs for keel run besides its checks: the setup command and the
+// gate goals, and says what to commit.
+func initRest(dir string) error {
+	if setup, note := setupFor(dir); setup != "" {
+		sp := filepath.Join(dir, SetupFile)
+		if _, err := os.Stat(sp); err != nil {
+			if err := os.WriteFile(sp, []byte("# keel run runs these in its worktree before the workers start; see keel docs orchestrator\n"+setup+"\n"), 0o644); err != nil {
+				return err
+			}
+			fmt.Printf("wrote %s: %s (%s)\n", tilde(sp), setup, note)
+		}
+	}
+	msg, err := initGates(dir)
+	if err != nil {
+		return err
+	}
+	fmt.Println(msg)
+	fmt.Println("regulator: the standard rules allow the usual edit, build and test commands; a run's report lists any other command an agent needed")
+	fmt.Printf("\nCommit the setup, then plan with keel start:\n\n    git add .keel Makefile && git commit -m \"Keel setup\"\n")
+	return nil
+}
+
+// writeChecks writes the project's quality checks from the tools it finds.
+func writeChecks(dir, p string) error {
 	has := func(f string) bool { _, err := os.Stat(filepath.Join(dir, f)); return err == nil }
 	set := &checks.File{Path: p, Checks: []checks.Check{}}
 	var found []string
@@ -585,15 +616,6 @@ func checksInit(args []string) error {
 	if err := set.Save(); err != nil {
 		return err
 	}
-	if setup, note := setupFor(dir); setup != "" {
-		sp := filepath.Join(dir, SetupFile)
-		if _, err := os.Stat(sp); err != nil {
-			if err := os.WriteFile(sp, []byte("# keel run runs these in its worktree before the workers start; see keel docs orchestrator\n"+setup+"\n"), 0o644); err != nil {
-				return err
-			}
-			fmt.Printf("wrote %s: %s (%s)\n", tilde(sp), setup, note)
-		}
-	}
 	if len(found) == 0 {
 		fmt.Printf("wrote %s with no checks: no ESLint, Prettier or Go module found.\nAdd one, for example:\n\n    keel checks add nofoo --files \"**/*.js\" --fail-on-output -- rg -n TODO {file}\n", tilde(p))
 		return nil
@@ -602,7 +624,6 @@ func checksInit(args []string) error {
 	if missing := missingFormatters(dir, set); len(missing) > 0 {
 		fmt.Printf("\nNo formatter for %s files: keel run refuses to start a plan that writes them, since all code\nis always formatted the same way. Install one (for JavaScript: npm i -D prettier) and run keel checks init\nagain, or add it: keel checks add <id> --format --files \"**/*.js\" --fix \"<formatter> --write {file}\" -- <formatter> --check {file}\n", strings.Join(missing, ", "))
 	}
-	fmt.Printf("\nTry one on a file:\n\n    keel checks run <file>\n")
 	return nil
 }
 

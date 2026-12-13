@@ -111,8 +111,12 @@ func TestChecksInit(t *testing.T) {
 	if !strings.Contains(initOut, "No formatter for .js files") {
 		t.Errorf("init output: %s", initOut)
 	}
-	if checksInit([]string{project}) == nil {
-		t.Error("init must not overwrite")
+	// A second init keeps the checks and adds only what is missing.
+	before, _ := os.ReadFile(filepath.Join(project, ".keel", "checks.json"))
+	again := capture(t, func() error { return checksInit([]string{project}) })
+	after, _ := os.ReadFile(filepath.Join(project, ".keel", "checks.json"))
+	if string(before) != string(after) || !strings.Contains(again, "kept") || !strings.Contains(again, "already has workflow-serial-gate") {
+		t.Errorf("second init: %s", again)
 	}
 	// The starter's ESLint check runs the project's own binary, found relative to the project.
 	os.WriteFile(filepath.Join(project, "a.js"), []byte("x\n"), 0o644)

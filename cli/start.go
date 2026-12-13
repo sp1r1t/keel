@@ -742,6 +742,9 @@ func keelStart(args []string) error {
 	if err != nil {
 		return err
 	}
+	if err := offerSetup(project); err != nil {
+		return err
+	}
 	login, err := sessionLogin(acct)
 	if err != nil {
 		return err
@@ -1015,4 +1018,23 @@ func keelStop(args []string, del bool) error {
 	}
 	fmt.Fprintf(os.Stderr, "keel: deleted %s; the agent home stays in %s\n", name, tilde(filepath.Join(homesRoot(), name)))
 	return nil
+}
+
+// offerSetup runs keel checks init, after asking, in a git project without Keel's setup for plans
+// and runs, so that the user never writes that setup by hand.
+func offerSetup(project string) error {
+	if !isTerminal(os.Stdin) || !isTerminal(os.Stdout) {
+		return nil
+	}
+	if _, err := os.Stat(filepath.Join(project, ".git")); err != nil {
+		return nil
+	}
+	if _, err := os.Stat(filepath.Join(project, ".keel", "checks.json")); err == nil {
+		return nil
+	}
+	ok, err := confirm("This project has no setup for plans and runs yet (quality checks, gates). Set it up now", true)
+	if err != nil || !ok {
+		return err
+	}
+	return checksInit([]string{project})
 }

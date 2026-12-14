@@ -66,6 +66,17 @@ When Claude has ended, for example after a crash, Happier resumes the session on
 
 So while Claude runs, `keel-claude` links the agent home's transcripts into `<CLAUDE_CONFIG_DIR>/projects/` (default `~/.claude`). It uses **hard links to regular files only**. A symbolic link could be swapped by the agent for a link to any file on the host, which Happier would then read. A hard link always points at the file the agent wrote, and Claude only appends to it. Files already on the host are never replaced. `keel sessions` lists such a session once, under its sandbox.
 
+### Restarts: keel happier install
+
+Happier does not keep a session's environment or launch profile when it restarts a stopped session, for example when you write to it in the app: it starts its default Claude in the session's folder. For a sandbox session that was plain `claude` on the host, outside the sandbox and the budget, on whatever login `~/.claude` holds. Run once:
+
+```
+keel happier install
+systemctl --user restart happier-daemon.default.service
+```
+
+`install` writes a systemd drop-in (`~/.config/systemd/user/happier-daemon.<name>.service.d/keel.conf`) that sets `HAPPIER_CLAUDE_PATH=~/.local/bin/keel-claude-auto` for the daemon. `keel-claude-auto` looks the session up by Happier's session ID: `keel-claude` records each session it runs (folder, account, kind, broker profile) in `~/.local/state/keel/budget/happier/<sandbox>/<id>`. A recorded session runs in its sandbox again, with the same settings. Every other session, and Happier's own calls without a session, run the host's `claude` unchanged. When a recorded session does not fit (another folder, a profile that does not give its sandbox), it fails with the reason instead of running on the host. A launch profile that sets `HAPPIER_CLAUDE_PATH` itself still decides for its sessions. `keel happier` shows whether the drop-in is there; `keel happier remove` deletes it.
+
 ## Cursor
 
 For Cursor sessions, set in the launch profile:

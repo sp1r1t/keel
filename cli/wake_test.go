@@ -135,11 +135,11 @@ func TestWithoutHappierNotifies(t *testing.T) {
 
 func TestHappierRegistration(t *testing.T) {
 	t.Setenv("HOME", t.TempDir())
-	if err := registerHappier("k-a", "cmxkgeauu9ws1sd2zdnk0tiag"); err != nil {
+	if err := registerHappier("k-a", "cmxkgeauu9ws1sd2zdnk0tiag", happierRecord{}); err != nil {
 		t.Fatal(err)
 	}
 	if !happierRegistered("k-a", "cmxkgeauu9ws1sd2zdnk0tiag") || happierRegistered("k-b", "cmxkgeauu9ws1sd2zdnk0tiag") ||
-		happierRegistered("k-a", "../k-b/x") || registerHappier("k-a", "a/b") == nil {
+		happierRegistered("k-a", "../k-b/x") || registerHappier("k-a", "a/b", happierRecord{}) == nil {
 		t.Error("registration")
 	}
 }

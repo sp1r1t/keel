@@ -15,6 +15,7 @@ import (
 	"path/filepath"
 	"regexp"
 	"sort"
+	"strings"
 	"time"
 )
 
@@ -28,9 +29,19 @@ var happierID = regexp.MustCompile(`^[A-Za-z0-9_-]{8,64}$`)
 
 func happierDir() string { return filepath.Join(stateDir(), "happier") }
 
+// happierRecord is how keel-claude started a Happier session, kept so a restart by Happier runs
+// it the same way (see keel-claude-auto in happier_auto.go).
+type happierRecord struct {
+	Sandbox string `json:"-"`
+	Project string `json:"project"`
+	Account string `json:"account"`
+	Kind    string `json:"kind,omitempty"`
+	Profile string `json:"profile"`
+}
+
 // registerHappier records that sandbox runs the Happier session id, so the broker accepts the ID
-// from that sandbox's hook calls.
-func registerHappier(sandbox, id string) error {
+// from that sandbox's hook calls, and how the session was started.
+func registerHappier(sandbox, id string, rec happierRecord) error {
 	if !happierID.MatchString(id) {
 		return fmt.Errorf("unexpected Happier session ID %q", id)
 	}
@@ -38,7 +49,37 @@ func registerHappier(sandbox, id string) error {
 	if err := os.MkdirAll(dir, 0o700); err != nil {
 		return err
 	}
-	return os.WriteFile(filepath.Join(dir, id), nil, 0o600)
+	b, err := json.Marshal(rec)
+	if err != nil {
+		return err
+	}
+	return os.WriteFile(filepath.Join(dir, id), b, 0o600)
+}
+
+// findHappier returns the record of a Happier session keel-claude started; ok is false when
+// Keel never ran it. Records of Keel before 14 December 2026 are empty and give only the sandbox.
+func findHappier(id string) (rec happierRecord, ok bool, err error) {
+	if !happierID.MatchString(id) {
+		return rec, false, nil
+	}
+	files, err := filepath.Glob(filepath.Join(happierDir(), "*", id))
+	if err != nil || len(files) == 0 {
+		return rec, false, err
+	}
+	if len(files) > 1 {
+		return rec, true, fmt.Errorf("Happier session %s is registered for several sandboxes", id)
+	}
+	b, err := os.ReadFile(files[0])
+	if err != nil {
+		return rec, true, err
+	}
+	if len(strings.TrimSpace(string(b))) > 0 {
+		if err := json.Unmarshal(b, &rec); err != nil {
+			return rec, true, fmt.Errorf("record of Happier session %s: %v", id, err)
+		}
+	}
+	rec.Sandbox = filepath.Base(filepath.Dir(files[0]))
+	return rec, true, nil
 }
 
 // happierRegistered reports whether keel-claude registered the Happier session id for sandbox.

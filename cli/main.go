@@ -21,6 +21,7 @@ Usage:
   keel agent cursor [args]                      Cursor CLI in the sandbox, for Happier (keel-cursor)
   keel agent codex [args]                       Codex in the sandbox, for Happier (keel-codex)
   keel resume [<session>|<folder>]              continue a sandbox session
+  keel happier [install|remove]                 keep Keel sessions sandboxed when Happier restarts them
   keel sessions [--all]                         list sessions and their budget use
   keel budget status <session>                  show one session's usage and limit
   keel budget grant <session> <percent>         give a session more budget
@@ -160,7 +161,7 @@ func budget(args []string) error {
 func main() {
 	args := os.Args[1:]
 	switch filepath.Base(os.Args[0]) {
-	case "keel-claude", "keel-cursor", "keel-codex":
+	case "keel-claude", "keel-claude-auto", "keel-cursor", "keel-codex":
 		// Started as the agent by another program, for example Happier: all arguments are the agent's.
 		args = append([]string{"agent", strings.TrimPrefix(filepath.Base(os.Args[0]), "keel-")}, args...)
 	}
@@ -202,6 +203,8 @@ func main() {
 		err = planRunCmd(args[1:])
 	case "worker":
 		err = workerCmd(args[1:])
+	case "happier":
+		err = happierCommand(args[1:])
 	case "agent":
 		err = agentCommand(args[1:])
 	case "docs":

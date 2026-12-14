@@ -22,6 +22,8 @@ install-cli:
 	@# keel-claude, keel-cursor, keel-codex: the agent in the sandbox for programs such as
 	@# Happier (HAPPIER_CLAUDE_PATH, HAPPIER_CURSOR_PATH, HAPPIER_CODEX_APP_SERVER_BIN).
 	ln -sf keel $(HOME)/.local/bin/keel-claude
+	@# keel-claude-auto: the Happier daemon's default Claude after keel happier install.
+	ln -sf keel $(HOME)/.local/bin/keel-claude-auto
 	ln -sf keel $(HOME)/.local/bin/keel-cursor
 	ln -sf keel $(HOME)/.local/bin/keel-codex
 	@# Keep an installed zsh completion in step with the new binary.

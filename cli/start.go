@@ -1108,7 +1108,8 @@ func keelStartHappier(acct string, args []string, detached bool) error {
 		return err
 	}
 	if detached {
-		return startHappierDetached(happierBin, project, launcher, extra)
+		rec := happierRecord{Project: project, Account: login.name, Kind: "main", Profile: profile}
+		return startHappierDetached(happierBin, launcher, rec, extra)
 	}
 	env := append(os.Environ(), "HAPPIER_CLAUDE_PATH="+launcher)
 	argv := append([]string{"happier", "--yolo"}, extra...)
@@ -1119,8 +1120,14 @@ func keelStartHappier(acct string, args []string, detached bool) error {
 }
 
 // startHappierDetached asks the Happier daemon to start the session in the project folder and
-// returns: the session has no terminal and is used through the Happier app.
-func startHappierDetached(happierBin, project, launcher string, extra []string) error {
+// returns: the session has no terminal and is used through the Happier app. It records the session
+// at once: Happier starts Claude only on the first message, and a restart before that must find
+// it too, or keel-claude-auto would run it on the host.
+func startHappierDetached(happierBin, launcher string, rec happierRecord, extra []string) error {
+	project := rec.Project
+	if p, err := filepath.EvalSymlinks(project); err == nil {
+		rec.Project = p // as keel-claude sees the folder
+	}
 	argv := append([]string{"session", "create", "--path", project, "--permission-mode", "yolo",
 		"--env", "HAPPIER_CLAUDE_PATH=" + launcher, "--title", "Keel: " + filepath.Base(project), "--json"}, extra...)
 	cmd := exec.Command(happierBin, argv...)
@@ -1133,6 +1140,11 @@ func startHappierDetached(happierBin, project, launcher string, extra []string) 
 	id := happierCreatedID(out)
 	if id == "" {
 		return fmt.Errorf("happier session create gave no session ID: %s", strings.TrimSpace(string(out)))
+	}
+	if err := registerHappier(sandboxName(rec.Project, rec.Profile), id, rec); err != nil {
+		exec.Command(happierBin, "session", "stop", id).Run()
+		exec.Command(happierBin, "session", "archive", id).Run()
+		return fmt.Errorf("cannot record Happier session %s, so it was stopped and archived: %v", id, err)
 	}
 	fmt.Printf("started the planning room of %s as Happier session %s; open it in the Happier app\n", tilde(project), id)
 	return nil

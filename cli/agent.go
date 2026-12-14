@@ -32,6 +32,8 @@ const agentHelp = `keel agent - run an agent in the folder's sandbox, for other 
 Usage:
   keel agent claude [claude arguments]
   keel-claude [claude arguments]        the same, through the keel-claude link
+  keel-claude-auto [claude arguments]   the session's sandbox if keel-claude ran it,
+                                        else the host's claude (see keel happier)
   keel agent cursor [cursor-agent arguments]
   keel-cursor [cursor-agent arguments]  the same, through the keel-cursor link
   keel agent codex [codex arguments]
@@ -96,6 +98,8 @@ func agentCommand(args []string) error {
 	switch args[0] {
 	case "claude":
 		return agentClaude(args[1:])
+	case "claude-auto":
+		return agentClaudeAuto(args[1:])
 	case "cursor":
 		err := agentCursor(args[1:])
 		if err != nil && contains(args[1:], "acp") && !isTerminal(os.Stdin) {
@@ -407,8 +411,10 @@ func agentClaude(args []string) error {
 		prog.Log("observe mode: Keel records what its regulator would say and does not steer the agent")
 	}
 	if id := os.Getenv("HAPPIER_SESSION_ID"); id != "" {
-		// So the budgeteer can wake the session: the broker accepts the ID from this sandbox only.
-		if err := registerHappier(sb, id); err != nil {
+		// So the budgeteer can wake the session (the broker accepts the ID from this sandbox only),
+		// and so keel-claude-auto runs it here again when Happier restarts it.
+		rec := happierRecord{Project: project, Account: login.name, Kind: os.Getenv("KEEL_KIND"), Profile: agentProfile()}
+		if err := registerHappier(sb, id, rec); err != nil {
 			prog.Log("budget: cannot register the Happier session: %v", err)
 		} else {
 			env = append(env, "KEEL_HAPPIER_SESSION="+id)

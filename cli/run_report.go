@@ -564,7 +564,7 @@ func runReportCmd(args []string) error {
 	name := strings.TrimSuffix(filepath.Base(path), filepath.Ext(path))
 	rep := buildReport(lines, last.Run, name, stepTitles(text))
 	if repo, err := gitIn(filepath.Dir(path), "rev-parse", "--show-toplevel"); err == nil {
-		rep.Worktree = workDir(repo)
+		rep.Worktree = branchDir(repo, last.Branch)
 		rep.Allowances = allowancesIn(rep.Worktree, rep.Base)
 	}
 	fmt.Print(rep.terminal(reportWidth(), style{color: colorWanted(false)}))
@@ -579,10 +579,10 @@ func stepTitles(text string) map[string]string {
 	return titles
 }
 
-// project is the user's project folder: the factory worktree <repo>-keel-runs/<name> sits next to it.
+// project is the user's project folder: the branch worktrees sit in <repo>-keel-runs next to it.
 func (rep runReport) project() string {
 	if rep.Worktree == "" {
 		return "."
 	}
-	return tilde(filepath.Join(filepath.Dir(filepath.Dir(rep.Worktree)), filepath.Base(rep.Worktree)))
+	return tilde(strings.TrimSuffix(filepath.Dir(rep.Worktree), "-keel-runs"))
 }

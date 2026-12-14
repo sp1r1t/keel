@@ -58,7 +58,7 @@ related: [sessions, accounts, agent-homes, orchestrator, security]
 
 `keel run` (see [plans and runs](orchestrator.md)) uses a second sandbox of each project, for the agents that execute plans:
 
-- One for each project and profile, kept between plans, like the planning room. It mounts the project's factory worktree (`<repo>-keel-runs/<repo>`, a fixed folder) instead of your project folder, with the same protections: `.keel`, `.claude` and git hooks read-only, the same network policy, the same regulator rules. Every agent of every run is a separate process in it, so a plan starts its workers in seconds.
+- One for each project and profile, kept between plans, like the planning room. It mounts a branch's worktree (`<repo>-keel-runs/<branch>`, a fixed folder per branch) instead of your project folder, with the same protections: `.keel`, `.claude` and git hooks read-only, the same network policy, the same regulator rules. Every agent of every run is a separate process in it, so a plan starts its workers in seconds.
 - The budget kind is `worker`: a smaller share of the usage window and fewer subagents than a main session (see [budget](budget.md)).
 - The logins of every account a run uses are attached together, and each agent chooses its account when it starts.
 - `keel run clean` deletes it, together with the worktree, when you want a fresh one (a new image, new mounts).

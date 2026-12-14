@@ -9,6 +9,7 @@ import (
 	"os/exec"
 	"os/signal"
 	"path/filepath"
+	"regexp"
 	"strings"
 	"sync"
 	"syscall"
@@ -30,7 +31,8 @@ keel plan check. The run happens here, on the host, in this program: it costs no
 nothing reaches your agent session while it runs.
 
   1. the plan is checked; steps the progress file records as complete are left out
-  2. a git worktree on the branch keel/<name> is made next to the repository
+  2. the branch's worktree is made next to the repository, on keel/<name> (or the branch the plan
+     names: --branch, or "branch" in the sidecar), starting from the repository's current commit
   3. each group runs in order; the steps of a stage run at the same time, one worker agent each,
      in a factory floor, and may write only the files of their step
   4. after each group a gate runs: a make goal, run by this program. A red gate starts one repair
@@ -41,11 +43,13 @@ nothing reaches your agent session while it runs.
      then a read-only check agent tries to refute the claim of every step
   7. a report is printed and written to <plan>.report.md; progress goes to <plan>.progress.jsonl
 
-Keel never merges and never pushes: the branch is yours to review.
+Keel never pushes. keel branch merge brings a finished branch into the branch it started from,
+by a fast-forward after the final gate (keel branch --help).
 
-The factory worktree (<repo>-keel-runs/<repo>) and the factory floor belong to the project and stay
-between plans: every plan is run in the same sandbox with the same mounts and permissions. Each plan
-uses its own branch in that worktree. keel run clean removes both, for example to pick up a new image.
+Each keel/ branch has its own worktree (<repo>-keel-runs/<name>) and its own factory floor, kept
+between plans: several plans can run one after another on one branch, in the same sandbox with the
+same mounts and permissions. keel run clean removes all of them, for example to pick up a new image;
+the branches stay.
 
 Options:
   --account <a>        account of the workers and the repair agent (default account)
@@ -62,7 +66,8 @@ Options:
   --no-check           no check agent at the end (it only writes a report for you)
   --no-hooks           no post-plan hooks for this run (keel run hooks sets them)
   --max-usd <n>        stop starting agents once this much was spent, at list price (default: no limit)
-  --clean              afterwards delete the factory worktree and the factory floor (default: keep both)
+  --branch <name>      run on keel/<name> instead of the sidecar's branch or keel/<plan>
+  --clean              afterwards delete the branch's worktree and factory floor (default: keep both)
 
 A worker has nobody to ask: a shell command that no rule allows is refused. The standard rules
 already allow the usual editing, build and test commands; the report lists every refused command and
@@ -71,7 +76,7 @@ See: keel docs orchestrator
 `
 
 type runOpts struct {
-	planPath                       string
+	planPath, branch               string
 	account, checkAccount, profile string
 	model, effort, checkModel      string
 	checkEffort                    string
@@ -178,6 +183,8 @@ func planRunCmd(args []string) error {
 					return errors.New("--max-usd needs an amount")
 				}
 			}
+		case "--branch":
+			o.branch, err = next()
 		case "--clean":
 			o.clean = true
 		case "--no-check":
@@ -293,12 +300,9 @@ func runPlan(ctx context.Context, o runOpts) error {
 	fmt.Print("\n" + term)
 	os.WriteFile(strings.TrimSuffix(o.planPath, filepath.Ext(o.planPath))+".report.md", []byte(md), 0o644)
 	if ended == "completed" && o.clean {
-		if err := cleanProject(repo, o.profile); err != nil {
+		if err := removeWorktree(repo, r.worktree, o.profile); err != nil {
 			r.logf("cleaning up: %v", err)
 		}
-	} else if ended == "completed" {
-		// Free the branch for you to check out or merge; the worktree and the sandbox stay for the next plan.
-		gitIn(r.worktree, "switch", "--detach")
 	}
 	if ended != "completed" {
 		os.Exit(1)
@@ -311,14 +315,40 @@ func runsDir(repo string) string {
 	return filepath.Join(filepath.Dir(repo), filepath.Base(repo)+"-keel-runs")
 }
 
-// workDir is the one worktree of a project. Its path never changes, so the factory floor that mounts
-// it stays the same sandbox, with the same mounts and permissions, from plan to plan.
-func workDir(repo string) string { return filepath.Join(runsDir(repo), filepath.Base(repo)) }
+// branchDir is the worktree of a keel/ branch: <repo>-keel-runs/<name>. Each branch has its own, so
+// branches never share files, and the factory floor that mounts it belongs to the branch: its path
+// never changes, so the floor stays the same sandbox from plan to plan on that branch.
+func branchDir(repo, branch string) string {
+	return filepath.Join(runsDir(repo), strings.ReplaceAll(strings.TrimPrefix(branch, "keel/"), "/", "-"))
+}
+
+var branchName = regexp.MustCompile(`^[A-Za-z0-9][A-Za-z0-9._-]*(/[A-Za-z0-9][A-Za-z0-9._-]*)*$`)
+
+// planBranch is the branch a plan runs on: --branch, else the sidecar's "branch", else the plan's
+// name, always under keel/.
+func planBranch(flag, sidecar, plan string) (string, error) {
+	name := plan
+	for _, n := range []string{flag, sidecar} {
+		if n != "" {
+			name = n
+			break
+		}
+	}
+	name = strings.TrimPrefix(name, "keel/")
+	if !branchName.MatchString(name) || strings.Contains(name, "..") || strings.HasSuffix(name, ".lock") {
+		return "", fmt.Errorf("%q is not a usable branch name: letters, digits, '.', '_', '-' and '/' between parts", name)
+	}
+	return "keel/" + name, nil
+}
 
 // prepareWorktree puts the project's factory worktree on the plan's branch.
 func (r *planRun) prepareWorktree() error {
-	r.branch = "keel/" + r.name
-	r.worktree = workDir(r.repo)
+	b, err := planBranch(r.opts.branch, r.sc.Branch, r.name)
+	if err != nil {
+		return err
+	}
+	r.branch = b
+	r.worktree = branchDir(r.repo, r.branch)
 	if err := switchWorktree(r.repo, r.worktree, r.branch); err != nil {
 		return err
 	}
@@ -377,6 +407,12 @@ func switchWorktree(repo, dir, branch string) error {
 	}
 	if out, err := gitIn(dir, args...); err != nil {
 		return fmt.Errorf("git %s: %s", strings.Join(args, " "), out)
+	}
+	if len(args) == 4 {
+		// A new branch remembers the branch it started from: keel branch merge moves that one.
+		if base, err := gitIn(repo, "symbolic-ref", "--short", "HEAD"); err == nil {
+			gitIn(repo, "config", "branch."+branch+".keelbase", base)
+		}
 	}
 	return nil
 }
@@ -1118,15 +1154,27 @@ func runStatus(args []string) error {
 	return nil
 }
 
-// cleanProject removes a project's factory worktree and deletes its factory floor.
+// cleanProject removes all of a project's branch worktrees and deletes their factory floors.
 func cleanProject(repo, profile string) error {
-	wd := workDir(repo)
+	entries, _ := os.ReadDir(runsDir(repo))
+	for _, e := range entries {
+		if e.IsDir() {
+			if err := removeWorktree(repo, filepath.Join(runsDir(repo), e.Name()), profile); err != nil {
+				return err
+			}
+		}
+	}
+	os.Remove(runsDir(repo))
+	return nil
+}
+
+// removeWorktree removes one branch worktree and deletes the factory floor that mounts it.
+func removeWorktree(repo, wd, profile string) error {
 	if _, err := os.Stat(wd); err == nil {
 		if out, err := gitIn(repo, "worktree", "remove", "--force", wd); err != nil {
 			return fmt.Errorf("git worktree remove: %s", out)
 		}
 	}
-	os.Remove(runsDir(repo))
 	name := sandboxName(wd, profile)
 	if sandboxPhase(name) != "" {
 		if err := openshellRun("sandbox", "delete", name); err != nil {
@@ -1163,7 +1211,7 @@ func runClean(args []string) error {
 	if err := cleanProject(repo, profile); err != nil {
 		return err
 	}
-	fmt.Printf("removed the factory worktree and sandbox of %s; branches keel/* stay\n", repo)
+	fmt.Printf("removed the branch worktrees and factory floors of %s; branches keel/* stay\n", tilde(repo))
 	return nil
 }
 

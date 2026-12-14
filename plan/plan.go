@@ -37,6 +37,9 @@ type Group struct {
 type Sidecar struct {
 	Groups       []Group             `json:"groups"`
 	Dependencies map[string][]string `json:"dependencies"`
+	// Branch is the keel/ branch the plan runs on, without "keel/"; empty means the plan's name.
+	// Several plans may name one branch: they run one after another on it.
+	Branch string `json:"branch,omitempty"`
 }
 
 // Fault is one structural problem of a plan. Step is empty for a fault of the whole plan.
@@ -268,13 +271,13 @@ func StepFiles(body string) (files []string, absent []string) {
 	return files, nil
 }
 
-// ParseSidecar reads the sidecar text. Only "groups" and "dependencies" are allowed.
+// ParseSidecar reads the sidecar text. Only "groups", "dependencies" and "branch" are allowed.
 func ParseSidecar(path string, data []byte) (*Sidecar, error) {
 	dec := json.NewDecoder(bytes.NewReader(data))
 	dec.DisallowUnknownFields()
 	var sc Sidecar
 	if err := dec.Decode(&sc); err != nil {
-		return nil, fmt.Errorf("%s: %v (the file holds one JSON object with only \"groups\" and \"dependencies\")", path, err)
+		return nil, fmt.Errorf("%s: %v (the file holds one JSON object with only \"groups\", \"dependencies\" and \"branch\")", path, err)
 	}
 	if dec.More() {
 		return nil, fmt.Errorf("%s: more than one JSON value", path)

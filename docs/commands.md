@@ -32,7 +32,8 @@ related: [overview, install, files]
 ## Plans and runs
 
 - `keel plan check <plan>`: report every structural fault of a plan; exit 1 if there is one. `keel plan stages <plan>` shows the groups and stages of a run. A plan is a path or a name for `plans/<name>.md`.
-- `keel run <plan> [--account <a>] [--check-account <a>] [--parallel <n>] [--model <m>] [--gate <cmd>] [--final-gate <cmd>] [--max-usd <n>] [--clean]`: execute a plan with worker agents on a branch `keel/<name>`, in the project's factory floor, which stays; `keel run status <plan>` shows what is complete; `keel run clean [<folder>]` removes the factory worktree and sandbox. See [plans and runs](orchestrator.md).
+- `keel run <plan> [--account <a>] [--check-account <a>] [--parallel <n>] [--model <m>] [--gate <cmd>] [--final-gate <cmd>] [--max-usd <n>] [--clean]`: execute a plan with worker agents on a branch `keel/<name>` (or `--branch`), in that branch's factory floor, which stays; `keel run status <plan>` shows what is complete; `keel run clean [<folder>]` removes the branch worktrees and factory floors. See [plans and runs](orchestrator.md).
+- `keel branch [list]`, `keel branch merge <name> [--into <b>] [--keep]`, `keel branch drop <name> [--force]`: the `keel/` branches plans run on; merge rebases a branch onto its base, runs the final gate and fast-forwards the base. See [branches](orchestrator.md#branches).
 - `keel worker run [--worktree <folder>] [--role worker|gate|check] [--allow <files>] -- <prompt>`: run one agent in a factory floor; a development tool.
 
 ## Accounts

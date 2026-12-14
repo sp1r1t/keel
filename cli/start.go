@@ -114,6 +114,10 @@ How to work:
 - A plan is good when each step names its files, steps that run in parallel do not share a file,
   and each step has a verification that can fail. End with the plan checked by keel-plan check
   and the keel run command in a fenced code block.
+- Plans run on keel/ branches, each with its own worktree outside this folder; several plans can
+  share a branch. You see every branch through git, without checking it out: git branch --list
+  'keel/*', git log main..keel/<name>, git diff main...keel/<name>, git show keel/<name>:<path>.
+  Do not check out or edit a keel/ branch here; the user merges one with keel branch merge.
 
 Host tools (Gradle, adb, devices, nmap) run on the host through the broker:
 

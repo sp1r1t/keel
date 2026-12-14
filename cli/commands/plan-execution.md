@@ -228,8 +228,24 @@ Five rules bind the sidecar:
 - **The sidecar states no file list.** The three lists of the step body are the file boundary.
 - **The gates and the final gate are not in the sidecar.** A run puts one gate between every two groups
   and one final gate after the last group.
-- **The sidecar holds no other key**: no model, no effort, no per-gate command. Where a plan needs
-  something the two fields cannot say, say so in the plan and stop.
+- **The sidecar holds no other key** but the optional `branch` (below): no model, no effort, no per-gate
+  command. Where a plan needs something these fields cannot say, say so in the plan and stop.
+
+### The branch
+
+A plan runs on a git branch under `keel/`, in a worktree of its own. Without `branch` it gets
+`keel/<plan>`. Several plans can share one branch and run on it one after another; the branch is
+merged into the branch it started from when the user runs `keel branch merge`. List the existing ones
+with `git branch --list 'keel/*'`. If there are any, or the user spoke of a branch, ask with
+AskUserQuestion whether this plan starts its own branch or continues one, and name it in the sidecar
+without the `keel/` prefix:
+
+```json
+{ "groups": [...], "dependencies": {...}, "branch": "login" }
+```
+
+A plan that continues a branch builds on that branch's code, not on the project folder's: read the
+branch with `git show keel/<name>:<path>` and `git diff <base>...keel/<name>`.
 
 **Record nothing beside the sidecar**: no dependency table, no parallel-groups prose, no critical path.
 Each is derived from the sidecar, and a second copy drifts.

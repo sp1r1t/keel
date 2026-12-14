@@ -113,9 +113,29 @@ func TestSwitchWorktree(t *testing.T) {
 	}
 }
 
-func TestWorkDirIsStable(t *testing.T) {
-	if workDir("/p/demo") != "/p/demo-keel-runs/demo" {
-		t.Fatal(workDir("/p/demo"))
+func TestBranchDir(t *testing.T) {
+	if got := branchDir("/p/demo", "keel/login"); got != "/p/demo-keel-runs/login" {
+		t.Fatal(got)
+	}
+	if got := branchDir("/p/demo", "keel/ui/menu"); got != "/p/demo-keel-runs/ui-menu" {
+		t.Fatal(got)
+	}
+}
+
+func TestPlanBranch(t *testing.T) {
+	for _, c := range []struct{ flag, sidecar, plan, want string }{
+		{"", "", "login-form", "keel/login-form"},
+		{"", "login", "login-form", "keel/login"},
+		{"keel/auth", "login", "login-form", "keel/auth"},
+	} {
+		if got, err := planBranch(c.flag, c.sidecar, c.plan); err != nil || got != c.want {
+			t.Errorf("%+v: %s %v", c, got, err)
+		}
+	}
+	for _, bad := range []string{"a..b", "-x", "a b", "x.lock", "a//b"} {
+		if _, err := planBranch(bad, "", "p"); err == nil {
+			t.Errorf("%q was accepted", bad)
+		}
 	}
 }
 

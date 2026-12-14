@@ -32,6 +32,7 @@ Usage:
   keel checks list|add|remove|edit|run|init     quality checks run on every file an agent edits
   keel plan check|stages <plan>                 check an implementation plan for faults
   keel run <plan>|status <plan>                 execute a plan with worker agents; see where it stands
+  keel branch [list|merge|drop]                 the keel/ branches plans run on; merge one into its base
   keel worker run [options] -- <prompt>         run one orchestrator agent in a factory floor (dev tool)
   keel docs [<topic>|search <words>]            documentation: concepts, how things work
   keel autocomplete [zsh|bash]                  install or update the shell completion
@@ -201,6 +202,8 @@ func main() {
 		err = planCmd(args[1:])
 	case "run":
 		err = planRunCmd(args[1:])
+	case "branch":
+		err = branchCmd(args[1:])
 	case "worker":
 		err = workerCmd(args[1:])
 	case "happier":

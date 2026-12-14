@@ -93,6 +93,7 @@ _keel() {
         'checks:quality checks on every file an agent edits'
         'plan:check and inspect an implementation plan'
         'run:execute an implementation plan with worker agents'
+        'branch:the keel/ branches plans run on; merge or drop one'
         'worker:run one orchestrator agent in a factory floor'
         'autocomplete:install or update the shell completion'
         'agent:run Claude in the sandbox for programs such as Happier'

@@ -45,6 +45,7 @@ The sidecar is one JSON object:
 - A **group** is the smallest set of steps after which the whole tree should be green. A gate runs after each group, so the groups are the gate placement.
 - Inside a group, steps that wait for nothing in the group run at the same time. Steps that share a file, or where one imports what another creates, need a dependency.
 - A step names its tests, never a line number of a file another step writes. A step never names a make command: the gates run those.
+- An optional `"branch": "<name>"` puts the plan on `keel/<name>` instead of `keel/<plan>` (see [branches](#branches)).
 
 ### Checking a plan
 
@@ -63,22 +64,37 @@ keel run <plan>
 `<plan>` is a path or a name for `plans/<name>.md`. The run:
 
 1. checks the plan, and leaves out steps the progress file records as complete;
-2. puts the project's **factory worktree** (`<repo>-keel-runs/<repo>`, next to your repository) on the branch `keel/<name>`, and copies the project's `.keel/regulator.json` and `.keel/checks.json` and the plan into it (the plan under `.keel/plan`, read-only for agents). The worktree is the same folder for every plan; a plan only changes its branch;
-3. uses the project's **factory floor** (see [sandboxes](sandboxes.md)), creating it the first time, with the logins of the accounts it needs attached together, and checks there that every [quality check](checks.md) the plan's files need can run. If a tool is missing, the run does not start, and says what to install;
+2. puts the plan's branch in its **worktree** (`<repo>-keel-runs/<branch>`, next to your repository): `keel/<name>`, or the branch the plan names (see [branches](#branches)). It copies the project's `.keel/regulator.json` and `.keel/checks.json` and the plan into it (the plan under `.keel/plan`, read-only for agents). Every plan on that branch uses the same worktree;
+3. uses the branch's **factory floor** (see [sandboxes](sandboxes.md)), creating it the first time, with the logins of the accounts it needs attached together, and checks there that every [quality check](checks.md) the plan's files need can run. If a tool is missing, the run does not start, and says what to install;
 4. runs each group's stages in order: one worker agent per step, at the same time up to `--parallel`, each allowed to edit only its step's files (see run modes below for one agent per group or per plan);
 5. after each group runs the **gate**, started by the program in the factory floor: the quality checks again, on every file the group changed, and a makefile goal. Green: the group is committed to the branch. A check that could not run stops the run, because no agent can fix that. Red: one repair agent is started, steps it names are sent back, and the gate runs again, twice at most, then the run halts;
 6. after the last group the **post-plan hooks** run: one agent per hook, in order, with the slash command's text as its task. By default that is `/simplify`. A hook may change only the files the run's steps owned and reports what it changed and left, in the report's *Hook* section. `--no-hooks` skips them for one run. With hooks, the last group is gated and committed first like the others, so the hooks' edits get a commit of their own (`keel run <name>: post-plan hooks (/simplify)`) that you can review apart. Then runs the **final gate**, which also judges the hooks' changes, then the **check agent**: a read-only agent that tries to refute the claim of every step ("held", "not held", "not provable") and checks that the plan agrees with itself;
-7. prints a report and writes it to `plans/<name>.report.md` (`keel run report <plan>` shows it again; on a terminal it is wrapped to the window, with a mark per step and claim, ✓ done, ! something to look at, ✗ not done or not held, and the cost in aligned columns), and detaches the worktree from the branch so that you can check the branch out or merge it.
+7. prints a report and writes it to `plans/<name>.report.md` (`keel run report <plan>` shows it again; on a terminal it is wrapped to the window, with a mark per step and claim, ✓ done, ! something to look at, ✗ not done or not held, and the cost in aligned columns). The worktree stays on the branch for the next plan.
 
-Keel never merges and never pushes. Review with `git log keel/<name>` and `git diff`, then merge it yourself.
+Keel never pushes. Review with `git log main..keel/<name>` and `git diff main...keel/<name>`, then merge with `keel branch merge` (below).
 
-### One sandbox for the project
+### Branches
 
-The factory floor and the worktree belong to the project and stay between plans. Nothing is recreated for each plan: the second plan starts its workers in seconds, with the same mounts, policy, accounts and regulator rules as the first. Only the files under test change, and each plan keeps to its own branch, so nothing piles up.
+A branch is the unit of work, not a plan. Each `keel/` branch has its own worktree (`<repo>-keel-runs/<name>`) and its own factory floor, and several plans can run on it one after another.
 
-- A new plan starts its branch at the repository's current commit. A branch that exists is continued.
-- A halted run leaves uncommitted work in the worktree. Keel will not switch the worktree to another plan over it: run the halted plan again to continue, or discard the work with `keel run clean`.
-- `keel run clean [<folder>]` removes the worktree and deletes the factory floor, for example to pick up a new image. The branches stay. `keel run <plan> --clean` does the same after a completed run.
+- **Which branch.** `keel/<plan>` by default. A plan joins another branch through its sidecar (`"branch": "login"`, without `keel/`) or `keel run <plan> --branch login`. `/plan-execution` asks when `keel/` branches exist.
+- **Where it starts.** A new branch starts at the project folder's current commit and remembers the branch checked out then (usually `main`) as its base. A branch that exists is continued from its tip.
+- **The planning room stays on the project folder.** It reads every branch through git, without a worktree: `git log main..keel/login`, `git diff main...keel/login`, `git show keel/login:src/app.js`. A branch can't be checked out there while its worktree has it, so the two places can't drift apart.
+- **Nothing is recreated per plan.** The second plan on a branch starts its workers in seconds, with the same mounts, policy, accounts and regulator rules. Branches don't share files, and each has its own sandbox.
+- **A halted run** leaves uncommitted work in the branch's worktree. Run the halted plan again to continue it, or drop the branch.
+
+`keel branch` lists the branches, with how far each is ahead of and behind its base, the plans that ran on it, and any work a halted run left.
+
+`keel branch merge <name>` brings a finished branch into its base, with a fast-forward, so the history stays straight and nothing gets a merge commit:
+
+1. In the branch's worktree it rebases the branch onto its base. A conflict stops it and leaves everything as it was; resolve it in a plan on the branch, or by hand in the worktree.
+2. It runs the final gate (`make workflow-final-gate`, `--final-gate` for another) in the branch's factory floor. Red: the rebase is undone and nothing is merged.
+3. It fast-forwards the base to the branch. When the base is checked out in the project folder, git moves its files too, so the folder must have no uncommitted changes. A base checked out in another worktree is refused.
+4. It removes the worktree, the factory floor and the branch, whose commits are now in the base. `--keep` keeps them.
+
+`--into <branch>` merges into another base. `keel branch drop <name>` removes a branch with its worktree and factory floor; it refuses a branch with commits not in its base, or with uncommitted work, unless `--force`.
+
+`keel run clean [<folder>]` removes every branch worktree and factory floor of the project, for example to pick up a new image. The branches stay. `keel run <plan> --clean` removes only the plan's branch worktree and floor after a completed run.
 
 ### What the project needs
 
@@ -136,7 +152,8 @@ shows which steps are complete and how the last run ended.
 - `--model <m>`, `--check-model <m>`, `--effort <e>`, `--check-effort <e>`.
 - `--gate <command>`, `--final-gate <command>`.
 - `--max-usd <n>`: stop starting agents once this much was spent, at list price. A subscription is not charged that; it is a measure of size.
-- `--clean`: afterwards delete the factory worktree and the factory floor. The default is to keep both.
+- `--branch <name>`: run on `keel/<name>` instead of the sidecar's branch or `keel/<plan>`.
+- `--clean`: afterwards delete the branch's worktree and factory floor. The default is to keep both.
 
 ### Run modes
 

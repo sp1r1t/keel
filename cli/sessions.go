@@ -8,7 +8,6 @@ import (
 	"path/filepath"
 	"sort"
 	"strings"
-	"text/tabwriter"
 	"time"
 )
 
@@ -19,7 +18,7 @@ Usage:
   keel sessions prune [--older-than 30d] [--yes]   delete budget state of old sessions
 
 Lists every session with usage in the usage window (default 5 hours),
-newest first. --all also lists sessions without usage in the window.
+grouped by project folder, newest first, with the title under each. --all also lists sessions without usage in the window.
 With words, it searches all sessions, also older ones, for those whose
 ID, account, project folder or title contain every word (any case):
   keel sessions gboard
@@ -27,22 +26,23 @@ ID, account, project folder or title contain every word (any case):
 --ids prints only "<session>, tab, <used>, <title>" lines, for shell completion.
 
 Columns:
-  SESSION   session ID, for keel budget status and keel budget grant
-  ACCOUNT   Claude config dir (~/.claude-7bit, ...)
-  PROJECT   working directory of the session
+  ID        start of the session ID, enough for keel budget status and grant
+  ACCT      Keel account of the login (see keel accounts); * when the
+            session ran in a sandbox on it
   ACTIVE    time since the last model reply (or file change, without usage)
   USED      use in the last hours, in percent of a Pro window (Claude) or of
             Codex's window
-  LIMIT     limit with extensions and grants, same unit; "no limit" for a
+  LIMIT     limit with extensions and grants, same unit; "none" for a
             control session; "-" when the budget hook has not run for it
-  AGENTS    subagents running now
-  TITLE     the session's title, as Claude Code named it
+  AGENTS    subagents running now, when there are any
 
 Accounts come from "accounts" in ~/.config/keel/budget.json.
 `
 
 type sessionRow struct {
 	id, account, project, title string
+	acctDir                     string // the account's config dir
+	sandbox                     bool   // ran in a sandbox on acctDir's login
 	active                      time.Time
 	usedPct                     float64
 	calibrated                  bool
@@ -281,7 +281,7 @@ func sessions(args []string) error {
 			if !recent && !all {
 				continue
 			}
-			row := sessionRow{id: id, account: tilde(account), active: active, limit: "-", title: displayTitle(transcript)}
+			row := sessionRow{id: id, account: tilde(account), acctDir: account, active: active, limit: "-", title: displayTitle(transcript)}
 			if recent {
 				st, unlock, err := lockState(id)
 				if err != nil {
@@ -299,12 +299,13 @@ func sessions(args []string) error {
 				if a, ok := c.Accounts[st.Account]; ok && st.Account != account {
 					cal = a
 					row.account = tilde(st.Account) + " (sandbox)"
+					row.acctDir, row.sandbox = st.Account, true
 				}
 				if cal.USDPerPct > 0 {
 					row.usedPct, row.calibrated = c.proPct(usd), true
 				}
 				if k, ok := c.Kinds[st.Kind]; ok && k.Control {
-					row.limit = "no limit"
+					row.limit = "none"
 				} else if st.Kind != "" {
 					row.limit = fmt.Sprintf("%.0f%%", st.LimitPct)
 				}
@@ -346,18 +347,44 @@ func sessions(args []string) error {
 		return nil
 	}
 	sort.Slice(rows, func(i, j int) bool { return rows[i].active.After(rows[j].active) })
-	w := tabwriter.NewWriter(os.Stdout, 0, 0, 2, ' ', 0)
-	fmt.Fprintln(w, "SESSION\tACCOUNT\tPROJECT\tACTIVE\tUSED\tLIMIT\tAGENTS\tTITLE")
+	width := outputWidth()
+	var table []groupedRow
+	anySandbox := false
 	for _, r := range rows {
 		used := "-"
 		if r.calibrated {
-			used = fmt.Sprintf("%.1f%%", r.usedPct)
+			used = pct(r.usedPct)
 		}
-		title := []rune(r.title)
-		if len(title) > 40 {
-			title = append(title[:39], '…')
+		acct := accountLabel(r.acctDir)
+		if r.sandbox {
+			acct += "*"
+			anySandbox = true
 		}
-		fmt.Fprintf(w, "%s\t%s\t%s\t%s\t%s\t%s\t%d\t%s\n", r.id, r.account, r.project, ago(r.active, now), used, r.limit, r.agents, string(title))
+		agents := ""
+		if r.agents > 0 {
+			agents = fmt.Sprint(r.agents)
+		}
+		table = append(table, groupedRow{Folder: r.project, Note: fit(r.title, width-4),
+			Cells: []string{shortID(r.id), acct, ago(r.active, now), used, r.limit, agents}})
 	}
-	return w.Flush()
+	fmt.Println("Use and limit in % of a Pro window, in the last hours.")
+	if anySandbox {
+		fmt.Println("ACCT *: the session ran in a sandbox on that login.")
+	}
+	fmt.Println()
+	head := []string{"ID", "ACCT", "ACTIVE", "USED", "LIMIT", "AGENTS"}
+	right := []bool{false, false, true, true, true, true}
+	for _, l := range groupedTable(head, right, table, width) {
+		fmt.Println(l)
+	}
+	return nil
+}
+
+// accountLabel is the Keel account name of a config dir, else the dir's name without its
+// leading dot (claude-work for ~/.claude-work).
+func accountLabel(dir string) string {
+	if n := keelAccountName(dir); n != "" {
+		return n
+	}
+	return strings.TrimPrefix(filepath.Base(dir), ".")
 }

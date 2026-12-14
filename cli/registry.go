@@ -258,33 +258,45 @@ func budgetSessions() error {
 			names[a.ConfigDir] = n
 		}
 	}
-	fmt.Println("Sessions of the last day (use and limit in percent of a Pro window):")
+	var rows []groupedRow
+	extended := false
 	for _, s := range list {
 		acct := names[s.Account]
 		if acct == "" {
 			acct = tilde(s.Account)
 		}
-		limit := "no limit"
+		limit := "none"
 		if s.LimitUSD > 0 {
-			limit = fmt.Sprintf("limit %.1f%%", c.proPct(s.LimitUSD))
+			limit = pct(c.proPct(s.LimitUSD))
 			if s.Extensions > 0 {
-				limit += fmt.Sprintf(" (%d extensions)", s.Extensions)
+				limit += fmt.Sprintf(" +%d", s.Extensions)
+				extended = true
 			}
 		}
-		line := fmt.Sprintf("- %s %s on %s, %s: used %.1f%%, %s, last action %s",
-			shortID(s.ID), s.Kind, acct, s.shownState(now), c.proPct(s.UsedUSD), limit, age(now.Sub(time.Unix(s.LastSeen, 0))))
+		r := groupedRow{Cells: []string{shortID(s.ID), s.Kind, acct, s.shownState(now), pct(c.proPct(s.UsedUSD)),
+			limit, shortAge(now.Sub(time.Unix(s.LastSeen, 0)))}}
+		if s.Cwd != "" {
+			r.Folder = tilde(s.Cwd)
+		}
 		switch {
 		case s.State == "waiting" && s.Wake == wakeNeedsUser:
-			line += " (needs you: " + s.Reason + ")"
+			r.Note = "needs you: " + s.Reason
 		case s.State == "waiting":
-			line += " (will wake: " + s.Reason + ")"
+			r.Note = "will wake: " + s.Reason
 		case s.State == "woken":
-			line += ", woken " + age(now.Sub(time.Unix(s.WokenAt, 0)))
+			r.Note = "woken " + age(now.Sub(time.Unix(s.WokenAt, 0)))
 		}
-		fmt.Println(line)
-		if s.Cwd != "" {
-			fmt.Println("  " + tilde(s.Cwd))
-		}
+		rows = append(rows, r)
+	}
+	fmt.Println("Sessions of the last day, in % of a Pro window.")
+	if extended {
+		fmt.Println("LIMIT +n: the limit after n extensions.")
+	}
+	fmt.Println()
+	head := []string{"ID", "KIND", "ACCT", "STATE", "USED", "LIMIT", "LAST"}
+	right := []bool{false, false, false, false, true, true, true}
+	for _, l := range groupedTable(head, right, rows, outputWidth()) {
+		fmt.Println(l)
 	}
 	return nil
 }

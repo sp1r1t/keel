@@ -61,7 +61,7 @@ An account's room is 100% minus its reserve minus its use: the higher of the 5-h
 
 ## Seeing sessions
 
-- `keel budget sessions` lists the sessions of the last day, one per line: kind, account, state, use and limit in Pro percent, extensions, last action, and the folder. A session is `running`, `waiting` (refused, with the reason) or `idle` (no tool call for 30 minutes).
+- `keel budget sessions` lists the sessions of the last day, grouped by folder, one short line each: kind, account, state, use and limit in Pro percent (`125% +4`: the limit after 4 extensions), and the time since the last action. It fits a phone's terminal (about 50 columns). A session is `running`, `waiting` (refused, with the reason) or `idle` (no tool call for 30 minutes).
 - `keel budget status <session>` shows one session: kind, usage, the account's use, reserve and room, the limit with its base, extensions and grants, and running subagents. It also adds up the session's tokens, subagents included, for the whole session and for the current window. It finds every session the budget hook has seen, sandboxed ones included, and takes the full ID or any unique start of it, such as the 8 characters `keel budget sessions` prints; the commands below take such a start too.
   - **input** is everything the model read: cache read, cache write and uncached tokens together.
   - **uncached** is the API's `input_tokens`: only what follows the last cache breakpoint. Claude Code caches nearly everything, so this is usually a few tokens per reply.

@@ -47,6 +47,7 @@ An agent cannot change its own kind: in a sandbox the kind comes from the enviro
 An account's room is 100% minus its reserve minus its use: the higher of the 5-hour and the weekly window in its latest [measured reading](#measured-usage), when that reading is younger than 15 minutes, or else Keel's own estimate of its sessions.
 
 - With no room left, every non-control session on the account is refused ("account reserve reached") and marked `waiting`.
+- `keel run` checks the room of its accounts (`--account`, `--check-account`) before it makes the branch, and again before each agent. An account without room stops the run with "account reserve reached" and its numbers, without sending a step again, since its agents could only answer with nothing.
 - An extension is given only when the room holds it.
 - A window that has reset since the reading no longer counts.
 

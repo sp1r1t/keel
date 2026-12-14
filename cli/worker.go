@@ -373,6 +373,9 @@ func (p *workerPool) Run(ctx context.Context, spec WorkerSpec) (*WorkerResult, e
 	if err != nil {
 		return nil, err
 	}
+	if err := accountReserve(login.name, time.Now()); err != nil {
+		return nil, err
+	}
 	argv := withEnv([]string{"sandbox", "exec", "--name", p.name, "--workdir", p.dir}, projectEnv(p.dir))
 	argv = append(argv, "--env", "KEEL_ACCOUNT="+login.name)
 	for _, e := range agentEnv(spec, p.dir) {
@@ -393,6 +396,14 @@ func (p *workerPool) Run(ctx context.Context, spec WorkerSpec) (*WorkerResult, e
 	}
 	res, perr := parseClaudeResult(stdout.Bytes())
 	if perr != nil {
+		// An agent whose account reached the reserve during its work had every later tool call
+		// refused: that is the reason, not the empty answer it gave.
+		if rerr := accountReserve(login.name, time.Now()); rerr != nil {
+			if res == nil {
+				res = &WorkerResult{SessionID: sid}
+			}
+			return res, rerr
+		}
 		detail := strings.TrimSpace(stderr.String())
 		if runErr != nil {
 			detail = runErr.Error() + ": " + detail

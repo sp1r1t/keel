@@ -275,6 +275,13 @@ func runPlan(ctx context.Context, o runOpts) error {
 		fmt.Printf("%s: all %d steps are complete; nothing to run (keel run status shows the record)\n", o.planPath, total)
 		return nil
 	}
+	// An account at its reserve would have every tool call of its agents refused: say so before the
+	// branch, the worktree and the factory floor are made.
+	for _, a := range []string{o.account, o.checkAccount} {
+		if err := accountReserve(a, time.Now()); err != nil {
+			return err
+		}
+	}
 	if err := r.prepareWorktree(); err != nil {
 		return err
 	}
@@ -618,6 +625,9 @@ func (r *planRun) runStage(ctx context.Context, group string, stage, groupSoFar 
 		if len(again) == 0 || ctx.Err() != nil {
 			break
 		}
+		if err := accountReserve(r.opts.account, time.Now()); err != nil {
+			return err
+		}
 		r.logf("group %s: sending %s again once", group, strings.Join(again, ", "))
 		runMany(again, rework)
 	}
@@ -645,6 +655,9 @@ func (r *planRun) runUnit(ctx context.Context, group string, steps []string) err
 		}
 	}
 	if len(again) > 0 && ctx.Err() == nil {
+		if err := accountReserve(r.opts.account, time.Now()); err != nil {
+			return err
+		}
 		r.logf("group %s: sending %s again once", group, strings.Join(again, ", "))
 		r.runSteps(ctx, group, again, "Your previous attempt did not finish these steps:\n"+strings.Join(said, "\n"))
 	}

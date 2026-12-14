@@ -534,6 +534,46 @@ func missingInstalls(s *sandboxSpec, sb *Sandbox) []string {
 	return missing
 }
 
+// outdated says why a sandbox should be created again, or "": it lacks an agent CLI this Keel
+// version mounts, or it was created before the current image (the host client and the tools are
+// in the image, so an older sandbox misses their fixes, for example forwarding the Happier ID).
+func outdated(s *sandboxSpec, sb *Sandbox) string {
+	if missing := missingInstalls(s, sb); len(missing) > 0 {
+		return "lacks the " + strings.Join(missing, " and ") + " (new in this Keel version)"
+	}
+	if built := imageCreated(s.image); !built.IsZero() && sb.Added.Before(built) {
+		return fmt.Sprintf("was created before the current image (%s, built %s)", s.image, built.Local().Format("2 Jan 15:04"))
+	}
+	return ""
+}
+
+// imageCreated is when the sandbox image was built: the container image's creation time, or the
+// root filesystem tar's modification time (macOS). Zero when it cannot be read.
+func imageCreated(image string) time.Time {
+	if fi, err := os.Stat(image); err == nil {
+		return fi.ModTime()
+	}
+	driver := gatewayDriver()
+	if driver != "docker" && driver != "podman" {
+		return time.Time{}
+	}
+	out, err := exec.Command(driver, "image", "inspect", "-f", "{{.Created}}", image).Output()
+	if err != nil {
+		return time.Time{}
+	}
+	return parseImageTime(strings.TrimSpace(string(out)))
+}
+
+// parseImageTime reads docker's (RFC 3339) and podman's (Go's default format) creation times.
+func parseImageTime(v string) time.Time {
+	for _, layout := range []string{time.RFC3339Nano, "2006-01-02 15:04:05.999999999 -0700 MST"} {
+		if t, err := time.Parse(layout, v); err == nil {
+			return t
+		}
+	}
+	return time.Time{}
+}
+
 // runningExecs counts the commands running in a sandbox: every session, whoever
 // started it, runs through openshell sandbox exec on this machine.
 func runningExecs(name string) int {
@@ -812,12 +852,11 @@ func ensureSandboxKind(project, profile string, recreate bool, kind string) (str
 	prog.Quick("looking up the sandbox")
 	phase := sandboxPhase(s.name)
 	if phase != "" && !recreate && reg != nil && reg.Sandboxes[s.name] != nil {
-		if missing := missingInstalls(s, reg.Sandboxes[s.name]); len(missing) > 0 {
+		if why := outdated(s, reg.Sandboxes[s.name]); why != "" {
 			if n := runningExecs(s.name); n > 0 {
-				prog.Log("%s lacks the %s (new in this Keel version); it is created again once its %d running session(s) have ended, or with keel start --recreate",
-					s.name, strings.Join(missing, " and "), n)
+				prog.Log("%s %s; it is created again once its %d running session(s) have ended, or with keel start --recreate", s.name, why, n)
 			} else {
-				prog.Log("%s lacks the %s (new in this Keel version) and no session runs in it: creating it again", s.name, strings.Join(missing, " and "))
+				prog.Log("%s %s and no session runs in it: creating it again", s.name, why)
 				recreate = true
 			}
 		}

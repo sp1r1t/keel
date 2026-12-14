@@ -80,7 +80,8 @@ Logins: keel account add (see keel account --help).
 const sandboxClaudeMD = `# Keel sandbox
 
 You run in a Keel sandbox. Only the project folder is mounted; the host's files,
-keys and tools are not here. Network access is limited to the Claude API.
+keys and tools are not here. Network access is limited to the Claude API. To let the user
+open a web page or app you serve, use host serve (below).
 
 ## Your role: planning partner
 
@@ -121,9 +122,11 @@ Host tools (Gradle, adb, devices, nmap) run on the host through the broker:
     host adb -s <serial> shell ...      # only on devices this sandbox has claimed
     host device install <serial> <apk>
     host device release --all
+    host serve start                    # forwards a host port to this sandbox; says which
+                                        # port to serve on and the link to give the user
 
 You get the exit code and the last lines; the full output is in .keel/logs/ of the
-project. Run "host --help" for details. Only gradle, adb, device and nmap are
+project. Run "host --help" for details. Only gradle, adb, device, nmap and serve are
 supported, each with its own rules in the broker's code; other commands cannot be
 enabled by configuration. A refused command says why; do not try to work around a
 refusal, ask the user instead.
@@ -1069,6 +1072,7 @@ func keelStop(args []string, del bool) error {
 	if sandboxPhase(name) == "" {
 		return fmt.Errorf("no sandbox %s for %s (profile %s)", name, project, profile)
 	}
+	stopServes(name)
 	if !del {
 		return openshellRun("sandbox", "stop", name)
 	}

@@ -60,6 +60,10 @@ Rules:
     sandbox name). Installing goes through "device install".
   - device: claim, release, install, status; --as is always the sandbox.
   - nmap: only the profile's target ranges and scan types.
+  - serve: start | stop | list. Forwards a claimed host port (8800-8899) to the
+    same port on the sandbox's loopback with openshell forward, for 72 hours
+    (timeout_min). The host side binds to loopback, or to the LAN address when
+    the profile sets "serve_lan": true. One forward per sandbox.
   - Full output goes to <mount>/.keel/logs/; the client gets the exit code
     and the last lines.
   - Config and registry are read on every request; no restart needed.
@@ -79,10 +83,11 @@ Example config:
       "device": { "path": "/home/me/.suave-development/device",
                   "register": "/home/me/.suave-development/devices.json",
                   "phones": { "serenity-8": "SM_F776B" } },
-      "nmap":   { "path": "nmap", "timeout_min": 30 }
+      "nmap":   { "path": "nmap", "timeout_min": 30 },
+      "serve":  { "path": "openshell", "timeout_min": 4320 }
     },
     "profiles": {
-      "android": { "tools": ["gradle", "adb", "device"] },
+      "android": { "tools": ["gradle", "adb", "device", "serve"], "serve_lan": true },
       "recon":   { "tools": ["nmap"], "nmap_targets": ["10.37.0.0/24"],
                    "nmap_scans": ["-sn", "-sT", "-sV"] }
     }
@@ -94,12 +99,16 @@ type BrokerTool struct {
 	TimeoutMin float64           `json:"timeout_min"`
 	Register   string            `json:"register,omitempty"` // device: claim register (devices.json)
 	Phones     map[string]string `json:"phones,omitempty"`   // device: phone name -> adb model
+	Bind       string            `json:"bind,omitempty"`     // serve: LAN address (default: the default route's)
+	Ports      string            `json:"ports,omitempty"`    // serve: port range without a device script (8800-8899)
 }
 
 type BrokerProfile struct {
 	Tools       []string `json:"tools"`
 	NmapTargets []string `json:"nmap_targets,omitempty"`
 	NmapScans   []string `json:"nmap_scans,omitempty"`
+	// ServeLAN binds host serve to the host's LAN address instead of loopback.
+	ServeLAN bool `json:"serve_lan,omitempty"`
 }
 
 type BrokerConfig struct {
@@ -265,6 +274,8 @@ type Plan struct {
 	LogDir  string
 	Lock    string
 	Timeout time.Duration
+	// Fn, when set, is done by the broker itself instead of running Path.
+	Fn func() (string, error)
 }
 
 func optValue(a, name string) (string, bool) {
@@ -560,7 +571,7 @@ func targetAllowed(t string, ranges []*net.IPNet) bool {
 }
 
 // supportedTools have validators below; any other command is refused.
-var supportedTools = []string{"gradle", "adb", "device", "nmap"}
+var supportedTools = []string{"gradle", "adb", "device", "nmap", "serve"}
 
 // plan checks a command of a sandbox and returns what to run.
 func plan(c *BrokerConfig, name string, sb *Sandbox, argv []string, cwd string) (*Plan, error) {
@@ -604,6 +615,8 @@ func plan(c *BrokerConfig, name string, sb *Sandbox, argv []string, cwd string) 
 		p, err = planDevice(c, sb, name, args, dir)
 	case "nmap":
 		p, err = planNmap(c, sb, prof, args, dir)
+	case "serve":
+		p, err = planServe(c, prof, name, args)
 	default:
 		return nil, fmt.Errorf("the broker has no rules for %s", tool)
 	}
@@ -720,6 +733,17 @@ func run(ctx context.Context, c *BrokerConfig, name string, p *Plan, tail int, s
 	}
 	defer logf.Close()
 	fmt.Fprintf(logf, "# sandbox %s, in %s\n# %s %s\n\n", name, p.Dir, p.Path, strings.Join(p.Args, " "))
+	if p.Fn != nil {
+		send(event{Event: "start", Log: logPath})
+		out, err := p.Fn()
+		code := 0
+		if err != nil {
+			out, code = err.Error(), 1
+		}
+		fmt.Fprintln(logf, out)
+		send(event{Event: "exit", Code: code, Tail: out, Log: logPath})
+		return
+	}
 
 	ctx, cancel := context.WithTimeout(ctx, p.Timeout)
 	defer cancel()
@@ -813,6 +837,7 @@ func serveBroker() error {
 	srv := &http.Server{Addr: c.Listen, Handler: mux, ReadHeaderTimeout: 10 * time.Second}
 	fmt.Fprintf(os.Stderr, "keel broker: listening on %s\n", c.Listen)
 	startMeasuring()
+	go reapServesLoop()
 	return srv.ListenAndServe()
 }
 
@@ -1096,7 +1121,11 @@ func brokerRemove(args []string) error {
 		return fmt.Errorf("no sandbox %q", args[0])
 	}
 	delete(reg.Sandboxes, args[0])
-	return saveRegistry(reg)
+	if err := saveRegistry(reg); err != nil {
+		return err
+	}
+	stopServes(args[0])
+	return nil
 }
 
 func brokerList() error {
@@ -1157,6 +1186,10 @@ func brokerCheck(args []string) error {
 	p, err := plan(c, name, sb, rest[1:], cwd)
 	if err != nil {
 		return fmt.Errorf("refused: %w", err)
+	}
+	if p.Fn != nil {
+		fmt.Printf("allowed: %s %s, done by the broker itself\n", p.Tool, strings.Join(p.Args, " "))
+		return nil
 	}
 	fmt.Printf("allowed: %s %s\n  in %s, time limit %s, log in %s\n", lookPath(c, p.Path), strings.Join(p.Args, " "), p.Dir, p.Timeout, p.LogDir)
 	return nil

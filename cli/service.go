@@ -120,6 +120,11 @@ func detectBrokerConfig() (*BrokerConfig, []string) {
 	} else if adb != "" {
 		notes = append(notes, "no device script found: adb needs device claims, so it is left out of the android profile")
 	}
+	if osh := which("openshell"); osh != "" {
+		c.Tools["serve"] = BrokerTool{Path: osh, TimeoutMin: 72 * 60}
+		android = append(android, "serve")
+		notes = append(notes, `serve forwards to the host's loopback only; set "serve_lan": true in a profile to open its servers from a phone on the LAN`)
+	}
 	c.Profiles["android"] = BrokerProfile{Tools: android}
 
 	if nmap := which("nmap"); nmap != "" {
@@ -483,7 +488,16 @@ func brokerStatus(args []string) error {
 			if contains(p.Tools, "nmap") {
 				extra = fmt.Sprintf(" (targets %s; scans %s)", strings.Join(p.NmapTargets, " "), strings.Join(p.NmapScans, " "))
 			}
+			if contains(p.Tools, "serve") && p.ServeLAN {
+				extra += " (serve on the LAN)"
+			}
 			fmt.Printf("  %-10s  %s%s\n", n, strings.Join(p.Tools, ", "), extra)
+		}
+		if lines := serveLines(); len(lines) > 0 {
+			fmt.Println("serving:")
+			for _, l := range lines {
+				fmt.Println(l)
+			}
 		}
 	}
 

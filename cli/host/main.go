@@ -40,6 +40,9 @@ Examples:
   host adb -s emulator-5554 shell getprop ro.build.version.sdk
   host device install emulator-5554 app/build/outputs/apk/debug/app-debug.apk
   host nmap -sT -p 22,80,443 10.37.0.0/28
+  host serve start     forward a host port here; prints the port to serve on and the link
+  host serve list      show this sandbox's forward
+  host serve stop      end it
 
 Environment:
   KEEL_HOST_URL         broker address (default http://host.openshell.internal:7777)

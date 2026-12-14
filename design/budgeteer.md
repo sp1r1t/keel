@@ -1,6 +1,6 @@
 # Keel budgeteer: design
 
-Status: phase 1 built (measured usage per account: `cli/measured.go`). Phase 2a built (`cli/budget_pool.go`, `cli/registry.go`): limits in budget dollars shown in Pro percent, extensions, reserve, kind per session, control sessions, subagent limits, the registry and `keel budget sessions`. Phase 2b built (`cli/wake.go`): waking through Happier and push notifications. Not built: placement and account switching, spare-capacity hand-outs, weekly pace, the rate limit per account, the web interface. Extends the per-session token budget (`docs/budget.md`, `cli/budget.go`).
+Status: phase 1 built (measured usage per account: `cli/measured.go`). Phase 2a built (`cli/budget_pool.go`, `cli/registry.go`): limits in budget dollars shown in Pro percent, extensions, reserve, kind per session, control sessions, subagent limits, the registry and `keel budget sessions`. Phase 2b built (`cli/wake.go`): waking through Happier and push notifications. Not built: tasks, placement by weekly pace, moving by handoff, spare-capacity hand-outs, the web interface (phase 3a plan below). The rate limit per account is dropped (see Limits). Extends the per-session token budget (`docs/budget.md`, `cli/budget.go`).
 
 ## Purpose
 
@@ -13,7 +13,9 @@ The per-session budget limits each session alone. It cannot see the account as a
 - **The user is never locked out.** Control sessions have no usage limit, and a reserve per account stays free for them.
 - **No waiting on stale refusals.** A session refused for budget is woken as soon as budget is available again: window reset, another session ending, or a grant.
 - **No wasted capacity.** Capacity that the running sessions will not use before the window resets is handed out to them, within the weekly pace.
-- **No runaways.** Per-session caps, subagent caps and a rate limit per account stop one session from using up the account.
+- **No runaways.** Per-session caps, the ceiling on extensions, and subagent caps stop one session from using up the account.
+- **The account does not matter to a task.** A task can do the same amount of work on any account, Pro or Max. The user never has to pick or manage accounts: account pressure decides where work runs, never whether a task may do its work.
+- **Every account's week is used.** Work is spread over all accounts of a provider so that each one's weekly quota fills evenly by its reset.
 - **Several providers.** Anthropic, OpenAI Codex and Cursor subscriptions are accounts with their own windows and units.
 
 ## Non-goals
@@ -35,21 +37,34 @@ The per-session budget limits each session alone. It cannot see the account as a
 
 ## Placement
 
-The budgeteer chooses the account a session runs on when it starts: the account of the session's provider with the largest pool after the forecast of its running sessions. Each account's windows are kept in check on their own, so a Pro account fills up sooner and gets fewer new sessions. `keel-claude` asks the broker for the account when the launch profile sets none.
+The budgeteer chooses the account a session runs on when it starts. All accounts of a provider are used side by side, Pro and Max alike, and paced evenly against their weekly window, so every account's week is filled by its reset.
 
-### Switching account
+- **Weekly pace:** an account's expected use now is the elapsed share of its week times (100 minus its reserve). Its slack is expected use minus measured weekly use, in percent of its own window. Comparing in the account's own percent, not in dollars, fills every account at the same relative rate, so a Max account takes about five times the work of a Pro account.
+- **Eligible:** an account whose 5-hour room holds 3 base limits of the session (the wake amount). The 5-hour window is a hard limit; the week is the pace.
+- **Choice:** among eligible accounts, the one with the most slack. Ties go to the account whose 5-hour window resets sooner, as its spare capacity is lost first.
+- **No eligible account:** the session waits (see Waking).
+- `keel-claude` asks the broker for the account when the launch profile sets none.
 
-A Keel account belongs to the session, not to the sandbox, and the transcript stays in the sandbox's agent home. So a session moves to another account of the same provider by resuming it there (`keel resume --account`). Between providers it does not move; that stays a later suggestion to the user.
+Pace decides only where new work goes: new sessions, wakes, and moves. A running session keeps getting extensions on its own account as long as the account's room holds them, even when the account is ahead of its pace. Moving is for an account that is really running out, not for one that is merely ahead.
 
-Switching costs money: the prompt cache belongs to the account, so the first reply on the new account writes the whole context to the cache instead of reading it. The switch cost is the context size times the difference between the cache write and cache read prices, for example about $0.70 for 150,000 tokens of context on Opus.
+### Moving a task to another account
 
-When a waiting session has no room on its account, the budgeteer decides:
+A task moves only when its account cannot carry it on: it was refused for the account's room (reserve reached, or no room for its next extension), and the account will not have room soon. A task at its own limit does not move; more budget for it is a grant or an extension, on the same account. Moves apply to sandbox sessions only; host sessions stay on their config folder and wait.
 
-1. **Cache already expired** (the session has waited longer than its cache lifetime: 5 minutes for workers, which Keel starts with `FORCE_PROMPT_CACHING_5M=1` like subagents, and 1 hour for main and control sessions): the switch costs nothing extra. Switch to the account with the most room.
-2. **Own account frees room before the cache expires:** wait.
-3. **Otherwise:** switch, if the other account's pool covers the wake amount plus the switch cost.
+**By handoff (the default).** The refused session has already written its handoff note, as every refused session does. The budgeteer starts a new session on the chosen account that continues from that note:
 
-Switching ends the login of other sessions still running in the same sandbox with the old account (see `docs/accounts.md`), so the budgeteer switches only when the session is the only one running there, and waits otherwise.
+1. **When:** the session is `waiting` for room, its account's 5-hour window does not reset within 30 minutes, and another account of the same provider is eligible (see Placement). Otherwise it waits on its own account.
+2. **The new session:** started through Happier on the host (`happier session create`), in the same project folder. Keel passes the environment a Keel sandbox profile sets, `HAPPIER_CLAUDE_PATH` pointing at `keel-claude`, plus `KEEL_ACCOUNT` set to the new account, `KEEL_KIND` and `KEEL_TASK`, so it does not need the old session's launch profile (Happier does not expose it). The new session gets the old title and model. Its first message is Keel's text: the task moved from account A to account B because A ran out, the handoff note (the old session's last reply), and the instruction to continue from it.
+3. **The old session** gets a message in its Happier chat: where the new session is, which account it moved to, and why, for example "Moved to 7bit: julian's 5-hour window is at its reserve and resets in 3 h 10 min. Continued in the session \"<title> (moved)\", ID cmx..., https://<relay>/session/cmx...". Happier can post only user messages, which its agent answers, so the message tells the agent to reply with the move note only and call no tools. That is one short reply on the old account. Its state becomes `moved`, and any further tool call it makes is refused with the same text. You also get a push notification with the same note.
+4. **The budget carries over** (see Tasks): the new session continues with the task's use and extensions so far, so moving never resets the runaway limit.
+
+A `main` session the user chats with moves the same way, only when its account really ran out. The user finds the new session by the title and ID in the move note, or opens it in the relay's web app through the note's link.
+
+**By resuming the transcript (the exception).** The old session resumes on the new account with its full context (`keel resume --account`). This costs money: the prompt cache belongs to the account, so the first reply on the new account writes the whole context to the cache instead of reading it, about $0.70 for 150,000 tokens of context on Opus. It is worth it only when the context cannot be handed off in a note, so it is never automatic: the user asks for it, or a later phase decides it for a session whose cache has already expired (it waited longer than its cache lifetime: 5 minutes for workers, 1 hour for main and control sessions), where the resume costs nothing extra.
+
+Between providers a task does not move; that stays a later suggestion to the user.
+
+Switching a sandbox's account ends the login of other sessions still running there with the old account (see `docs/accounts.md`). The new session therefore runs in its own sandbox on the same project folder when other sessions still run in the old one.
 
 ## Control sessions
 
@@ -86,7 +101,15 @@ All limits are in budget dollars, per 5-hour window. They are starting values: t
 - **Base limit by kind:** `main` $4, a quarter of a Pro window; `worker` $1, a quarter of a main session; `control` none. A fixed limit or grants replace or add to it, as today.
 - **Subagents:** count against the session that started them, and each has its own base limit of $1, as a worker: workers are controlled subagents. Subagents of control sessions have the same limit, and a control session may run 2 at once.
 - **Subagent count:** `main` 4 at once, `worker` 2, `control` 2. The 90% subagent guard stays.
-- **Rate limit per account:** at most a set share in a short period, default 15% of the window in 15 minutes, across all non-control sessions. A session over it is refused with "rate limited", marked `waiting` and woken when the rate allows.
+- **No rate limit per account.** A first version refused all non-control sessions when together they used 15% of the account's window in 15 minutes. It is dropped: it is a share of the account's own window, so the same work trips it on Pro and not on Max, which breaks the rule that the account does not matter to a task. It also refused work the account could carry (a fresh session reading its context is a burst, not a runaway) and offered the user no command to fix it. Runaways are stopped by the per-session limits: extensions come one base limit at a time, up to the ceiling, and subagents have their own limits and a cap on how many run at once. An account's pace is handled by placement, not by refusals. A burst guard per task, in Pro percent so it is the same on every account, is added only if the registry shows a runaway that these miss.
+
+### Tasks
+
+A task is the work a session started; it keeps its identity when it moves to another account.
+
+- **Task ID:** the ID of the first session. A session started by a move has `KEEL_TASK` set to it, which reaches the broker as `X-Keel-Task` like `X-Keel-Account`; without it, the session starts a new task.
+- **Limit per task:** use, extensions, grants and a fixed limit belong to the task. The task's use in the window is the sum over its sessions. Grant, set and revoke accept a session or a task ID.
+- The registry and `keel budget sessions` show sessions grouped by task, with moves: "moved from julian to 7bit, 14:05".
 
 ### Measured use
 
@@ -101,7 +124,7 @@ The registry records every session and subagent run with its use per window and 
 
 A session or subagent at its limit is not stopped at once. The hook asks the budgeteer for an extension, which decides on the spot:
 
-- **Granted** when the account's pool has room after the forecast, the account is within its rate limit, and the session's limit in this window stays under a ceiling of 8 times its base limit: $32 for main sessions, which covers past the 95th percentile of host sessions, and $8 for workers and subagents, which stops the long runners. An extension is one base limit. The agent does not notice; the call is allowed.
+- **Granted** when the account's pool has room after the forecast and the session's limit in this window stays under a ceiling of 8 times its base limit: $32 for main sessions, which covers past the 95th percentile of host sessions, and $8 for workers and subagents, which stops the long runners. An extension is one base limit. The agent does not notice; the call is allowed.
 - **Refused** otherwise: the agent writes its handoff note and stops, and the session is `waiting` until it is woken.
 - Above the ceiling only the user extends, by grant or from the web interface.
 - Every extension is an event, so the web interface shows which sessions keep needing more.
@@ -138,7 +161,7 @@ Later phase. LAN-only page served by the budgeteer: accounts with their windows,
 
 1. **Measured usage:** each account's windows from its provider; estimates only split usage between sessions.
 2. **Registry, pool and waking:** SQLite registry, limits in budget dollars, control sessions, reserve, `waiting` state, waking through Happier.
-3. **Extensions and placement:** extensions in the hook, choice of account, spare capacity, weekly pace, rate limit per account.
+3. **Extensions and placement:** extensions in the hook, tasks, choice of account by weekly pace, moving by handoff, spare capacity.
 4. **Web interface.**
 5. **More providers:** Cursor, API keys, then switch suggestions.
 
@@ -157,6 +180,21 @@ Phase 2a brings extensions forward from phase 3: dollar limits as small as these
 9. **Commands:** `keel budget sessions` lists the registry: per session one line with account, kind, state, use and limit in Pro percent, last action. `keel budget status` shows extensions and the account's room.
 10. **Docs:** `docs/budget.md` rewritten for dollar limits shown in Pro percent, extensions, reserve, control sessions and the registry.
 
+## Phase 3a: build plan
+
+Placement by weekly pace and moving by handoff, for sandbox sessions.
+
+1. **Drop the rate limit per account:** remove `accountRateUSD`, the `rate_limit_pct` and `rate_minutes` settings and the `rate` wake reason (uncommitted in the `budgeteer` worktree). Unknown keys in the budget config stay accepted, so a config that still has them works.
+2. **Tasks:** `KEEL_TASK` passed by `keel start` and `keel-claude` with `--env`, sent by `host --hook` as `X-Keel-Task`. The per-session state and the registry's `sessions` table get a `task` column; limits, extensions and grants move to a `tasks` table (id, limit_usd, extensions, set_usd, grants). The hook sums the window's use over the task's sessions.
+3. **Weekly pace:** from each account's latest measured weekly reading: slack and eligibility as in Placement. `keel accounts` shows each account's pace ("12% behind", "4% ahead").
+4. **Placement:** the broker answers `keel-claude`'s question for an account by slack. Wakes pick the waiting session's own account when it is eligible, else the eligible account with the most slack, which turns the wake into a move.
+5. **Moving:** the budgeteer process runs the move for a session that qualifies: `happier session create --path <project> --env HAPPIER_CLAUDE_PATH=<keel-claude> --env KEEL_ACCOUNT=<account> --env KEEL_KIND=<kind> --env KEEL_TASK=<task> --model <model> --title "<title> (moved)" --prompt <Keel's text with the handoff note> --json`, then posts the move note with the new session's title, ID and web link in the old session (`happier session send`), sends a push notification (`happier notify`), and marks the old one `moved`. Events `moved` (old session) and `continued` (new session) in the registry.
+6. **Commands and docs:** `keel budget sessions` groups by task and shows moves; `keel budget status` takes a task ID. `docs/budget.md` loses the speed limit and gains placement, pace and moves.
+
 ## Open questions
 
 - Priority set per session by the user, in the web interface.
+- **Link to a Happier session:** none opens the Android app from a chat message (Happier 0.2.16, tested). The app's route is `/session/<id>`, but the chat's link handler opens only `http`, `https` and `mailto` links (in the browser), treats anything with a `/` as a workspace file, and ignores the rest: `happier:///session/<id>` and `happier://session/<id>` both opened as files ("File does not exist"). A session created through the `session.spawn_new` action from inside a chat does not show up in that chat either, and the app does not navigate to it. Session mentions in message metadata would render as references, but neither `happier session send` nor the `session.message.send` action can attach them. What works: the relay's public web address, `https://<relay>/session/<id>`, opens the session in the web app (not the Android app). So the move note names the new session's title and ID and carries that web link. Worth asking Happier for one of: `happier:` session links routed in messages (and as Android app links), or a metadata/mention option on `happier session send`.
+- **`--env` on `session create`:** that it reaches the started agent is untested; check with a dry run before building step 5.
+- **Happier's own account switching:** Happier can wait out a usage limit and resume, and switch accounts in its connected-services pools (`switch_account_now`). Make sure it stays off for Keel sandbox sessions, so the two do not act on the same session.
+- **Workers:** the orchestrator's agents have no Happier session. Their moves go through the orchestrator, which restarts the step on the chosen account with the handoff note, once it asks the broker for an account per step.

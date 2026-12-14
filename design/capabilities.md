@@ -1,0 +1,98 @@
+# Quality capabilities: design
+
+Status: designed 2026-12-14. Built: cognitive complexity for every language lizard reads (step 1 below, part). Not built: the rest.
+
+## Purpose
+
+A **capability** is one kind of quality measure that keel can switch on for a project: complexity, duplication, dead code, mutation testing, and later security and architecture rules. Each capability works in several languages, each through its own tool. Keel keeps one table, languages by capabilities, in its code; a project switches capabilities on or off; the documentation's table is generated from the same code, so it cannot drift from what keel does.
+
+Capabilities are quality checks (see `quality-checks.md`), with the same rules: deterministic, no agent, a check that cannot run never passes, the tool check before a run covers every capability that is on.
+
+## Languages
+
+Go, TypeScript, JavaScript and Python first. Others (C, Kotlin, Rust, …) where a tool covers them for free, as lizard does for complexity.
+
+## The table
+
+| Capability | Runs | Go | TypeScript / JavaScript | Python | Rule |
+|---|---|---|---|---|---|
+| `complexity` | after each edit, and at the gate | gocognit (in `host`) | lizard `-Ecognitive` | lizard `-Ecognitive` | Fixed standard; changed functions only (see `quality-checks.md`) |
+| `duplication` | after each edit, and at the gate | jscpd | jscpd | jscpd | No new copy of 50 tokens or more that involves changed lines; renamed variables count as copies |
+| `deadcode` | gate | `deadcode` (golang.org/x/tools) | knip (project's `node_modules`) | vulture | No code that became unused in this run, wherever it lives |
+| `mutation` | final gate | gremlins | Stryker (project's `node_modules`) | mutmut | No surviving mutant in lines the run changed |
+| `security` (later) | after each edit | gosec | eslint-plugin-security | bandit | Pattern rules; gitleaks for secrets in every language |
+| `architecture` (later) | gate | (compiler forbids cycles) | dependency-cruiser | import-linter | Generic rules only: no cycles, no orphans, no test code in production, no new dependency without approval |
+
+## How a capability is built
+
+The same shape as the complexity check, which becomes the first capability:
+
+- **One `host` command per capability** (`host complexity`, `host duplication`, `host deadcode`, `host mutation`), run inside the checks runner (`checks.Internal`), so it works the same in the sandbox and in `keel checks run` on the host.
+- **One adapter per language and tool.** An adapter only measures and reports, in one shape per capability (functions with metrics; clones with locations; unused symbols; surviving mutants). The rules live once, in the capability's core.
+- **Only what changed counts.** Every capability judges the change, never the whole project, so a worker never fails on code it did not touch. Complexity and duplication compare with `HEAD`; dead code compares the unused symbols after the group with those at the start of the run, so code that a change made unused counts even in a file the change did not touch.
+- **A missing tool is unchecked**, exit 125, as for every check. `host <capability> --doctor` lists the adapters and what is missing.
+
+The table in keel's code is the registry of these adapters: capability, language, tool, where it runs. `keel quality table` prints it as Markdown, and a test fails when `docs/quality.md` does not contain the same table.
+
+## Switching
+
+A capability that is on is an ordinary entry in `.keel/checks.json` (or the user's global checks file), with the capability's id as its id:
+
+    keel quality list            # each capability: on or off, its languages here, tools missing in the sandbox
+    keel quality on mutation     # adds the check, with the files of the languages the project has
+    keel quality off duplication # removes it
+
+`keel quality on` writes the same entry that `keel checks init` writes, so a project can still change the limits by editing the check. Running it again refreshes the entry to keel's current one.
+
+Checks that run on the whole change rather than on one file get a new field, `"when": "edit" | "gate" | "final"` (default `edit`), and `{files}` in their command for the files the group or the run changed. The hook runs only `edit` checks; the gate runs `edit` and `gate` checks; the final gate runs all three.
+
+## Duplication
+
+- **Tool: jscpd 5**, a single native program (MIT, 47 MB, no Node at run time). It finds a 17-line copy with renamed variables in another file (`--ignore-identifiers`) and scans keel's Go code in 44 ms, so it can run after each edit.
+- **Not lizard's `-Eduplicate`:** it missed an exact copy of a 34-line function in another file and a copy with renamed variables in the same file.
+- **Not dupl:** Go only.
+- After an edit, `host duplication` runs jscpd over the project and keeps the clones that touch the changed lines of the edited file. The hint: extract the shared code into one function and call it from both places.
+- The 47 MB is over the 10 MB line, so it needs the user's approval before it goes into the image.
+
+## Dead code
+
+The user's rule: unused code goes immediately. So dead code is never a warning: it fails the gate, and the repair agent removes it.
+
+- **Go:** `deadcode` from golang.org/x/tools reports functions no `main` can reach. Needs the whole program and its dependencies, which the run installs.
+- **TS/JS:** knip (unused files, exports, dependencies), from the project's `node_modules`.
+- **Python:** vulture, small, with a confidence threshold (80% at first, to keep false alarms out).
+- Dead code that was there before the run is listed in the run report and found by `keel quality scan`, for the planning room. It does not fail a worker.
+
+## Mutation testing
+
+Mutation testing changes the code on purpose (a `<` into `<=`, a branch removed) and checks that some test fails. A mutant no test notices shows a test that passes whatever the code does, a typical agent weakness.
+
+- Slow, so it runs only at the final gate, and only on the lines the run changed: gremlins (`--diff`), Stryker (`mutate` with line ranges), mutmut (the changed files).
+- A surviving mutant goes to the repair agent with the line and the change that survived; the fix is a test that fails for it.
+- Off by default; a project switches it on.
+
+## Sizes
+
+Over 10 MB needs the user's approval before it goes into the image. Tools that come with the project's own `node_modules` (knip, Stryker) are not in the image.
+
+| Tool | Size | Status |
+|---|---|---|
+| lizard (with `-Ecognitive`) | 12 MB | In the image, approved |
+| jscpd | 47 MB | Asked |
+| deadcode, gremlins, vulture, mutmut | not measured | Measure before building |
+
+## Build plan
+
+1. **Complexity as a capability**, plus the registry, `keel quality list|on|off|table` and `docs/quality.md`. Cognitive complexity for TS, JS and Python from lizard (done).
+2. **Duplication** with jscpd, once its size is approved.
+3. **`when` for checks**, and `{files}`; the gate and the final gate run them.
+4. **Dead code**, at the gate.
+5. **Mutation testing**, at the final gate.
+6. **Security**: gitleaks, then the pattern tools.
+7. **Generic architecture rules.**
+
+## Open questions
+
+- Duplication's minimum size: 50 tokens as a start; jscpd's default is 50 tokens and 5 lines.
+- Whether `deadcode` for Go should also count exported functions no test or `main` uses, or only report what is unreachable from `main`.
+- mutmut 3 has no option for line ranges; it may need to run on whole changed files.

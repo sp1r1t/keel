@@ -1,7 +1,7 @@
 ---
 title: Plans and runs
 summary: Plan a change with an agent, then execute the plan with worker agents on the host, and review a branch
-order: 17
+order: 18
 commands: [keel plan check, keel plan stages, keel run, keel run status, keel run clean, keel worker run]
 related: [layers, regulator, checks, sandboxes, accounts, budget, files, agent-homes]
 ---

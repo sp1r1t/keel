@@ -30,6 +30,7 @@ Usage:
   keel broker init|install|add|list|check ...   run host commands for sandboxes
   keel regulate explain <command>               show how the regulator decides a command
   keel checks list|add|remove|edit|run|init     quality checks run on every file an agent edits
+  keel quality list|on|off|table                switch quality capabilities on and off
   keel plan check|stages <plan>                 check an implementation plan for faults
   keel run <plan>|status <plan>                 execute a plan with worker agents; see where it stands
   keel branch [list|merge|drop]                 the keel/ branches plans run on; merge one into its base
@@ -198,6 +199,8 @@ func main() {
 		err = regulate(args[1:])
 	case "checks":
 		err = checksCmd(args[1:])
+	case "quality":
+		err = qualityCmd(args[1:])
 	case "plan":
 		err = planCmd(args[1:])
 	case "run":

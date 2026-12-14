@@ -1,0 +1,34 @@
+---
+title: Quality capabilities
+summary: Kinds of quality measure a project switches on, each with one tool per language
+order: 17
+commands: [keel quality list, keel quality on, keel quality off, keel quality table]
+related: [checks, orchestrator, layers]
+---
+
+A capability is one kind of quality measure: complexity, duplication, dead code, mutation testing. Each works in several languages, through one tool per language, behind one command. A project switches the capabilities it wants on; a capability that is on is a [quality check](checks.md) with the capability's id, so it runs after each edit and again at each gate like any other check, and a run does not start when its tool is missing in the sandbox.
+
+Every capability judges only what an agent changed, never the whole project: a worker never fails on code it did not touch.
+
+## The table
+
+A tool in parentheses is designed but not built yet.
+
+| Capability | Runs | Go | TypeScript / JavaScript | Python | Other languages |
+|---|---|---|---|---|---|
+| `complexity` | after each edit, and at the gate | gocognit (in host) | lizard | lizard | lizard: C, C++, Java, Kotlin, Rust, Swift and about 15 more |
+| `duplication` | after each edit, and at the gate | (jscpd) | (jscpd) | (jscpd) | jscpd: about 150 formats |
+| `deadcode` | at the gate | (deadcode) | (knip) | (vulture) | — |
+| `mutation` | at the final gate | (gremlins) | (Stryker) | (mutmut) | — |
+
+- **complexity**: see [code health](checks.md#code-health). Go is measured inside `host` with gocognit; every other language by lizard, which has the same cognitive measure.
+- **duplication**: no new copy of code that involves the changed lines, even with renamed variables.
+- **deadcode**: no code that the change left unused, wherever it lives. Go with `deadcode` from golang.org/x/tools, TypeScript and JavaScript with knip, Python with vulture.
+- **mutation**: mutation testing changes the code on purpose and checks that some test fails. A change no test notices means the tests would pass whatever the code does. Only on changed lines, at the final gate, because it is slow.
+
+## Commands
+
+- `keel quality list [--global] [--project <folder>]`: each capability, on or off.
+- `keel quality on <capability>`: adds its check for the languages the project has. Running it again replaces an edited check with keel's current one.
+- `keel quality off <capability>`: removes it.
+- `keel quality table`: the table above, as Markdown.

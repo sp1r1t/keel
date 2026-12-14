@@ -3,7 +3,7 @@ title: Quality checks
 summary: Commands that run on every file a sandboxed agent edits, and send what they find back to it
 order: 16
 commands: [keel checks list, keel checks add, keel checks remove, keel checks edit, keel checks run, keel checks init]
-related: [layers, regulator, sandboxes, files]
+related: [layers, regulator, sandboxes, files, quality]
 ---
 
 A quality check is a command that runs on a file right after a sandboxed agent edits it. If it fails, its output goes back to the agent, which fixes the file before going on. It is part of the factory, not a protection: the sandbox contains the agent, and a check only helps it write better code (see [layers](layers.md)).
@@ -72,7 +72,7 @@ The `complexity` check holds every function an agent changes to a fixed standard
 - **An exception:** a comment `keel:allow-complexity <reason>` right above a function exempts it, for code that scores high but reads well, such as a table of cases. The report of `keel run` lists every exception a run added.
 - `host complexity --all <file>...` lists every function above the standard, changed or not. The planning command uses it to add a refactoring step before a step that would otherwise have to make such a function worse. `host complexity --doctor` shows which tools are there.
 
-The sandbox image has lizard. `keel checks run <file>` measures on the host too: Go always, other languages when the host has lizard.
+The complexity check is the first of the [quality capabilities](quality.md), which `keel quality on` switches on. The sandbox image has lizard. `keel checks run <file>` measures on the host too: Go always, other languages when the host has lizard.
 
 ## Commands
 

@@ -645,8 +645,7 @@ func writeChecks(dir, p string) error {
 		found = append(found, "ESLint (node_modules/.bin/eslint)")
 	}
 	if globs := healthGlobs(dir); len(globs) > 0 {
-		set.Checks = append(set.Checks, checks.Check{ID: "complexity", Files: globs, Timeout: 60,
-			Run: append(append([]string{"host", "complexity"}, limitArgs(complexity.DefaultLimits)...), "{file}")})
+		set.Checks = append(set.Checks, complexityCheck(globs))
 		found = append(found, "code health (host complexity: "+strings.Join(globs, ", ")+")")
 	}
 	if err := set.Save(); err != nil {

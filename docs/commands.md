@@ -28,6 +28,7 @@ related: [overview, install, files]
 - `keel checks list [--global]`: the checks, with their files and commands.
 - `keel checks add <id> --files <globs> [--format] [--fix "<command>"] [--fail-on-output] [--timeout <s>] [--global] -- <command>`: add a check; `{file}` is the edited file.
 - `keel checks remove <id> [--global]`, `keel checks edit [--global]`, `keel checks run <file>`, `keel checks init [<folder>]`. See [checks](checks.md).
+- `keel quality list|on|off|table`: switch quality capabilities (complexity, and later duplication, dead code, mutation testing) on and off. See [quality](quality.md).
 
 ## Plans and runs
 

@@ -4,10 +4,12 @@ import (
 	"errors"
 	"fmt"
 	"path/filepath"
+	"strconv"
 	"strings"
 
 	"keel/checks"
 	"keel/complexity"
+	"keel/duplication"
 	"keel/quality"
 )
 
@@ -133,30 +135,44 @@ func qualitySwitch(args []string, on bool) error {
 // capabilityCheck is the check that switches a capability on, for the languages of the project in
 // dir, or for every language it covers when dir is empty (the user's own checks).
 func capabilityCheck(c quality.Capability, dir string) (checks.Check, error) {
+	globs := codeGlobs(dir)
+	if len(globs) == 0 {
+		return checks.Check{}, fmt.Errorf("found no source files or project file of a known language in %s", dir)
+	}
 	switch c.ID {
 	case "complexity":
-		var globs []string
-		if dir != "" {
-			globs = healthGlobs(dir)
-		} else {
-			for _, l := range quality.Languages {
-				for _, e := range l.Exts {
-					globs = append(globs, "**/*"+e)
-				}
-			}
-		}
-		if len(globs) == 0 {
-			return checks.Check{}, fmt.Errorf("found no source files or project file of a language complexity measures in %s", dir)
-		}
 		return complexityCheck(globs), nil
+	case "duplication":
+		return duplicationCheck(globs), nil
 	}
 	return checks.Check{}, fmt.Errorf("%s has no check yet", c.ID)
+}
+
+// codeGlobs are the file patterns of the project's languages, or of every language in the table
+// when dir is empty.
+func codeGlobs(dir string) []string {
+	if dir != "" {
+		return healthGlobs(dir)
+	}
+	var globs []string
+	for _, l := range quality.Languages {
+		for _, e := range l.Exts {
+			globs = append(globs, "**/*"+e)
+		}
+	}
+	return globs
 }
 
 // complexityCheck is the code health check for these files, with the default standard.
 func complexityCheck(globs []string) checks.Check {
 	return checks.Check{ID: "complexity", Files: globs, Timeout: 60,
 		Run: append(append([]string{"host", "complexity"}, limitArgs(complexity.DefaultLimits)...), "{file}")}
+}
+
+// duplicationCheck finds new copies of code in these files.
+func duplicationCheck(globs []string) checks.Check {
+	return checks.Check{ID: "duplication", Files: globs, Timeout: 60,
+		Run: []string{"host", "duplication", "--min-tokens", strconv.Itoa(duplication.DefaultMinTokens), "{file}"}}
 }
 
 func checkIndex(set *checks.File, id string) int {

@@ -72,7 +72,7 @@ The `complexity` check holds every function an agent changes to a fixed standard
 - **An exception:** a comment `keel:allow-complexity <reason>` right above a function exempts it, for code that scores high but reads well, such as a table of cases. The report of `keel run` lists every exception a run added.
 - `host complexity --all <file>...` lists every function above the standard, changed or not. The planning command uses it to add a refactoring step before a step that would otherwise have to make such a function worse. `host complexity --doctor` shows which tools are there.
 
-The complexity check is the first of the [quality capabilities](quality.md), which `keel quality on` switches on. The sandbox image has lizard. `keel checks run <file>` measures on the host too: Go always, other languages when the host has lizard.
+The complexity check is the first of the [quality capabilities](quality.md), which `keel quality on` switches on; `keel checks init` also adds the second, `duplication`, which finds new copies of code. The sandbox image has lizard. `keel checks run <file>` measures on the host too: Go always, other languages when the host has lizard.
 
 ## Commands
 

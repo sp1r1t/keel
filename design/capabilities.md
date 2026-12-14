@@ -1,6 +1,6 @@
 # Quality capabilities: design
 
-Status: designed 2026-12-14. Built: cognitive complexity for every language lizard reads (step 1 below, part). Not built: the rest.
+Status: designed 2026-12-14. Built: step 1 (the table, `keel quality`, cognitive complexity from lizard) and step 2 (duplication). Not built: steps 3 to 7. Nothing has run in a real `keel run` yet.
 
 ## Purpose
 
@@ -51,8 +51,10 @@ Checks that run on the whole change rather than on one file get a new field, `"w
 - **Tool: jscpd 5**, a single native program (MIT, 47 MB, no Node at run time). It finds a 17-line copy with renamed variables in another file (`--ignore-identifiers`) and scans keel's Go code in 44 ms, so it can run after each edit.
 - **Not lizard's `-Eduplicate`:** it missed an exact copy of a 34-line function in another file and a copy with renamed variables in the same file.
 - **Not dupl:** Go only.
-- After an edit, `host duplication` runs jscpd over the project and keeps the clones that touch the changed lines of the edited file. The hint: extract the shared code into one function and call it from both places.
-- The 47 MB is over the 10 MB line, so it needs the user's approval before it goes into the image.
+- After an edit, `host duplication` runs jscpd over the project and keeps the new clones that involve the edited file. The hint: extract the shared code into one function and call it from both places.
+- **New is decided by jscpd itself:** `--baseline-from-ref HEAD` scans HEAD's tree with the same settings and marks each clone new or not, without writing a baseline file into the project. Without a commit, every clone is new.
+- The first trial on keel found one new copy: the git test helper, copied from the complexity tests into the duplication tests. It is now one package, `gittest`.
+- The 47 MB was approved on 2026-12-14.
 
 ## Dead code
 
@@ -78,7 +80,7 @@ Over 10 MB needs the user's approval before it goes into the image. Tools that c
 | Tool | Size | Status |
 |---|---|---|
 | lizard (with `-Ecognitive`) | 12 MB | In the image, approved |
-| jscpd | 47 MB | Asked |
+| jscpd | 47 MB | In the image, approved |
 | deadcode, gremlins, vulture, mutmut | not measured | Measure before building |
 
 ## Build plan

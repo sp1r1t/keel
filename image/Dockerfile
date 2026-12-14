@@ -53,6 +53,22 @@ RUN pip3 install --no-deps --no-cache-dir --break-system-packages --target /usr/
 	&& printf '#!/bin/sh\nexec python3 -I -c "import sys; sys.path.insert(0, \\"/usr/local/lib/lizard\\"); sys.argv[0] = \\"lizard\\"; import lizard; sys.exit(lizard.main())" "$@"\n' > /usr/local/bin/lizard \
 	&& chmod 0755 /usr/local/bin/lizard
 
+# The duplication capability (host duplication, see design/capabilities.md): jscpd 5, MIT, one native
+# program of 47 MB (approved 2026-12-14), from its npm platform package, pinned by checksum. It
+# needs no Node at run time.
+ARG JSCPD_VERSION=5.4.3
+ARG JSCPD_SHA256_amd64=d1848a5cea3695272911239398bf7a2986d171272c67e806db9d3e60e55c9565
+ARG JSCPD_SHA256_arm64=2b8b64332e37cda62818d652fed602652c26f9ec5c2e833ddfa19752200f9262
+RUN set -eux; \
+	eval "sha=\$JSCPD_SHA256_${TARGETARCH}"; \
+	case "$TARGETARCH" in amd64) arch=x64 ;; arm64) arch=arm64 ;; *) echo "unsupported arch $TARGETARCH"; exit 1 ;; esac; \
+	curl -fsSL -o /tmp/jscpd.tgz "https://registry.npmjs.org/jscpd-linux-${arch}-gnu/-/jscpd-linux-${arch}-gnu-${JSCPD_VERSION}.tgz"; \
+	echo "$sha  /tmp/jscpd.tgz" | sha256sum -c -; \
+	tar -xzf /tmp/jscpd.tgz -C /usr/local/bin --strip-components=2 package/bin/jscpd; \
+	chmod 0755 /usr/local/bin/jscpd; \
+	rm -f /tmp/jscpd.tgz; \
+	jscpd --version
+
 ARG AGENT_UID=1000
 ARG AGENT_GID=1000
 RUN groupadd --non-unique --gid "$AGENT_GID" agent \

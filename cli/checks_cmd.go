@@ -14,6 +14,7 @@ import (
 
 	"keel/checks"
 	"keel/complexity"
+	"keel/duplication"
 )
 
 const checksHelpText = `keel checks: quality checks that run on every file an agent edits
@@ -442,7 +443,8 @@ func editInEditor(name string, orig []byte, validate func([]byte) error) (edited
 }
 
 func checksRun(args []string) error {
-	complexity.Register(globalChecksPath()) // host complexity runs inside keel here
+	complexity.Register(globalChecksPath()) // host complexity and host duplication run inside keel here
+	duplication.Register()
 	f, err := parseCheckFlags(args)
 	if err != nil {
 		return err
@@ -645,8 +647,8 @@ func writeChecks(dir, p string) error {
 		found = append(found, "ESLint (node_modules/.bin/eslint)")
 	}
 	if globs := healthGlobs(dir); len(globs) > 0 {
-		set.Checks = append(set.Checks, complexityCheck(globs))
-		found = append(found, "code health (host complexity: "+strings.Join(globs, ", ")+")")
+		set.Checks = append(set.Checks, complexityCheck(globs), duplicationCheck(globs))
+		found = append(found, "code health (host complexity and host duplication: "+strings.Join(globs, ", ")+")")
 	}
 	if err := set.Save(); err != nil {
 		return err

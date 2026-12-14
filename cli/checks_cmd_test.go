@@ -107,6 +107,14 @@ func TestChecksInit(t *testing.T) {
 	if c := f.Checks[0]; c.ID != "gofmt" || !c.Format || len(c.Fix) == 0 {
 		t.Errorf("gofmt: %+v", c)
 	}
+	// Code health: complexity and duplication, for the languages found.
+	ids := map[string]bool{}
+	for _, c := range f.Checks {
+		ids[c.ID] = true
+	}
+	if !ids["complexity"] || !ids["duplication"] {
+		t.Errorf("no code health checks: %+v", f.Checks)
+	}
 	// JavaScript has no formatter here, and init says that a run will refuse.
 	if !strings.Contains(initOut, "No formatter for .js files") {
 		t.Errorf("init output: %s", initOut)

@@ -12,17 +12,17 @@ Every capability judges only what an agent changed, never the whole project: a w
 
 ## The table
 
-A tool in parentheses is designed but not built yet.
+A tool in parentheses is designed but not built yet. `keel checks init` switches on complexity and duplication.
 
 | Capability | Runs | Go | TypeScript / JavaScript | Python | Other languages |
 |---|---|---|---|---|---|
 | `complexity` | after each edit, and at the gate | gocognit (in host) | lizard | lizard | lizard: C, C++, Java, Kotlin, Rust, Swift and about 15 more |
-| `duplication` | after each edit, and at the gate | (jscpd) | (jscpd) | (jscpd) | jscpd: about 150 formats |
+| `duplication` | after each edit, and at the gate | jscpd | jscpd | jscpd | jscpd: about 150 formats |
 | `deadcode` | at the gate | (deadcode) | (knip) | (vulture) | — |
 | `mutation` | at the final gate | (gremlins) | (Stryker) | (mutmut) | — |
 
 - **complexity**: see [code health](checks.md#code-health). Go is measured inside `host` with gocognit; every other language by lizard, which has the same cognitive measure.
-- **duplication**: no new copy of code that involves the changed lines, even with renamed variables.
+- **duplication**: no new copy of code, even with renamed variables. `host duplication` scans the whole project with jscpd (what `.gitignore` leaves out is skipped), so a copy of a function in another file counts, and reports the copies that involve the edited file and were not there at the last commit. A copy that was already there is not the agent's, even when it edits that code. The smallest copy that counts is 50 tokens, about five lines (`--min-tokens`). A scan of keel's own code, 200 files, takes about 0.2 seconds.
 - **deadcode**: no code that the change left unused, wherever it lives. Go with `deadcode` from golang.org/x/tools, TypeScript and JavaScript with knip, Python with vulture.
 - **mutation**: mutation testing changes the code on purpose and checks that some test fails. A change no test notices means the tests would pass whatever the code does. Only on changed lines, at the final gate, because it is slow.
 

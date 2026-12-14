@@ -45,6 +45,11 @@ func TestQualityOnOff(t *testing.T) {
 	if err := qualityCmd([]string{"on", "mutation", "--project", dir}); err == nil || !strings.Contains(err.Error(), "not built yet") {
 		t.Fatal(err)
 	}
+	capture(t, func() error { return qualityCmd([]string{"on", "duplication", "--project", dir}) })
+	if f = load(); len(f.Checks) != 2 || f.Checks[1].ID != "duplication" || f.Checks[1].Run[1] != "duplication" {
+		t.Fatalf("%+v", f.Checks)
+	}
+	capture(t, func() error { return qualityCmd([]string{"off", "duplication", "--project", dir}) })
 	capture(t, func() error { return qualityCmd([]string{"off", "complexity", "--project", dir}) })
 	if f = load(); len(f.Checks) != 0 {
 		t.Fatalf("%+v", f.Checks)

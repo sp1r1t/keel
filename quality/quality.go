@@ -56,7 +56,7 @@ var Capabilities = []Capability{
 		Tools: map[string]Tool{"Go": {"gocognit (in host)", true}, "TypeScript / JavaScript": {"lizard", true}, "Python": {"lizard", true}}},
 	{ID: "duplication", Summary: "no new copy of code that involves changed lines, renamed variables included",
 		When: "after each edit, and at the gate", Others: "jscpd: about 150 formats",
-		Tools: map[string]Tool{"Go": {"jscpd", false}, "TypeScript / JavaScript": {"jscpd", false}, "Python": {"jscpd", false}}},
+		Tools: map[string]Tool{"Go": {"jscpd", true}, "TypeScript / JavaScript": {"jscpd", true}, "Python": {"jscpd", true}}},
 	{ID: "deadcode", Summary: "no code that the change left unused, wherever it lives",
 		When:  "at the gate",
 		Tools: map[string]Tool{"Go": {"deadcode", false}, "TypeScript / JavaScript": {"knip", false}, "Python": {"vulture", false}}},

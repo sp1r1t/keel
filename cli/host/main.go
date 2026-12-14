@@ -17,6 +17,7 @@ import (
 	"keel/boundary"
 	"keel/checks"
 	"keel/complexity"
+	"keel/duplication"
 )
 
 const help = `host: run a command on the host through the Keel broker
@@ -28,6 +29,7 @@ Usage:
                        run the project's quality checks on files here: exit 0 passed, 1 failed,
                        125 a check could not run. --preflight: only say what is missing for them
   host complexity ...  the code health check (host complexity --help)
+  host duplication ... new copies of code (host duplication --help)
 
 The broker runs the command in the current folder, on the host, if this
 sandbox's profile allows it. Full output goes to a log file in the project
@@ -159,6 +161,7 @@ func main() {
 		return
 	}
 	complexity.Register(sharedChecks())
+	duplication.Register()
 	switch args[0] {
 	case "--hook":
 		hook()
@@ -168,6 +171,9 @@ func main() {
 	case "complexity":
 		cwd, _ := os.Getwd()
 		os.Exit(complexity.Main(cwd, args[1:], os.Stdout, sharedChecks()))
+	case "duplication":
+		cwd, _ := os.Getwd()
+		os.Exit(duplication.Main(cwd, args[1:], os.Stdout))
 	}
 	if args[0] == "--tail" {
 		if len(args) < 3 {

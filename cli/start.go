@@ -1094,11 +1094,14 @@ func offerSetup(project string) error {
 	if _, err := os.Stat(filepath.Join(project, ".keel", "checks.json")); err == nil {
 		return nil
 	}
-	ok, err := confirm("This project has no setup for plans and runs yet (quality checks, gates). Set it up now", true)
+	say("This project has no setup for plans and runs yet (quality checks, gates).")
+	ok, err := confirm("Set it up now", true)
 	if err != nil || !ok {
 		return err
 	}
-	return checksInit([]string{project})
+	err = checksInit([]string{project})
+	fmt.Println()
+	return err
 }
 
 // takeFlag removes a flag without a value from the arguments before any "--".

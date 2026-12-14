@@ -88,12 +88,12 @@ func initGates(dir string) (string, error) {
 	}
 	needSerial, needFinal := !hasGoal(old, serialGate), !hasGoal(old, finalGate)
 	if !needSerial && !needFinal {
-		return fmt.Sprintf("gates: %s already has %s and %s", tilde(path), serialGate, finalGate), nil
+		return fmt.Sprintf("gates: %s already has %s and %s", filepath.Base(path), serialGate, finalGate), nil
 	}
 	serial, final, toolchain := gateRecipes(dir)
 	if serial == nil && needSerial {
-		return fmt.Sprintf("gates: no toolchain Keel knows, so no gate goals were written. Add %s (fast: lint and tests) and %s (everything) to %s yourself",
-			serialGate, finalGate, tilde(path)), nil
+		return fmt.Sprintf("gates: none written, since Keel knows no toolchain here. Add the goals %s (fast: lint and tests) and %s (everything) to %s yourself",
+			serialGate, finalGate, filepath.Base(path)), nil
 	}
 	var b strings.Builder
 	b.WriteString(old)
@@ -128,5 +128,5 @@ func initGates(dir string) (string, error) {
 	if !exists {
 		verb = "wrote"
 	}
-	return fmt.Sprintf("gates: %s %s to %s (%s)", verb, strings.Join(added, " and "), tilde(path), toolchain), nil
+	return fmt.Sprintf("gates: %s %s to %s (%s)", verb, strings.Join(added, " and "), filepath.Base(path), toolchain), nil
 }

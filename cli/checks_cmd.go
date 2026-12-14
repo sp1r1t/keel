@@ -555,7 +555,7 @@ func checksInit(args []string) error {
 	}
 	p := filepath.Join(dir, checks.ProjectFile)
 	if _, err := os.Stat(p); err == nil {
-		fmt.Printf("kept %s (edit it, or delete it and run keel checks init to start over)\n", tilde(p))
+		say(fmt.Sprintf("checks: kept %s (edit it, or delete it and run keel checks init to start over)", rel(dir, p)))
 		return initRest(dir)
 	}
 	if err := writeChecks(dir, p); err != nil {
@@ -573,7 +573,7 @@ func initRest(dir string) error {
 			if err := os.WriteFile(sp, []byte("# keel run runs these in its worktree before the workers start; see keel docs orchestrator\n"+setup+"\n"), 0o644); err != nil {
 				return err
 			}
-			fmt.Printf("wrote %s: %s (%s)\n", tilde(sp), setup, note)
+			say(fmt.Sprintf("setup: wrote %s: %s (%s)", rel(dir, sp), setup, note))
 		}
 	}
 	added, err := initIgnore(dir)
@@ -581,20 +581,45 @@ func initRest(dir string) error {
 		return err
 	}
 	if len(added) > 0 {
-		fmt.Printf("added to .gitignore: %s\n", strings.Join(added, ", "))
+		say("added to .gitignore: " + strings.Join(added, ", "))
 	}
 	msg, err := initGates(dir)
 	if err != nil {
 		return err
 	}
-	fmt.Println(msg)
-	fmt.Println("regulator: the standard rules allow the usual edit, build and test commands; a run's report lists any other command an agent needed")
-	add := ".keel Makefile"
-	if _, err := os.Stat(filepath.Join(dir, ".gitignore")); err == nil {
-		add = ".gitignore " + add
-	}
-	fmt.Printf("\nCommit the setup, then plan with keel start:\n\n    git add %s && git commit -m \"Keel setup\"\n", add)
+	say(msg)
+	say("regulator: the standard rules allow the usual edit, build and test commands; a run's report lists any other command an agent needed")
+	fmt.Println("\nCommit the setup before the first plan:")
+	fmt.Println()
+	fmt.Println(commitAdvice(dir))
 	return nil
+}
+
+// commitAdvice is the command that commits what the setup wrote, one git call per line so that it
+// fits a phone; it names only the files that exist and changes into the project when needed.
+func commitAdvice(dir string) string {
+	var add []string
+	for _, f := range []string{".gitignore", ".keel"} {
+		if _, err := os.Stat(filepath.Join(dir, f)); err == nil {
+			add = append(add, f)
+		}
+	}
+	if mk, ok := makefilePath(dir); ok {
+		add = append(add, filepath.Base(mk))
+	}
+	git := "git"
+	if wd, err := os.Getwd(); err != nil || wd != dir {
+		git = "git -C " + tilde(dir)
+	}
+	return "    " + git + " add " + strings.Join(add, " ") + "\n    " + git + " commit -m \"Keel setup\""
+}
+
+// rel is p relative to the project folder, or p with ~ for home when it lies outside.
+func rel(dir, p string) string {
+	if r, err := filepath.Rel(dir, p); err == nil && !strings.HasPrefix(r, "..") {
+		return r
+	}
+	return tilde(p)
 }
 
 // writeChecks writes the project's quality checks from the tools it finds.
@@ -628,12 +653,17 @@ func writeChecks(dir, p string) error {
 		return err
 	}
 	if len(found) == 0 {
-		fmt.Printf("wrote %s with no checks: no ESLint, Prettier or Go module found.\nAdd one, for example:\n\n    keel checks add nofoo --files \"**/*.js\" --fail-on-output -- rg -n TODO {file}\n", tilde(p))
+		say(fmt.Sprintf("checks: %s has none, since no ESLint, Prettier or Go module was found. Add one, for example:", rel(dir, p)))
+		fmt.Println("\n    keel checks add todo --files \"**/*.js\" \\\n      --fail-on-output -- rg -n TODO {file}")
+		fmt.Println()
 		return nil
 	}
-	fmt.Printf("wrote %s with checks for: %s\n", tilde(p), strings.Join(found, ", "))
+	say(fmt.Sprintf("checks: wrote %s with %s", rel(dir, p), strings.Join(found, ", ")))
 	if missing := missingFormatters(dir, set); len(missing) > 0 {
-		fmt.Printf("\nNo formatter for %s files: keel run refuses to start a plan that writes them, since all code\nis always formatted the same way. Install one (for JavaScript: npm i -D prettier) and run keel checks init\nagain, or add it: keel checks add <id> --format --files \"**/*.js\" --fix \"<formatter> --write {file}\" -- <formatter> --check {file}\n", strings.Join(missing, ", "))
+		fmt.Println()
+		say(fmt.Sprintf("No formatter for %s files: keel run refuses to start a plan that writes them, since all code is always formatted the same way. Install one (for JavaScript: npm i -D prettier) and run keel checks init again, or add it:", strings.Join(missing, ", ")))
+		fmt.Println("\n    keel checks add <id> --format \\\n      --files \"**/*.js\" \\\n      --fix \"<formatter> --write {file}\" \\\n      -- <formatter> --check {file}")
+		fmt.Println()
 	}
 	return nil
 }

@@ -54,3 +54,16 @@ func TestTableHelpers(t *testing.T) {
 		t.Error("fitLeft")
 	}
 }
+
+func TestWrapHanging(t *testing.T) {
+	got := wrapHanging("gates: none written, since Keel knows no toolchain here", "  ", 24)
+	want := []string{"gates: none written,", "  since Keel knows no", "  toolchain here"}
+	if strings.Join(got, "|") != strings.Join(want, "|") {
+		t.Errorf("got %q", got)
+	}
+	for _, l := range got {
+		if len(l) > 24 {
+			t.Errorf("too long: %q", l)
+		}
+	}
+}

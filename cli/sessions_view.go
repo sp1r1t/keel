@@ -133,3 +133,22 @@ func shortAge(d time.Duration) string {
 	}
 	return fmt.Sprintf("%dd", int(d.Hours()/24))
 }
+
+// say prints text wrapped to the terminal; lines after the first are indented by two spaces, so
+// a message that starts with a label ("gates: …") stays readable on a narrow phone terminal.
+func say(text string) {
+	for _, l := range wrapHanging(text, "  ", outputWidth()) {
+		fmt.Println(l)
+	}
+}
+
+// wrapHanging breaks text into lines of at most width characters; every line but the first
+// starts with indent.
+func wrapHanging(text, indent string, width int) []string {
+	lines := wrapIndented(text, "", width)
+	if len(lines) <= 1 {
+		return lines
+	}
+	rest := wrapIndented(strings.Join(lines[1:], " "), indent, width)
+	return append(lines[:1], rest...)
+}

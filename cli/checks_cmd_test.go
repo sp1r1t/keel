@@ -161,3 +161,17 @@ func TestManagedSettingsRegisterPostToolUse(t *testing.T) {
 		t.Errorf("sandboxed sessions start without Claude's permission prompts: %s", s)
 	}
 }
+
+func TestCommitAdvice(t *testing.T) {
+	dir := t.TempDir()
+	os.MkdirAll(filepath.Join(dir, ".keel"), 0o755)
+	// No makefile was written: the advice must not name one.
+	if got := commitAdvice(dir); strings.Contains(got, "Makefile") || !strings.Contains(got, "add .keel\n") {
+		t.Errorf("without makefile: %q", got)
+	}
+	os.WriteFile(filepath.Join(dir, "Makefile"), nil, 0o644)
+	os.WriteFile(filepath.Join(dir, ".gitignore"), nil, 0o644)
+	if got := commitAdvice(dir); !strings.Contains(got, "add .gitignore .keel Makefile\n") {
+		t.Errorf("with makefile: %q", got)
+	}
+}

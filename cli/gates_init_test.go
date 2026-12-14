@@ -27,7 +27,7 @@ func TestInitGates(t *testing.T) {
 	// Unknown toolchain: nothing written, the message says what to add.
 	empty := t.TempDir()
 	msg, _ = initGates(empty)
-	if _, err := os.Stat(filepath.Join(empty, "Makefile")); err == nil || !strings.Contains(msg, "no toolchain Keel knows") {
+	if _, err := os.Stat(filepath.Join(empty, "Makefile")); err == nil || !strings.Contains(msg, "Keel knows no toolchain") {
 		t.Errorf("unknown toolchain: %s", msg)
 	}
 	// Go: both goals in a new makefile.

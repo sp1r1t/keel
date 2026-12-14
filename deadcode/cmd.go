@@ -26,7 +26,9 @@ const Usage = `host deadcode: find code that the changes since HEAD left unused
 The whole project is analysed, so code that a change left without its last user counts wherever it
 is. Code that was already dead at the last commit does not. The files only decide which languages
 to analyse: Go (the module in this folder, built into host; dead is what no main and no test can
-reach) and Python (vulture; dead is what no code names, decorated code left out).
+reach), TypeScript and JavaScript (knip: unused files, exports, types and dependencies) and Python
+(vulture; dead is what no code names, decorated code left out) and Kotlin (detekt: unused private
+code, parameters, variables and imports).
 `
 
 // IsCommand reports whether a check's command is this one: host deadcode ...
@@ -36,8 +38,7 @@ func IsCommand(argv []string) bool {
 
 const hint = `How to fix: remove it. Code that nothing uses goes, however it came about: a function the
 change no longer calls, an import left over, or code written for later. If something should use it,
-the change is missing that call; if only a test should, the test is the user. A Python argument that
-a caller's signature requires gets a leading underscore (_context).
+the change is missing that call; if only a test should, the test is the user.
 `
 
 // Main runs the command in dir and returns its exit code.
@@ -68,10 +69,10 @@ func Main(dir string, args []string, w io.Writer) int {
 		code := 0
 		for _, l := range Langs {
 			if err := l.Available(); err != nil {
-				fmt.Fprintf(w, "  %-8s missing: %v\n", l.Name, err)
+				fmt.Fprintf(w, "  %-24s missing: %v\n", l.Name, err)
 				code = ExitUnavailable
 			} else {
-				fmt.Fprintf(w, "  %-8s ok (%s)\n", l.Name, l.Tool)
+				fmt.Fprintf(w, "  %-24s ok (%s)\n", l.Name, l.Tool)
 			}
 		}
 		return code
@@ -79,7 +80,7 @@ func Main(dir string, args []string, w io.Writer) int {
 	if all {
 		langs = present(dir)
 	}
-	var found, broken, unchecked []string
+	var found, broken, unchecked, hints []string
 	for _, l := range langs {
 		var dead []Func
 		var err error
@@ -97,12 +98,18 @@ func Main(dir string, args []string, w io.Writer) int {
 		for _, f := range dead {
 			found = append(found, f.String())
 		}
+		if len(dead) > 0 && l.Hint != "" {
+			hints = append(hints, l.Hint)
+		}
 	}
 	for _, s := range append(found, broken...) {
 		fmt.Fprintln(w, s)
 	}
 	if len(found) > 0 && !all {
 		fmt.Fprint(w, hint)
+		for _, h := range hints {
+			fmt.Fprintln(w, h)
+		}
 	}
 	switch {
 	case len(found) > 0 || len(broken) > 0:
@@ -126,8 +133,12 @@ func present(dir string) []Lang {
 			if _, err := os.Stat(filepath.Join(dir, "go.mod")); err == nil {
 				out = append(out, l)
 			}
-		case "Python":
-			if fs, _ := pythonFiles(dir); len(fs) > 0 {
+		case "TypeScript / JavaScript":
+			if exists(filepath.Join(dir, "package.json")) {
+				out = append(out, l)
+			}
+		case "Python", "Kotlin":
+			if fs, _ := projectFiles(dir, l.Exts); len(fs) > 0 {
 				out = append(out, l)
 			}
 		default:

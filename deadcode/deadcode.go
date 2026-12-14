@@ -25,22 +25,24 @@ import (
 	"keel/headcopy"
 )
 
-// Func is code nothing uses: a function, or in Python also a class, method, import or variable.
+// Func is code nothing uses: a function, or in other languages also a class, import, export, file
+// or dependency.
 type Func struct {
 	Pkg  string // Go: the import path; other languages: the file
-	Name string // Go: F, T.M or (*T).M; Python: what vulture says, such as "unused import 'os'"
+	Name string // Go: F, T.M or (*T).M; other languages: the finding, such as "unused import 'os'"
 	File string // relative to the analysed folder
 	Line int
+	Go   bool // Name is a Go function, so the finding is that it is never called
 }
 
 // key identifies the code across versions: lines move, packages and names stay.
 func (f Func) key() string { return f.Pkg + " " + f.Name }
 
 func (f Func) String() string {
-	if strings.HasPrefix(f.Name, "unused ") || strings.HasPrefix(f.Name, "unreachable ") {
-		return fmt.Sprintf("%s:%d: %s", f.File, f.Line, f.Name)
+	if f.Go {
+		return fmt.Sprintf("%s:%d: %s is never called", f.File, f.Line, f.Name)
 	}
-	return fmt.Sprintf("%s:%d: %s is never called", f.File, f.Line, f.Name)
+	return fmt.Sprintf("%s:%d: %s", f.File, f.Line, f.Name)
 }
 
 // ErrUnavailable wraps every error that means the check could not run here.
@@ -131,7 +133,7 @@ func analyzeGo(dir string) ([]Func, error) {
 		if err != nil {
 			rel = pos.Filename
 		}
-		dead = append(dead, Func{Pkg: path, Name: fn.RelString(fn.Pkg.Pkg), File: filepath.ToSlash(rel), Line: pos.Line})
+		dead = append(dead, Func{Pkg: path, Name: fn.RelString(fn.Pkg.Pkg), File: filepath.ToSlash(rel), Line: pos.Line, Go: true})
 	}
 	sort.Slice(dead, func(i, j int) bool {
 		if dead[i].File != dead[j].File {
@@ -156,6 +158,12 @@ func New(dir string, l Lang) ([]Func, error) {
 	defer os.RemoveAll(tmp)
 	if err := headcopy.Export(dir, tmp); err != nil {
 		return nil, fmt.Errorf("%w: %v", ErrUnavailable, err)
+	}
+	// git does not hold installed packages; the copy uses the project's, so imports resolve the same.
+	if nm := filepath.Join(dir, "node_modules"); exists(nm) {
+		if err := os.Symlink(nm, filepath.Join(tmp, "node_modules")); err != nil {
+			return nil, fmt.Errorf("%w: %v", ErrUnavailable, err)
+		}
 	}
 	before, err := l.Analyze(tmp)
 	if err != nil {
@@ -184,4 +192,9 @@ func dedupe(s []string) []string {
 		}
 	}
 	return out
+}
+
+func exists(p string) bool {
+	_, err := os.Stat(p)
+	return err == nil
 }

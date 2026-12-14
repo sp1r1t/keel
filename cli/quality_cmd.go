@@ -183,6 +183,15 @@ func duplicationCheck(globs []string) checks.Check {
 		Run: []string{"host", "duplication", "--min-tokens", strconv.Itoa(duplication.DefaultMinTokens), "{file}"}}
 }
 
+// ktformatCheck is the Kotlin formatter: ktformat in the sandbox image runs detekt with only its
+// formatting rules (ktlint's), and with --fix corrects what it can. It reads the project's
+// .editorconfig, so ktlint_code_style = android_studio there gives Android Studio's style.
+func ktformatCheck() checks.Check {
+	return checks.Check{ID: "ktformat", Format: true, Files: []string{"**/*.kt", "**/*.kts"},
+		Exclude: []string{"build/**", "**/build/**"}, Timeout: 60,
+		Run: []string{"ktformat", "{file}"}, Fix: []string{"ktformat", "--fix", "{file}"}}
+}
+
 // deadcodeCheck finds code that a group's changes left unused, once, at the gate.
 func deadcodeCheck(globs []string) checks.Check {
 	return checks.Check{ID: "deadcode", Files: globs, When: "gate", Timeout: 180,

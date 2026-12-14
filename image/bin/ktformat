@@ -1,0 +1,10 @@
+#!/bin/sh
+# ktformat [--fix] <file>...: Kotlin formatting, the formatter check of keel checks init. It runs
+# detekt with only its formatting rules, which are ktlint's, and with --fix corrects what it can.
+# It follows the project's .editorconfig (ktlint_code_style = android_studio for Android Studio's
+# style). Exits 0 when the files are formatted.
+fix=
+if [ "$1" = --fix ]; then fix=--auto-correct; shift; fi
+if [ $# -eq 0 ]; then echo "usage: ktformat [--fix] <file>..." >&2; exit 2; fi
+IFS=,
+exec detekt --disable-default-rulesets --plugins /usr/local/lib/detekt/detekt-formatting.jar $fix --input "$*"

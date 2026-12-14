@@ -156,7 +156,7 @@ func TestPython(t *testing.T) {
 	}, map[string]string{
 		"app/main.py": "import os\n\n\ndef main():\n    return 1\n\n\nif __name__ == '__main__':\n    main()\n",
 	})
-	dead, err := New(dir, Langs[1])
+	dead, err := New(dir, langNamed(t, "Python"))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -186,5 +186,87 @@ func TestMissingAnalyserIsUnchecked(t *testing.T) {
 	var b strings.Builder
 	if code := Main(dir, []string{"a.py"}, &b); code != ExitUnavailable || !strings.Contains(b.String(), "vulture is not installed") {
 		t.Fatalf("exit %d: %s", code, b.String())
+	}
+}
+
+func langNamed(t *testing.T, name string) Lang {
+	t.Helper()
+	for _, l := range Langs {
+		if l.Name == name {
+			return l
+		}
+	}
+	t.Fatalf("no language %s", name)
+	return Lang{}
+}
+
+// In JS, an export the change stopped importing and a file nothing imports any more are new dead
+// code; a file that was unused before is not, and a test is a user.
+func TestJavaScript(t *testing.T) {
+	if _, err := exec.LookPath("knip"); err != nil {
+		t.Skip("knip is not installed")
+	}
+	dir := gittest.Repo(t, map[string]string{
+		"package.json":  `{"name":"t","type":"module","main":"index.js","scripts":{"test":"node --test"}}`,
+		"index.js":      "import { add, twice } from './math.js';\nimport { hello } from './greet.js';\nconsole.log(add(1, 2), twice(2), hello());\n",
+		"math.js":       "export function add(a, b) { return a + b; }\nexport function twice(a) { return 2 * a; }\nexport function tested(a) { return a; }\n",
+		"math.test.js":  "import test from 'node:test';\nimport { tested } from './math.js';\ntest('t', () => tested(1));\n",
+		"greet.js":      "export function hello() { return 'hi'; }\n",
+		"old-unused.js": "export const x = 1;\n",
+	}, map[string]string{
+		"index.js": "import { add } from './math.js';\nconsole.log(add(1, 2));\n",
+	})
+	dead, err := New(dir, langNamed(t, "TypeScript / JavaScript"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	var got []string
+	for _, f := range dead {
+		got = append(got, f.String())
+	}
+	want := "greet.js:1: unused file\nmath.js:2: unused export 'twice'"
+	if strings.Join(got, "\n") != want {
+		t.Fatalf("new dead code:\n%s\nwant:\n%s", strings.Join(got, "\n"), want)
+	}
+}
+
+func TestParseDetekt(t *testing.T) {
+	xml := `<?xml version="1.0" encoding="UTF-8"?>
+<checkstyle version="4.3">
+<file name="/p/app/A.kt">
+	<error line="6" column="5" severity="warning" message="Private property ` + "`x`" + ` is unused." source="detekt.UnusedPrivateProperty" />
+	<error line="9" column="1" severity="warning" message="The function f is too long." source="detekt.LongMethod" />
+</file>
+</checkstyle>`
+	dead, err := parseDetekt("/p", []byte(xml))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(dead) != 1 || dead[0].String() != "app/A.kt:6: Private property `x` is unused" {
+		t.Fatalf("got %v; want only the unused property, relative to the project", dead)
+	}
+}
+
+// In Kotlin, private code and imports the change left unused are new; what was unused before is not.
+func TestKotlin(t *testing.T) {
+	if detektAvailable() != nil {
+		t.Skip("detekt or java is not installed")
+	}
+	dir := gittest.Repo(t, map[string]string{
+		"A.kt": "package a\n\nimport java.io.File\n\nclass A {\n    fun run(): Int = helper()\n\n    private fun helper(): Int = 1\n}\n",
+	}, map[string]string{
+		"A.kt": "package a\n\nimport java.io.File\nimport java.util.UUID\n\nclass A {\n    fun run(): Int = 2\n\n    private fun helper(): Int = 1\n}\n",
+	})
+	dead, err := New(dir, langNamed(t, "Kotlin"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	var got []string
+	for _, f := range dead {
+		got = append(got, f.String())
+	}
+	want := "A.kt:4: The import 'java.util.UUID' is unused\nA.kt:9: Private function `helper` is unused"
+	if strings.Join(got, "\n") != want {
+		t.Fatalf("new dead code:\n%s\nwant:\n%s", strings.Join(got, "\n"), want)
 	}
 }

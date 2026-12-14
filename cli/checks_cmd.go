@@ -8,6 +8,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"slices"
 	"sort"
 	"strconv"
 	"strings"
@@ -642,6 +643,10 @@ func writeChecks(dir, p string) error {
 		set.Checks = append(set.Checks, checks.Check{ID: "gofmt", Format: true, Files: []string{"**/*.go"},
 			Run: []string{"gofmt", "-l", "{file}"}, Fix: []string{"gofmt", "-w", "{file}"}, FailOnOutput: true})
 		found = append(found, "gofmt (go.mod)")
+	}
+	if slices.Contains(healthGlobs(dir), "**/*.kt") {
+		set.Checks = append(set.Checks, ktformatCheck())
+		found = append(found, "ktformat (Kotlin: detekt's formatting rules, which are ktlint's, in the sandbox image)")
 	}
 	if has("node_modules/.bin/eslint") {
 		set.Checks = append(set.Checks, checks.Check{ID: "eslint", Files: []string{"**/*.js", "**/*.mjs", "**/*.cjs"},

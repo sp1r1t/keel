@@ -1,0 +1,4 @@
+#!/bin/sh
+# detekt, the Kotlin analyser, for the dead code capability (host deadcode). Quick start over peak
+# speed: a check runs it on a few files, not for minutes.
+exec java -XX:-UsePerfData -XX:TieredStopAtLevel=1 -jar /usr/local/lib/detekt/detekt-cli.jar "$@"

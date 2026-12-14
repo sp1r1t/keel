@@ -1,0 +1,8 @@
+{
+  "name": "keel-image-knip",
+  "private": true,
+  "description": "knip for the dead code capability in keel's sandbox image (see design/capabilities.md)",
+  "dependencies": {
+    "knip": "6.56.0"
+  }
+}

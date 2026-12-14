@@ -25,7 +25,8 @@ var vultureArgs = []string{"--ignore-decorators", "@*"}
 
 // skipDirs are folders of installed or generated code, left out when the files cannot come from git.
 var skipDirs = map[string]bool{".git": true, ".venv": true, "venv": true, "env": true, "node_modules": true,
-	"__pycache__": true, "build": true, "dist": true, ".tox": true, ".mypy_cache": true, ".pytest_cache": true}
+	"__pycache__": true, "build": true, "dist": true, ".tox": true, ".mypy_cache": true, ".pytest_cache": true,
+	".gradle": true, ".idea": true}
 
 func vultureAvailable() error {
 	if _, err := exec.LookPath("vulture"); err != nil {
@@ -43,7 +44,7 @@ func analyzePython(dir string) ([]Func, error) {
 	if err := vultureAvailable(); err != nil {
 		return nil, fmt.Errorf("%w: %v", ErrUnavailable, err)
 	}
-	files, err := pythonFiles(dir)
+	files, err := projectFiles(dir, []string{".py"})
 	if err != nil {
 		return nil, fmt.Errorf("%w: %v", ErrUnavailable, err)
 	}
@@ -88,10 +89,15 @@ func analyzePython(dir string) ([]Func, error) {
 	return dead, nil
 }
 
-// pythonFiles lists the project's Python files relative to dir: those git tracks or would track,
-// or, outside git (a copy of HEAD), every one outside the folders of installed code.
-func pythonFiles(dir string) ([]string, error) {
-	if out, err := exec.Command("git", "-C", dir, "ls-files", "-co", "--exclude-standard", "--", "*.py").Output(); err == nil {
+// projectFiles lists the project's files with these extensions, relative to dir: those git tracks
+// or would track, or, outside git (a copy of HEAD), every one outside the folders of installed or
+// built code.
+func projectFiles(dir string, exts []string) ([]string, error) {
+	args := []string{"-C", dir, "ls-files", "-co", "--exclude-standard", "--"}
+	for _, e := range exts {
+		args = append(args, "*"+e)
+	}
+	if out, err := exec.Command("git", args...).Output(); err == nil {
 		var files []string
 		for _, f := range strings.Split(strings.TrimSpace(string(out)), "\n") {
 			if f == "" {
@@ -111,9 +117,12 @@ func pythonFiles(dir string) ([]string, error) {
 		if d.IsDir() && p != dir && skipDirs[d.Name()] {
 			return filepath.SkipDir
 		}
-		if !d.IsDir() && strings.HasSuffix(p, ".py") {
-			rel, _ := filepath.Rel(dir, p)
-			files = append(files, rel)
+		for _, e := range exts {
+			if !d.IsDir() && strings.HasSuffix(p, e) {
+				rel, _ := filepath.Rel(dir, p)
+				files = append(files, rel)
+				break
+			}
 		}
 		return nil
 	})

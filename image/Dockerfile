@@ -1,7 +1,7 @@
 # Keel sandbox image: Debian slim, the agent CLI, general command-line tools and the small
-# language runtimes (Node, Go, Python). The rule: anything added that is over 10 MB installed
-# needs the user's approval first.
-# Large toolchains (Android SDK, JDK, Gradle, adb) stay on the host; reach them with "host".
+# language runtimes (Node, Go, Python), plus a Java runtime for the Kotlin quality tools. The rule:
+# anything added that is over 10 MB installed needs the user's approval first.
+# Large toolchains (Android SDK, Gradle, adb) stay on the host; reach them with "host".
 FROM debian:trixie-slim
 
 RUN apt-get update \
@@ -77,6 +77,36 @@ RUN set -eux; \
 	chmod 0755 /usr/local/bin/jscpd; \
 	rm -f /tmp/jscpd.tgz; \
 	jscpd --version
+
+# Dead code for TypeScript and JavaScript (host deadcode): knip, ISC, 27 MB (approved 2026-12-15),
+# pinned with its dependencies by image/knip/package-lock.json. Update: change the version in
+# image/knip/package.json and run npm install --package-lock-only there.
+COPY knip/ /usr/local/lib/knip/
+RUN cd /usr/local/lib/knip \
+	&& npm ci --omit=dev --no-audit --no-fund --cache /tmp/npm-cache \
+	&& rm -rf /tmp/npm-cache \
+	&& ln -s /usr/local/lib/knip/node_modules/.bin/knip /usr/local/bin/knip \
+	&& knip --version
+
+# Kotlin (approved 2026-12-15): a Java runtime from Debian, and detekt 1.23.8, Apache-2.0, from
+# Maven Central, pinned by checksum: the CLI (67 MB) finds dead code, its formatting plugin
+# (1 MB, ktlint's rules) is the Kotlin formatter. Launchers in image/bin: detekt and ktformat.
+ARG DETEKT_VERSION=1.23.8
+ARG DETEKT_CLI_SHA256=3afe89a11120303c73c9bdda3d8fe558dd9070a6937d27819ddc04b275381245
+ARG DETEKT_FORMATTING_SHA256=a18a3f680d232ad746ccec3d5a251776ce39131b395c455b92e1bb0a9e8fb6ba
+RUN set -eux; \
+	apt-get update; \
+	apt-get install -y --no-install-recommends openjdk-21-jre-headless; \
+	apt-get clean; rm -rf /var/lib/apt/lists/*; \
+	m=https://repo1.maven.org/maven2/io/gitlab/arturbosch/detekt; \
+	install -d -m 0755 /usr/local/lib/detekt; \
+	curl -fsSL -o /usr/local/lib/detekt/detekt-cli.jar "$m/detekt-cli/${DETEKT_VERSION}/detekt-cli-${DETEKT_VERSION}-all.jar"; \
+	curl -fsSL -o /usr/local/lib/detekt/detekt-formatting.jar "$m/detekt-formatting/${DETEKT_VERSION}/detekt-formatting-${DETEKT_VERSION}.jar"; \
+	echo "$DETEKT_CLI_SHA256  /usr/local/lib/detekt/detekt-cli.jar" | sha256sum -c -; \
+	echo "$DETEKT_FORMATTING_SHA256  /usr/local/lib/detekt/detekt-formatting.jar" | sha256sum -c -; \
+	chmod 0644 /usr/local/lib/detekt/*.jar
+COPY bin/detekt bin/ktformat /usr/local/bin/
+RUN detekt --version
 
 ARG AGENT_UID=1000
 ARG AGENT_GID=1000

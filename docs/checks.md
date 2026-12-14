@@ -29,7 +29,7 @@ A check that cannot run never blocks the agent, and never counts as passed eithe
 
 is the one setup command of a project for plans and runs. From what it finds, it writes:
 
-- `.keel/checks.json`: ESLint and Prettier in `node_modules/.bin`, a Go module, the code health checks (complexity and duplication, and in a Go or Python project dead code at the gate);
+- `.keel/checks.json`: ESLint and Prettier in `node_modules/.bin`, a Go module, the code health checks (complexity, duplication, and dead code at the gate), and for Kotlin the formatter `ktformat`;
 - `.keel/setup`: the install command for `keel run`'s worktree (`npm ci`);
 - the gate goals `workflow-serial-gate` and `workflow-final-gate` in the makefile (created if there is none), for Node, Go, Python and Rust. Goals that exist are never changed.
 - the toolchain's generated folders in `.gitignore` (created if there is none): `node_modules/` for Node, `target/` for Rust, `__pycache__/`, `.venv/` and `.pytest_cache/` for Python. Entries that exist are kept.
@@ -91,7 +91,7 @@ When you give the same review comment twice, make it a check. The sandbox instru
 
 ## Limits
 
-- The tool must exist in the sandbox. The image has Node, Go, Python and the usual command-line tools (`rg`, `jq`, `git`), not the JDK or Android toolchain. See [sandboxes](sandboxes.md).
+- The tool must exist in the sandbox. The image has Node, Go, Python, a Java runtime and the usual command-line tools (`rg`, `jq`, `git`), not a full JDK or the Android toolchain. See [sandboxes](sandboxes.md).
 - The sandbox has no package network, so a project's linter and its plugins must already be installed in the project folder, on the host. Pure JavaScript tools such as ESLint and Prettier are the safest. Packages with native parts built for the host may not load in the sandbox.
 - A check sees one file. Whole-project checks, such as a full build or the test suite, belong in a later step of the workflow, not after every edit.
 - Linter configuration files are ordinary project files the agent can edit. The checks file itself is not: `.keel` is mounted read-only. Protecting the linter's own config is planned (see `design/quality-checks.md`).

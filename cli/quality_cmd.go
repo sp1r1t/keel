@@ -183,9 +183,8 @@ func duplicationCheck(globs []string) checks.Check {
 		Run: []string{"host", "duplication", "--min-tokens", strconv.Itoa(duplication.DefaultMinTokens), "{file}"}}
 }
 
-// ktformatCheck is the Kotlin formatter: ktformat in the sandbox image runs detekt with only its
-// formatting rules (ktlint's), and with --fix corrects what it can. It reads the project's
-// .editorconfig, so ktlint_code_style = android_studio there gives Android Studio's style.
+// ktformatCheck is the Kotlin formatter: ktformat in the sandbox image runs ktfmt in the kotlinlang
+// style, and with --fix formats the file. ktfmt has no findings it cannot fix.
 func ktformatCheck() checks.Check {
 	return checks.Check{ID: "ktformat", Format: true, Files: []string{"**/*.kt", "**/*.kts"},
 		Exclude: []string{"build/**", "**/build/**"}, Timeout: 60,

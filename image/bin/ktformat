@@ -1,10 +1,12 @@
 #!/bin/sh
-# ktformat [--fix] <file>...: Kotlin formatting, the formatter check of keel checks init. It runs
-# detekt with only its formatting rules, which are ktlint's, and with --fix corrects what it can.
-# It follows the project's .editorconfig (ktlint_code_style = android_studio for Android Studio's
-# style). Exits 0 when the files are formatted.
-fix=
-if [ "$1" = --fix ]; then fix=--auto-correct; shift; fi
+# ktformat [--fix] <file>...: Kotlin formatting, the formatter check of keel checks init. ktfmt in
+# the kotlinlang style (Kotlin's official conventions, 4-space indent). Without --fix it changes
+# nothing and exits 1, naming the files, when one is not formatted; with --fix it formats them.
+# ktfmt formats the whole file and has no findings it cannot fix.
+jar=/usr/local/lib/ktfmt/ktfmt.jar
+if [ "$1" = --fix ]; then
+	shift
+	exec java -XX:-UsePerfData -XX:TieredStopAtLevel=1 -jar "$jar" --kotlinlang-style --quiet "$@"
+fi
 if [ $# -eq 0 ]; then echo "usage: ktformat [--fix] <file>..." >&2; exit 2; fi
-IFS=,
-exec detekt --disable-default-rulesets --plugins /usr/local/lib/detekt/detekt-formatting.jar $fix --input "$*"
+exec java -XX:-UsePerfData -XX:TieredStopAtLevel=1 -jar "$jar" --kotlinlang-style --dry-run --set-exit-if-changed "$@"

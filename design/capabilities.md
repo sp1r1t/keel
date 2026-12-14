@@ -75,8 +75,9 @@ Added 2026-12-14 for the Android projects. Kotlin is a column of the table like 
 
 - **Complexity and duplication:** lizard has the cognitive measure for Kotlin, and jscpd reads it. Tried on a Gradle project: a function nested 5 deep and a copy with renamed names are both caught.
 - **A Java runtime in the image** (Debian's `openjdk-21-jre-headless`, 194 MB; approved 2026-12-15). Before, toolchains of hundreds of MB stayed on the host. Running the Kotlin tools through the broker was the alternative, but a Gradle start per edit takes seconds and every Kotlin file needs a formatter after each edit. The Android SDK and Gradle stay on the host.
-- **detekt 1.23.8** (68 MB, from Maven Central, pinned by checksum; the GitHub copy of the same release has a different checksum, so Central is the source). It does two jobs:
-  - **The formatter, `ktformat`:** detekt with only its formatting plugin (1 MB), which is ktlint's rules, `--auto-correct` for the fix. About 1 second a file. One tool instead of ktlint as well, which is 94 MB.
+- **detekt 1.23.8** (67 MB, from Maven Central, pinned by checksum; the GitHub copy of the same release has a different checksum, so Central is the source):
+  - **The formatter was first detekt's formatting plugin** (ktlint's rules, 1 MB). Measured on the user's Android project (1,301 files): 918 files failed it with 47,000 findings, and after `--auto-correct` findings remained that it cannot fix (line length, some wrapping), so an edit to such a file would be blocked until the agent rewrapped lines by hand. The project's code is closest to ktfmt.
+- **ktfmt 0.65.1** (68 MB, approved 2026-12-15) is the formatter, `ktformat`: the kotlinlang style, `--dry-run --set-exit-if-changed` for the check, the plain run for the fix. ktfmt rewrites the whole file, so there is nothing it cannot fix. A project is formatted once, in its own commit, before its first run.
   - **Dead code:** detekt's five unused rules (`UnusedPrivateMember`, `UnusedPrivateClass`, `UnusedPrivateProperty` (also local variables), `UnusedParameter`, `UnusedImports`), from its checkstyle report, other rules' findings left out. About 3 seconds. Private code is file-local, so the rule "new since HEAD" fits, but unused public code is not found; whole-program options (R8's `-printusage`, Qodana) are far heavier.
 - **Mutation testing:** pitest through Gradle; its Kotlin support is weaker than Java's.
 - Total: the image grew from 1.23 to 1.54 GB with the JRE, detekt and knip.
@@ -101,7 +102,8 @@ Over 10 MB needs the user's approval before it goes into the image. Tools that c
 | vulture | 0.4 MB | In the image |
 | knip | 27 MB (33 MB installed) | In the image, approved 2026-12-15 |
 | Java runtime (openjdk-21-jre-headless) | 194 MB | In the image, approved 2026-12-15 |
-| detekt CLI and formatting plugin | 68 MB | In the image, approved with the Java runtime |
+| detekt CLI | 67 MB | In the image, approved with the Java runtime |
+| ktfmt | 68 MB | In the image, approved 2026-12-15 |
 | gremlins, mutmut | not measured | Measure before building |
 
 ## Build plan

@@ -88,25 +88,26 @@ RUN cd /usr/local/lib/knip \
 	&& ln -s /usr/local/lib/knip/node_modules/.bin/knip /usr/local/bin/knip \
 	&& knip --version
 
-# Kotlin (approved 2026-12-15): a Java runtime from Debian, and detekt 1.23.8, Apache-2.0, from
-# Maven Central, pinned by checksum: the CLI (67 MB) finds dead code, its formatting plugin
-# (1 MB, ktlint's rules) is the Kotlin formatter. Launchers in image/bin: detekt and ktformat.
+# Kotlin (approved 2026-12-15): a Java runtime from Debian; detekt 1.23.8, Apache-2.0, from Maven
+# Central, pinned by checksum (67 MB), finds dead code; ktfmt 0.65.1, Apache-2.0, from its GitHub
+# release, pinned by the checksum GitHub publishes (68 MB), is the formatter. Launchers in
+# image/bin: detekt and ktformat.
 ARG DETEKT_VERSION=1.23.8
 ARG DETEKT_CLI_SHA256=3afe89a11120303c73c9bdda3d8fe558dd9070a6937d27819ddc04b275381245
-ARG DETEKT_FORMATTING_SHA256=a18a3f680d232ad746ccec3d5a251776ce39131b395c455b92e1bb0a9e8fb6ba
+ARG KTFMT_VERSION=0.65.1
+ARG KTFMT_SHA256=97caf2a7f78fe4d129e96b53d6df238d00540c2fc35cb930a86548ebfeb36da1
 RUN set -eux; \
 	apt-get update; \
 	apt-get install -y --no-install-recommends openjdk-21-jre-headless; \
 	apt-get clean; rm -rf /var/lib/apt/lists/*; \
-	m=https://repo1.maven.org/maven2/io/gitlab/arturbosch/detekt; \
-	install -d -m 0755 /usr/local/lib/detekt; \
-	curl -fsSL -o /usr/local/lib/detekt/detekt-cli.jar "$m/detekt-cli/${DETEKT_VERSION}/detekt-cli-${DETEKT_VERSION}-all.jar"; \
-	curl -fsSL -o /usr/local/lib/detekt/detekt-formatting.jar "$m/detekt-formatting/${DETEKT_VERSION}/detekt-formatting-${DETEKT_VERSION}.jar"; \
+	install -d -m 0755 /usr/local/lib/detekt /usr/local/lib/ktfmt; \
+	curl -fsSL -o /usr/local/lib/detekt/detekt-cli.jar "https://repo1.maven.org/maven2/io/gitlab/arturbosch/detekt/detekt-cli/${DETEKT_VERSION}/detekt-cli-${DETEKT_VERSION}-all.jar"; \
 	echo "$DETEKT_CLI_SHA256  /usr/local/lib/detekt/detekt-cli.jar" | sha256sum -c -; \
-	echo "$DETEKT_FORMATTING_SHA256  /usr/local/lib/detekt/detekt-formatting.jar" | sha256sum -c -; \
-	chmod 0644 /usr/local/lib/detekt/*.jar
+	curl -fsSL -o /usr/local/lib/ktfmt/ktfmt.jar "https://github.com/facebook/ktfmt/releases/download/v${KTFMT_VERSION}/ktfmt-${KTFMT_VERSION}-with-dependencies.jar"; \
+	echo "$KTFMT_SHA256  /usr/local/lib/ktfmt/ktfmt.jar" | sha256sum -c -; \
+	chmod 0644 /usr/local/lib/detekt/*.jar /usr/local/lib/ktfmt/*.jar
 COPY bin/detekt bin/ktformat /usr/local/bin/
-RUN detekt --version
+RUN detekt --version && printf 'fun f( ) = 1\n' > /tmp/t.kt && ktformat --fix /tmp/t.kt && ktformat /tmp/t.kt && rm /tmp/t.kt
 
 ARG AGENT_UID=1000
 ARG AGENT_GID=1000

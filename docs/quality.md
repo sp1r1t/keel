@@ -12,18 +12,22 @@ Every capability judges only what an agent changed, never the whole project: a w
 
 ## The table
 
-A tool in parentheses is designed but not built yet. `keel checks init` switches on complexity and duplication, and dead code in a Go project.
+A tool in parentheses is designed but not built yet. `keel checks init` switches on complexity and duplication, and dead code in a Go or Python project.
 
-| Capability | Runs | Go | TypeScript / JavaScript | Python | Other languages |
-|---|---|---|---|---|---|
-| `complexity` | after each edit, and at the gate | gocognit (in host) | lizard | lizard | lizard: C, C++, Java, Kotlin, Rust, Swift and about 15 more |
-| `duplication` | after each edit, and at the gate | jscpd | jscpd | jscpd | jscpd: about 150 formats |
-| `deadcode` | at the gate | deadcode (in host) | (knip) | (vulture) | — |
-| `mutation` | at the final gate | (gremlins) | (Stryker) | (mutmut) | — |
+| Capability | Runs | Go | TypeScript / JavaScript | Python | Kotlin | Other languages |
+|---|---|---|---|---|---|---|
+| `complexity` | after each edit, and at the gate | gocognit (in host) | lizard | lizard | lizard | lizard: C, C++, Java, Rust, Swift and about 15 more |
+| `duplication` | after each edit, and at the gate | jscpd | jscpd | jscpd | jscpd | jscpd: about 150 formats |
+| `deadcode` | at the gate | deadcode (in host) | (knip) | vulture | (detekt) | — |
+| `mutation` | at the final gate | (gremlins) | (Stryker) | (mutmut) | (pitest) | — |
 
 - **complexity**: see [code health](checks.md#code-health). Go is measured inside `host` with gocognit; every other language by lizard, which has the same cognitive measure.
 - **duplication**: no new copy of code, even with renamed variables. `host duplication` scans the whole project with jscpd (what `.gitignore` leaves out is skipped), so a copy of a function in another file counts, and reports the copies that involve the edited file and were not there at the last commit. A copy that was already there is not the agent's, even when it edits that code. The smallest copy that counts is 50 tokens, about five lines (`--min-tokens`). A scan of keel's own code, 200 files, takes about 0.2 seconds.
-- **deadcode**: no code that the change left unused, wherever it lives. Unused code is never a warning: it fails the gate, and the repair agent removes it. It runs only at the gate, once per group, because in the middle of a step a new function may not have its caller yet. For Go, `host deadcode` has the analysis of `deadcode` from golang.org/x/tools built in: a function that no `main` and no test can reach is dead, in the whole module, so a function whose last caller a change removed counts even in a file the change did not touch. Only functions that were not already dead at the last commit count. Code that does not build is a finding too, since dead code cannot be looked for in it. `host deadcode --all` lists every dead function, old ones included. A trial on keel's own code takes about 6 seconds. TypeScript and JavaScript will use knip, Python vulture.
+- **deadcode**: no code that the change left unused, wherever it lives. Unused code is never a warning: it fails the gate, and the repair agent removes it. It runs only at the gate, once per group, because in the middle of a step a new function may not have its caller yet. The whole project is analysed, so code whose last user a change removed counts even in a file the change did not touch; only what was not already dead at the last commit counts. Code that does not build or parse is a finding too, since dead code cannot be looked for in it. `host deadcode --all` lists all dead code, old included.
+  - **Go:** the analysis of `deadcode` from golang.org/x/tools, built into `host`: a function that no `main` and no test can reach is dead. About 6 seconds on keel's own code.
+  - **Python:** vulture: a function, class, method, import or variable that no code in the project names, and code after a `return`. Tests count as users, and pytest's tests and fixtures are known. Anything with a decorator is left out, because a decorator is how frameworks call code (web routes, CLI commands, tasks, properties). An argument that a signature requires but the function does not use is reported; a leading underscore (`_context`) marks it as meant. Unlike Go this is not reachability: a function that only a dead function calls looks used until that one is removed.
+  - **TypeScript and JavaScript** will use knip, **Kotlin** detekt.
+- **Kotlin**: complexity (lizard, with the same cognitive measure) and duplication (jscpd) work for Kotlin. A run on a Kotlin project cannot start yet, though: every code file needs a formatter, and there is no Kotlin formatter that runs in the sandbox, because the Kotlin tools need a JDK, which stays on the host.
 - **mutation**: mutation testing changes the code on purpose and checks that some test fails. A change no test notices means the tests would pass whatever the code does. Only on changed lines, at the final gate, because it is slow.
 
 ## Commands

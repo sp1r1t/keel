@@ -1,9 +1,8 @@
-// Package deadcode is Keel's dead code capability for Go: a function that no main and no test can
-// reach is dead, and a change must not leave one behind. It is the analysis of
+// Package deadcode is Keel's dead code capability: code that nothing uses is dead, and a change must
+// not leave any behind. One analyser per language (lang.go); this file is Go's: the analysis of
 // golang.org/x/tools/cmd/deadcode (reachability by rapid type analysis from every main and test),
 // linked into host so the sandbox needs no extra program. Like the other capabilities it judges the
-// change: only functions that are dead now and were not dead at HEAD count. See
-// design/capabilities.md.
+// change: only what is dead now and was not dead at HEAD counts. See design/capabilities.md.
 package deadcode
 
 import (
@@ -26,37 +25,45 @@ import (
 	"keel/headcopy"
 )
 
-// Func is a function nothing reaches.
+// Func is code nothing uses: a function, or in Python also a class, method, import or variable.
 type Func struct {
-	Pkg  string // import path
-	Name string // F, T.M or (*T).M
-	File string // relative to the module folder
+	Pkg  string // Go: the import path; other languages: the file
+	Name string // Go: F, T.M or (*T).M; Python: what vulture says, such as "unused import 'os'"
+	File string // relative to the analysed folder
 	Line int
 }
 
+// key identifies the code across versions: lines move, packages and names stay.
 func (f Func) key() string { return f.Pkg + " " + f.Name }
 
 func (f Func) String() string {
+	if strings.HasPrefix(f.Name, "unused ") || strings.HasPrefix(f.Name, "unreachable ") {
+		return fmt.Sprintf("%s:%d: %s", f.File, f.Line, f.Name)
+	}
 	return fmt.Sprintf("%s:%d: %s is never called", f.File, f.Line, f.Name)
 }
 
 // ErrUnavailable wraps every error that means the check could not run here.
 var ErrUnavailable = errors.New("dead code cannot be looked for here")
 
-// errBuild is code that does not build: an agent can fix that, so it is a finding, not unchecked.
-var errBuild = errors.New("the Go code does not build")
+// errBuild is code that does not build or parse: an agent can fix that, so it is a finding, not
+// unchecked.
+var errBuild = errors.New("the code does not build")
 
-// Available says nil when the analysis can run here: it needs the go command to load packages.
-func Available() error {
+// goAvailable says nil when the Go analysis can run here: it needs the go command to load packages.
+func goAvailable() error {
 	if _, err := exec.LookPath("go"); err != nil {
 		return errors.New("the go command is not installed")
 	}
 	return nil
 }
 
-// Analyze returns the dead functions of the Go module in dir, tests included as callers.
-func Analyze(dir string) ([]Func, error) {
-	if err := Available(); err != nil {
+// analyzeGo returns the dead functions of the Go module in dir, tests included as callers.
+func analyzeGo(dir string) ([]Func, error) {
+	if _, err := os.Stat(filepath.Join(dir, "go.mod")); err != nil {
+		return nil, fmt.Errorf("%w: no go.mod in %s, so there is no Go module to analyse", ErrUnavailable, dir)
+	}
+	if err := goAvailable(); err != nil {
 		return nil, fmt.Errorf("%w: %v", ErrUnavailable, err)
 	}
 	cfg := &packages.Config{Dir: dir, Mode: packages.LoadAllSyntax | packages.NeedModule, Tests: true}
@@ -71,7 +78,7 @@ func Analyze(dir string) ([]Func, error) {
 		}
 	})
 	if len(problems) > 0 {
-		return nil, fmt.Errorf("%w, so dead code was not looked for:\n%s", errBuild, strings.Join(dedupe(problems), "\n"))
+		return nil, fmt.Errorf("%w: the Go code does not build, so dead code was not looked for:\n%s", errBuild, strings.Join(dedupe(problems), "\n"))
 	}
 	module := ""
 	for _, p := range initial {
@@ -135,10 +142,10 @@ func Analyze(dir string) ([]Func, error) {
 	return dead, nil
 }
 
-// New returns the functions of the module in dir that are dead now and were not dead at HEAD, or
-// did not exist there. Without a commit, or when HEAD does not build, every dead function counts.
-func New(dir string) ([]Func, error) {
-	now, err := Analyze(dir)
+// New returns what l finds dead in dir now that was not dead at HEAD, or did not exist there.
+// Without a commit, or when HEAD cannot be analysed, everything dead counts.
+func New(dir string, l Lang) ([]Func, error) {
+	now, err := l.Analyze(dir)
 	if err != nil || len(now) == 0 || !headcopy.HasHead(dir) {
 		return now, err
 	}
@@ -150,9 +157,9 @@ func New(dir string) ([]Func, error) {
 	if err := headcopy.Export(dir, tmp); err != nil {
 		return nil, fmt.Errorf("%w: %v", ErrUnavailable, err)
 	}
-	before, err := Analyze(tmp)
+	before, err := l.Analyze(tmp)
 	if err != nil {
-		return now, nil // HEAD cannot be measured: hold every dead function against the change
+		return now, nil // HEAD cannot be analysed: hold everything dead against the change
 	}
 	was := map[string]bool{}
 	for _, f := range before {

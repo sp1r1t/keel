@@ -53,6 +53,15 @@ RUN pip3 install --no-deps --no-cache-dir --break-system-packages --target /usr/
 	&& printf '#!/bin/sh\nexec python3 -I -c "import sys; sys.path.insert(0, \\"/usr/local/lib/lizard\\"); sys.argv[0] = \\"lizard\\"; import lizard; sys.exit(lizard.main())" "$@"\n' > /usr/local/bin/lizard \
 	&& chmod 0755 /usr/local/bin/lizard
 
+# The dead code capability for Python (host deadcode, see design/capabilities.md): vulture, MIT,
+# pinned, 0.4 MB, no dependencies on Python 3.11 and later. Installed like lizard.
+ARG VULTURE_VERSION=2.16
+RUN pip3 install --no-deps --no-cache-dir --break-system-packages --target /usr/local/lib/vulture \
+		"vulture==${VULTURE_VERSION}" \
+	&& printf '#!/bin/sh\nexec python3 -I -c "import sys; sys.path.insert(0, \\"/usr/local/lib/vulture\\"); sys.argv[0] = \\"vulture\\"; import vulture.core; sys.exit(vulture.core.main())" "$@"\n' > /usr/local/bin/vulture \
+	&& chmod 0755 /usr/local/bin/vulture \
+	&& vulture --version
+
 # The duplication capability (host duplication, see design/capabilities.md): jscpd 5, MIT, one native
 # program of 47 MB (approved 2026-12-14), from its npm platform package, pinned by checksum. It
 # needs no Node at run time.

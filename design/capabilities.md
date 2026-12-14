@@ -66,8 +66,18 @@ The user's rule: unused code goes immediately. So dead code is never a warning: 
 - **Code that does not build** is a finding (exit 1), not unchecked: the agent can fix it. No `go` or no `go.mod` is unchecked (125).
 - The first trial on keel found two dead functions, `deleteWorkerProvider` and `lastOfKind`, both left behind by earlier changes. They are removed.
 - **TS/JS:** knip (unused files, exports, dependencies), from the project's `node_modules`.
-- **Python:** vulture, small, with a confidence threshold (80% at first, to keep false alarms out).
+- **Python:** vulture 2.16 in the image (0.4 MB), behind the same `host deadcode`, which picks the analyser by the extensions of the changed files (`deadcode/lang.go`, one entry per language). No confidence threshold: vulture gives unused functions only 60%, so the 80% planned at first would have left out everything but imports. Instead `--ignore-decorators "@*"` leaves out decorated code, which frameworks call by name (routes, CLI commands, fixtures, properties). New is decided as in Go: findings now that are not at `HEAD`, by file and message. The files come from `git ls-files`, so `.venv` and other ignored folders are never read. A file that does not parse is a finding; vulture names it on stderr with exit 1, or 3 when it also found dead code.
 - Dead code that was there before the run is listed in the run report and found by `keel quality scan`, for the planning room. It does not fail a worker.
+
+## Kotlin
+
+Added 2026-12-14 for the Android projects. Kotlin is a column of the table like Go, TS/JS and Python.
+
+- **Complexity and duplication work now:** lizard has the cognitive measure for Kotlin, and jscpd reads it. Tried on a Gradle project: a function nested 5 deep and a copy with renamed names are both caught.
+- **A run cannot start on Kotlin yet:** every code file needs a formatter, and ktlint and ktfmt both need a JDK. The image has none on purpose (toolchains of hundreds of MB stay on the host); the broker can run `./gradlew` on the host, but a Gradle start per edit is seconds, not milliseconds.
+- **Dead code:** detekt's unused rules (private functions, classes and properties, parameters, imports) are file-local, so they suit the per-change rule well, but they miss unused public code. Whole-program options: R8's `-printusage` from a release build, or IntelliJ's inspections through Qodana (gigabytes). detekt also needs a JDK.
+- **Mutation testing:** pitest through Gradle; its Kotlin support is weaker than Java's.
+- Open: a JDK in the image (about 200 MB, needs approval) against running the Kotlin tools through the broker.
 
 ## Mutation testing
 
@@ -86,14 +96,17 @@ Over 10 MB needs the user's approval before it goes into the image. Tools that c
 | lizard (with `-Ecognitive`) | 12 MB | In the image, approved |
 | jscpd | 47 MB | In the image, approved |
 | deadcode, linked into `host` | +3.1 MB | Built |
-| gremlins, vulture, mutmut | not measured | Measure before building |
+| vulture | 0.4 MB | In the image |
+| knip | 27 MB | Needs approval, or the project's `node_modules` |
+| detekt | 70 MB, plus a JDK | Not decided |
+| gremlins, mutmut | not measured | Measure before building |
 
 ## Build plan
 
 1. **Complexity as a capability**, plus the registry, `keel quality list|on|off|table` and `docs/quality.md`. Cognitive complexity for TS, JS and Python from lizard (done).
 2. **Duplication** with jscpd, once its size is approved.
 3. **`when` for checks**, and `{files}`; the gate runs them (done; the final gate still to come, with mutation testing).
-4. **Dead code**, at the gate (Go done; knip and vulture still to come).
+4. **Dead code**, at the gate (Go and Python done; knip and detekt still to come).
 5. **Mutation testing**, at the final gate.
 6. **Security**: gitleaks, then the pattern tools.
 7. **Generic architecture rules.**

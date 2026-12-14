@@ -10,6 +10,7 @@ import (
 
 	"keel/checks"
 	"keel/complexity"
+	"keel/deadcode"
 	"keel/duplication"
 	"keel/quality"
 )
@@ -146,10 +147,11 @@ func capabilityCheck(c quality.Capability, dir string) (checks.Check, error) {
 	case "duplication":
 		return duplicationCheck(globs), nil
 	case "deadcode":
-		if !slices.Contains(globs, "**/*.go") {
-			return checks.Check{}, fmt.Errorf("dead code is built for Go only so far, and %s has no Go code", dir)
+		dc := deadcodeGlobs(globs)
+		if len(dc) == 0 {
+			return checks.Check{}, fmt.Errorf("dead code is built for Go and Python so far, and %s has neither", dir)
 		}
-		return deadcodeCheck(), nil
+		return deadcodeCheck(dc), nil
 	}
 	return checks.Check{}, fmt.Errorf("%s has no check yet", c.ID)
 }
@@ -181,10 +183,21 @@ func duplicationCheck(globs []string) checks.Check {
 		Run: []string{"host", "duplication", "--min-tokens", strconv.Itoa(duplication.DefaultMinTokens), "{file}"}}
 }
 
-// deadcodeCheck finds Go functions that a group's changes left unused, once, at the gate.
-func deadcodeCheck() checks.Check {
-	return checks.Check{ID: "deadcode", Files: []string{"**/*.go"}, When: "gate", Timeout: 180,
+// deadcodeCheck finds code that a group's changes left unused, once, at the gate.
+func deadcodeCheck(globs []string) checks.Check {
+	return checks.Check{ID: "deadcode", Files: globs, When: "gate", Timeout: 180,
 		Run: []string{"host", "deadcode", "{files}"}}
+}
+
+// deadcodeGlobs are those of the globs that host deadcode has an analyser for.
+func deadcodeGlobs(globs []string) []string {
+	var out []string
+	for _, g := range globs {
+		if slices.Contains(deadcode.Globs(), g) {
+			out = append(out, g)
+		}
+	}
+	return out
 }
 
 func checkIndex(set *checks.File, id string) int {

@@ -17,16 +17,16 @@ const (
 	ExitUnavailable = checks.ExitUnchecked
 )
 
-const Usage = `host deadcode: find Go functions that the changes since HEAD left unused
+const Usage = `host deadcode: find code that the changes since HEAD left unused
 
-  host deadcode [<file>...]   dead functions that are new since HEAD, in the module of this folder
-  host deadcode --all         every dead function
-  host deadcode --doctor      whether the analysis can run here
+  host deadcode [<file>...]   dead code that is new since HEAD, in the languages of the files
+  host deadcode --all         all dead code, in every language the project has
+  host deadcode --doctor      which languages can be analysed here
 
-A function is dead when no main and no test can reach it. The whole module is analysed, so a
-function that a change left without its last caller counts wherever it is. A function that was
-already dead at the last commit does not. The files only decide whether there is Go code to
-look at: without a .go file among them there is nothing to do.
+The whole project is analysed, so code that a change left without its last user counts wherever it
+is. Code that was already dead at the last commit does not. The files only decide which languages
+to analyse: Go (the module in this folder, built into host; dead is what no main and no test can
+reach) and Python (vulture; dead is what no code names, decorated code left out).
 `
 
 // IsCommand reports whether a check's command is this one: host deadcode ...
@@ -34,14 +34,17 @@ func IsCommand(argv []string) bool {
 	return len(argv) > 1 && filepath.Base(argv[0]) == "host" && argv[1] == "deadcode"
 }
 
-const hint = `How to fix: remove the function. Code that nothing calls goes, however it came about: a
-function the change no longer calls, or one written for later. If something should call it,
-the change is missing that call; if only a test should, the test is the caller.
+const hint = `How to fix: remove it. Code that nothing uses goes, however it came about: a function the
+change no longer calls, an import left over, or code written for later. If something should use it,
+the change is missing that call; if only a test should, the test is the user. A Python argument that
+a caller's signature requires gets a leading underscore (_context).
 `
 
 // Main runs the command in dir and returns its exit code.
 func Main(dir string, args []string, w io.Writer) int {
-	all, doctor, goFiles := false, false, 0
+	all, doctor := false, false
+	var langs []Lang
+	seen := map[string]bool{}
 	for _, a := range args {
 		switch {
 		case a == "--all":
@@ -54,49 +57,84 @@ func Main(dir string, args []string, w io.Writer) int {
 		case strings.HasPrefix(a, "-"):
 			fmt.Fprintf(w, "host deadcode: unknown option %s\n\n%s", a, Usage)
 			return ExitUsage
-		case strings.HasSuffix(a, ".go"):
-			goFiles++
+		default:
+			if l, ok := LangFor(a); ok && !seen[l.Name] {
+				seen[l.Name] = true
+				langs = append(langs, l)
+			}
 		}
 	}
 	if doctor {
-		if err := Available(); err != nil {
-			fmt.Fprintf(w, "  go         missing: %v\n", err)
-			return ExitUnavailable
+		code := 0
+		for _, l := range Langs {
+			if err := l.Available(); err != nil {
+				fmt.Fprintf(w, "  %-8s missing: %v\n", l.Name, err)
+				code = ExitUnavailable
+			} else {
+				fmt.Fprintf(w, "  %-8s ok (%s)\n", l.Name, l.Tool)
+			}
 		}
-		fmt.Fprintln(w, "  go         ok")
-		return 0
+		return code
 	}
-	if len(args) > 0 && goFiles == 0 && !all {
-		return 0 // no Go code changed
-	}
-	if _, err := os.Stat(filepath.Join(dir, "go.mod")); err != nil {
-		fmt.Fprintf(w, "no go.mod in %s, so there is no Go module to analyse\n", dir)
-		return ExitUnavailable
-	}
-	var dead []Func
-	var err error
 	if all {
-		dead, err = Analyze(dir)
-	} else {
-		dead, err = New(dir)
+		langs = present(dir)
 	}
-	switch {
-	case errors.Is(err, errBuild):
-		fmt.Fprintln(w, err)
-		return ExitFindings
-	case err != nil:
-		fmt.Fprintf(w, "%s\n", strings.TrimPrefix(err.Error(), ErrUnavailable.Error()+": "))
-		return ExitUnavailable
-	case len(dead) == 0:
-		return 0
+	var found, broken, unchecked []string
+	for _, l := range langs {
+		var dead []Func
+		var err error
+		if all {
+			dead, err = l.Analyze(dir)
+		} else {
+			dead, err = New(dir, l)
+		}
+		switch {
+		case errors.Is(err, errBuild):
+			broken = append(broken, strings.TrimPrefix(err.Error(), errBuild.Error()+": "))
+		case err != nil:
+			unchecked = append(unchecked, l.Name+": "+strings.TrimPrefix(err.Error(), ErrUnavailable.Error()+": "))
+		}
+		for _, f := range dead {
+			found = append(found, f.String())
+		}
 	}
-	for _, f := range dead {
-		fmt.Fprintln(w, f)
+	for _, s := range append(found, broken...) {
+		fmt.Fprintln(w, s)
 	}
-	if !all {
+	if len(found) > 0 && !all {
 		fmt.Fprint(w, hint)
 	}
-	return ExitFindings
+	switch {
+	case len(found) > 0 || len(broken) > 0:
+		for _, u := range unchecked {
+			fmt.Fprintln(w, "not analysed: "+u)
+		}
+		return ExitFindings
+	case len(unchecked) > 0:
+		fmt.Fprintln(w, strings.Join(unchecked, "\n"))
+		return ExitUnavailable
+	}
+	return 0
+}
+
+// present are the languages the project in dir has: Go with a go.mod, Python with a .py file.
+func present(dir string) []Lang {
+	var out []Lang
+	for _, l := range Langs {
+		switch l.Name {
+		case "Go":
+			if _, err := os.Stat(filepath.Join(dir, "go.mod")); err == nil {
+				out = append(out, l)
+			}
+		case "Python":
+			if fs, _ := pythonFiles(dir); len(fs) > 0 {
+				out = append(out, l)
+			}
+		default:
+			out = append(out, l)
+		}
+	}
+	return out
 }
 
 // Register lets the checks runner run "host deadcode" in this program and lets the tool check
@@ -121,9 +159,18 @@ func Register() {
 			}
 			return nil, false
 		}
-		if err := Available(); err != nil {
-			return []string{"deadcode needs go: " + err.Error()}, true
+		var problems []string
+		seen := map[string]bool{}
+		for _, e := range exts {
+			l, ok := LangFor("x" + e)
+			if !ok || seen[l.Name] {
+				continue
+			}
+			seen[l.Name] = true
+			if err := l.Available(); err != nil {
+				problems = append(problems, fmt.Sprintf("dead code in %s needs %s: %v", l.Name, l.Tool, err))
+			}
 		}
-		return nil, true
+		return problems, true
 	}
 }

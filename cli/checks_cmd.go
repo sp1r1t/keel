@@ -8,7 +8,6 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
-	"slices"
 	"sort"
 	"strconv"
 	"strings"
@@ -652,9 +651,9 @@ func writeChecks(dir, p string) error {
 	if globs := healthGlobs(dir); len(globs) > 0 {
 		set.Checks = append(set.Checks, complexityCheck(globs), duplicationCheck(globs))
 		found = append(found, "code health (host complexity and host duplication: "+strings.Join(globs, ", ")+")")
-		if slices.Contains(globs, "**/*.go") {
-			set.Checks = append(set.Checks, deadcodeCheck())
-			found = append(found, "dead code at the gate (host deadcode)")
+		if dc := deadcodeGlobs(globs); len(dc) > 0 {
+			set.Checks = append(set.Checks, deadcodeCheck(dc))
+			found = append(found, "dead code at the gate (host deadcode: "+strings.Join(dc, ", ")+")")
 		}
 	}
 	if err := set.Save(); err != nil {

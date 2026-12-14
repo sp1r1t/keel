@@ -21,6 +21,7 @@ var Languages = []Language{
 	{"Go", []string{".go"}},
 	{"TypeScript / JavaScript", []string{".ts", ".tsx", ".js", ".mjs", ".cjs", ".jsx"}},
 	{"Python", []string{".py"}},
+	{"Kotlin", []string{".kt", ".kts"}},
 }
 
 // Tool provides a capability in one language.
@@ -52,17 +53,17 @@ func (c Capability) Built() bool {
 // Capabilities is the table, in the order it is built.
 var Capabilities = []Capability{
 	{ID: "complexity", Summary: "cognitive complexity, lines, parameters and nesting of changed functions, held to a fixed standard",
-		When: "after each edit, and at the gate", Others: "lizard: C, C++, Java, Kotlin, Rust, Swift and about 15 more",
-		Tools: map[string]Tool{"Go": {"gocognit (in host)", true}, "TypeScript / JavaScript": {"lizard", true}, "Python": {"lizard", true}}},
+		When: "after each edit, and at the gate", Others: "lizard: C, C++, Java, Rust, Swift and about 15 more",
+		Tools: map[string]Tool{"Go": {"gocognit (in host)", true}, "TypeScript / JavaScript": {"lizard", true}, "Python": {"lizard", true}, "Kotlin": {"lizard", true}}},
 	{ID: "duplication", Summary: "no new copy of code that involves changed lines, renamed variables included",
 		When: "after each edit, and at the gate", Others: "jscpd: about 150 formats",
-		Tools: map[string]Tool{"Go": {"jscpd", true}, "TypeScript / JavaScript": {"jscpd", true}, "Python": {"jscpd", true}}},
+		Tools: map[string]Tool{"Go": {"jscpd", true}, "TypeScript / JavaScript": {"jscpd", true}, "Python": {"jscpd", true}, "Kotlin": {"jscpd", true}}},
 	{ID: "deadcode", Summary: "no code that the change left unused, wherever it lives",
 		When:  "at the gate",
-		Tools: map[string]Tool{"Go": {"deadcode (in host)", true}, "TypeScript / JavaScript": {"knip", false}, "Python": {"vulture", false}}},
+		Tools: map[string]Tool{"Go": {"deadcode (in host)", true}, "TypeScript / JavaScript": {"knip", false}, "Python": {"vulture", true}, "Kotlin": {"detekt", false}}},
 	{ID: "mutation", Summary: "no surviving mutant in changed lines: every change some test would notice",
 		When:  "at the final gate",
-		Tools: map[string]Tool{"Go": {"gremlins", false}, "TypeScript / JavaScript": {"Stryker", false}, "Python": {"mutmut", false}}},
+		Tools: map[string]Tool{"Go": {"gremlins", false}, "TypeScript / JavaScript": {"Stryker", false}, "Python": {"mutmut", false}, "Kotlin": {"pitest", false}}},
 }
 
 // Find returns the capability with this id.

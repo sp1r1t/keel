@@ -38,7 +38,7 @@ func TestNewFindsFunctionLeftWithoutCaller(t *testing.T) {
 	}, map[string]string{
 		"main.go": "package main\n\nfunc main() { old() }\n",
 	})
-	dead, err := New(dir)
+	dead, err := New(dir, Langs[0])
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -48,7 +48,7 @@ func TestNewFindsFunctionLeftWithoutCaller(t *testing.T) {
 	if dead[0].File != "helper.go" || dead[0].Line != 3 {
 		t.Fatalf("position = %s:%d, want helper.go:3", dead[0].File, dead[0].Line)
 	}
-	all, err := Analyze(dir)
+	all, err := analyzeGo(dir)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -65,7 +65,7 @@ func TestTestIsACaller(t *testing.T) {
 			"util.go":      "package main\n\nfunc double(x int) int { return 2 * x }\n",
 			"util_test.go": "package main\n\nimport \"testing\"\n\nfunc TestDouble(t *testing.T) {\n\tif double(2) != 4 {\n\t\tt.Fatal()\n\t}\n}\n",
 		})
-	dead, err := New(dir)
+	dead, err := New(dir, Langs[0])
 	if err != nil || len(dead) != 0 {
 		t.Fatalf("dead = %v, %v; want none", dead, err)
 	}
@@ -129,8 +129,62 @@ func TestReadOnlyGit(t *testing.T) {
 			return nil
 		})
 	})
-	dead, err := New(dir)
+	dead, err := New(dir, Langs[0])
 	if err != nil || names(dead) != "a" {
 		t.Fatalf("dead = %v, %v; want a", dead, err)
+	}
+}
+
+func needVulture(t *testing.T) {
+	t.Helper()
+	if _, err := exec.LookPath("vulture"); err != nil {
+		t.Skip("vulture is not installed")
+	}
+}
+
+// In Python, a function the change stopped calling and an import it left over are new dead code;
+// what was dead before, what a test uses and what a decorator registers are not.
+func TestPython(t *testing.T) {
+	needVulture(t)
+	dir := gittest.Repo(t, map[string]string{
+		"app/core.py":        "def helper():\n    return 1\n\n\ndef old():\n    return 2\n\n\ndef tested():\n    return 3\n",
+		"app/main.py":        "from app.core import helper\n\n\ndef main():\n    return helper()\n\n\nif __name__ == '__main__':\n    main()\n",
+		"app/web.py":         "import flask\napp = flask.Flask(__name__)\n\n\n@app.route('/x')\ndef x():\n    return 'x'\n",
+		"tests/test_core.py": "from app.core import tested\n\n\ndef test_tested():\n    assert tested() == 3\n",
+		".venv/lib/junk.py":  "def nobody(): pass\n",
+		".gitignore":         ".venv/\n",
+	}, map[string]string{
+		"app/main.py": "import os\n\n\ndef main():\n    return 1\n\n\nif __name__ == '__main__':\n    main()\n",
+	})
+	dead, err := New(dir, Langs[1])
+	if err != nil {
+		t.Fatal(err)
+	}
+	var got []string
+	for _, f := range dead {
+		got = append(got, f.String())
+	}
+	want := "app/core.py:1: unused function 'helper'\napp/main.py:1: unused import 'os'"
+	if strings.Join(got, "\n") != want {
+		t.Fatalf("new dead code:\n%s\nwant:\n%s", strings.Join(got, "\n"), want)
+	}
+	var b strings.Builder
+	if code := Main(dir, []string{"app/main.py", "README.md"}, &b); code != ExitFindings || !strings.Contains(b.String(), "How to fix") {
+		t.Fatalf("Main: exit %d: %s", code, b.String())
+	}
+	os.WriteFile(filepath.Join(dir, "app/main.py"), []byte("def main(:\n"), 0o644)
+	b.Reset()
+	if code := Main(dir, []string{"app/main.py"}, &b); code != ExitFindings || !strings.Contains(b.String(), "does not parse") {
+		t.Fatalf("a syntax error is a finding: exit %d: %s", code, b.String())
+	}
+}
+
+// A missing analyser is unchecked, never passed.
+func TestMissingAnalyserIsUnchecked(t *testing.T) {
+	dir := gittest.Repo(t, map[string]string{"a.py": "x = 1\n"}, nil)
+	t.Setenv("PATH", "")
+	var b strings.Builder
+	if code := Main(dir, []string{"a.py"}, &b); code != ExitUnavailable || !strings.Contains(b.String(), "vulture is not installed") {
+		t.Fatalf("exit %d: %s", code, b.String())
 	}
 }

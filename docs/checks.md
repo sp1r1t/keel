@@ -29,7 +29,7 @@ A check that cannot run never blocks the agent, and never counts as passed eithe
 
 is the one setup command of a project for plans and runs. From what it finds, it writes:
 
-- `.keel/checks.json`: ESLint and Prettier in `node_modules/.bin`, a Go module, the code health checks (complexity and duplication, and in a Go project dead code at the gate);
+- `.keel/checks.json`: ESLint and Prettier in `node_modules/.bin`, a Go module, the code health checks (complexity and duplication, and in a Go or Python project dead code at the gate);
 - `.keel/setup`: the install command for `keel run`'s worktree (`npm ci`);
 - the gate goals `workflow-serial-gate` and `workflow-final-gate` in the makefile (created if there is none), for Node, Go, Python and Rust. Goals that exist are never changed.
 - the toolchain's generated folders in `.gitignore` (created if there is none): `node_modules/` for Node, `target/` for Rust, `__pycache__/`, `.venv/` and `.pytest_cache/` for Python. Entries that exist are kept.

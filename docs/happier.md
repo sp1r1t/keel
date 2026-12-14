@@ -12,6 +12,51 @@ related: [sandboxes, broker, security, accounts]
 
 With Keel, **Happier stays on the host and only the agent runs in the sandbox.** Happier starts Claude through `keel-claude` instead of `claude`, and `keel-claude` runs Claude in the folder's sandbox. Happier talks to Claude over stdin and stdout as usual, so the app works the same.
 
+## Overview
+
+**Keel works without Happier.** Sandboxes, budgets, plans and runs, checks and the registry live on the machine. Happier is an optional front end: it lets you see and steer the agents from the Happier app.
+
+### What Happier provides
+
+Happier is a separate product: an app (phone and web) and a program on each computer, joined through Happier's server under your Happier account.
+
+- **The app:** your sessions on all machines, a chat with each, starting new ones, push notifications.
+- **On each computer:** the `happier` command, which starts a session in the terminal that the app can also steer; a background service (the daemon) that starts sessions when the app asks; `happier session create|send|status|stop|archive|resume|history`; `happier notify` for push notifications.
+- **Launch profiles:** saved settings in the app, mostly environment variables, applied when a session starts, on every machine of the account.
+- **Two variables Keel relies on:** `HAPPIER_CLAUDE_PATH`, the program Happier starts instead of `claude`, and `HAPPIER_SESSION_ID`, which Happier gives each session.
+- **An MCP server per session:** tools for the agent, such as setting its title or goal, and `action_execute`, the entry to all of Happier's actions, including starting a session on another machine.
+
+### Where Keel and Happier meet
+
+Keel has no Happier setting of its own: it uses the `happier` command if the machine has one, and the session ID if a session has one.
+
+1. **Starting:** Happier starts `keel-claude` instead of `claude`, so the agent runs in the folder's sandbox. A launch profile does this, or `keel start --happier` (see [Setting it up](#setting-it-up)).
+2. **Restarting:** when Happier restarts a stopped session it forgets how the session was started. `keel happier install` makes the daemon start `keel-claude-auto`, which puts Keel's sessions back into their sandbox (see [Restarts](#restarts-keel-happier-install)).
+3. **Happier's tools:** the session's MCP server reaches the sandbox only through Keel's broker, and only the title and goal tools get through (see [Happier's MCP tools](#happiers-mcp-tools)).
+4. **Transcripts:** the agent writes its conversation inside the sandbox; `keel-claude` links it into the host's Claude folder, where Happier reads it to show and resume the session.
+5. **Waking:** the budget hook passes the session's Happier ID to the broker, which accepts it only from the sandbox it was registered for. When budget is free again, the broker sends Keel's fixed text with `happier session send` (see [budget](budget.md)).
+6. **Notifications:** for a session that needs you, or one not run through Happier, the broker sends a push notification with `happier notify`.
+
+One rule runs through all of them: **Happier's login never enters a sandbox** (next section).
+
+### Without Happier
+
+You lose the app, waking (a waiting session waits until you type `continue` in its terminal), push notifications, and the title and goal tools. Everything else works the same; Keel logs the Happier calls that fail and carries on.
+
+### A new machine
+
+1. Install Keel: `make install-cli`, `keel init`, `make keel-image`, `keel broker init && keel broker install`, `keel account add` (see [install](install.md)).
+2. Install Happier and pair the machine: `happier setup`. For sessions started from the app, also its background service (`happier service`).
+3. `keel happier install`, then restart the daemon, so restarted sessions stay in their sandbox.
+4. Start sessions with a launch profile that sets `HAPPIER_CLAUDE_PATH=~/.local/bin/keel-claude`, or with `keel start --happier` on that machine.
+
+A launch profile applies to every machine of the account: on a machine without Keel, a session with it fails with "executable not found".
+
+### Not proven yet
+
+- A clean install on a second machine, with or without Happier, and Happier on macOS.
+- Whether a launch profile's own variables reach Claude when the app starts a session. A terminal-started Happier passes Claude only a few variables, which is why `keel start --happier` uses a launcher script.
+
 ## Why not Happier inside the sandbox
 
 A machine paired with Happier holds a login for your whole Happier account. With it, a program can do anything the app can:

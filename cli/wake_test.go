@@ -3,6 +3,7 @@ package main
 import (
 	"database/sql"
 	"encoding/json"
+	"errors"
 	"os"
 	"path/filepath"
 	"strings"
@@ -158,5 +159,61 @@ func TestRegistryMigratesOldSchema(t *testing.T) {
 	db.Close()
 	if s := session(t, "old"); s.Happier != "" || s.WokenAt != 0 {
 		t.Errorf("migrated row %+v", s)
+	}
+}
+
+func TestArchivedHappierSessionEnds(t *testing.T) {
+	e := newPoolEnv(t, poolConfig)
+	calls := recordHappier(t)
+	runHappier = func(args ...string) error {
+		*calls = append(*calls, args)
+		if args[0] == "session" && args[2] == "happier-gone" {
+			return errors.New("happier session: exit status 1: x session_archived")
+		}
+		return nil
+	}
+	setUse(96)
+	e.callAs("m1", "main", "happier-gone")
+	e.callAs("m2", "main", "happier-m2")
+	setUse(50)
+	wakeDue(time.Now())
+	if s := session(t, "m1"); s.State != "ended" || !strings.Contains(s.Reason, "archived") {
+		t.Errorf("archived session %+v", s)
+	}
+	// The next in line is woken in the same pass, and the ended one is not tried again.
+	if s := session(t, "m2"); s.State != "woken" {
+		t.Errorf("next in line %+v", s)
+	}
+	n := len(*calls)
+	wakeDue(time.Now().Add(wakeSpacing + time.Minute))
+	for _, c := range (*calls)[n:] {
+		if strings.Contains(strings.Join(c, " "), "happier-gone") {
+			t.Errorf("archived session tried again: %v", c)
+		}
+	}
+	// Resumed after all: running again.
+	e.callAs("m1", "main", "")
+	if s := session(t, "m1"); s.State != "running" {
+		t.Errorf("resumed session %+v", s)
+	}
+}
+
+func TestUnclaimedSessionEnds(t *testing.T) {
+	e := newPoolEnv(t, poolConfig)
+	calls := recordHappier(t)
+	setUse(96)
+	e.call("main", "")
+	setUse(10)
+	wakeDue(time.Now())
+	if len(*calls) != 1 || (*calls)[0][0] != "notify" {
+		t.Fatalf("calls %v", *calls)
+	}
+	wakeDue(time.Now().Add(unclaimedAfter - time.Minute))
+	if s := session(t, e.session); s.State != "waiting" {
+		t.Errorf("ended too early: %+v", s)
+	}
+	wakeDue(time.Now().Add(unclaimedAfter + time.Minute))
+	if s := session(t, e.session); s.State != "ended" || !strings.Contains(s.Reason, "not resumed") {
+		t.Errorf("unclaimed session %+v", s)
 	}
 }

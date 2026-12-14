@@ -23,6 +23,9 @@ const (
 	wakeRoomFactor = 3                // wake when this many starting limits fit in the account's room
 	wakeSpacing    = 10 * time.Minute // between two wakes on one account, so the first one's use shows
 	happierTimeout = 60 * time.Second
+	// unclaimedAfter ends a session Happier does not run once the user has had this long since the
+	// notification to resume it. A later hook call makes it running again.
+	unclaimedAfter = 24 * time.Hour
 )
 
 var happierID = regexp.MustCompile(`^[A-Za-z0-9_-]{8,64}$`)
@@ -241,6 +244,10 @@ func wakeDue(now time.Time) {
 	last := lastWakes()
 	done := map[string]bool{} // accounts that woke a session, or whose first in line has no room
 	for _, s := range list {
+		if s.Happier == "" && s.NotifiedAt > 0 && now.Sub(time.Unix(s.NotifiedAt, 0)) > unclaimedAfter {
+			endSession(s, fmt.Sprintf("not resumed within %s of the notification", unclaimedAfter), now)
+			continue
+		}
 		acct, ok := c.Accounts[s.Account]
 		if !ok || acct.USDPerPct <= 0 || s.BaseUSD <= 0 {
 			continue
@@ -268,6 +275,12 @@ func wakeDue(now time.Time) {
 		msg := fmt.Sprintf("Keel budget: budget is available again. The account has room for about %.0f%% of a Pro window; this session has used %.1f%% of its %.1f%% limit in the current window, and gets more as it goes while the account has room. Continue from your handoff note.",
 			roomPro, c.proPct(used), c.proPct(limit))
 		if err := runHappier("session", "send", s.Happier, msg); err != nil {
+			if happierGone(err) {
+				// Archived or deleted in Happier: nobody will continue it there, and retrying every
+				// minute only fills the log. The next in line may take its place.
+				endSession(s, "its Happier session "+s.Happier+" is archived or gone", now)
+				continue
+			}
 			fmt.Fprintln(os.Stderr, "keel broker: waking", shortID(s.ID)+":", err)
 			continue
 		}
@@ -276,4 +289,17 @@ func wakeDue(now time.Time) {
 		last[s.Account] = now.Unix()
 		done[s.Account] = true
 	}
+}
+
+// endSession stops waiting for a session: it is no longer woken or counted as waiting. A hook call
+// from it later makes it running again.
+func endSession(s RegistrySession, why string, now time.Time) {
+	markSession(s.ID, `state = 'ended', reason = ?`, why)
+	addEvent(s.ID, "ended", s.UsedUSD, why, now)
+}
+
+// happierGone says whether a happier error means the session no longer exists to be messaged.
+func happierGone(err error) bool {
+	msg := err.Error()
+	return strings.Contains(msg, "session_archived") || strings.Contains(msg, "session_not_found") || strings.Contains(msg, "not_found")
 }

@@ -94,22 +94,62 @@ func Scan(dir string, minTokens int) ([]Clone, error) {
 		return nil, err
 	}
 	defer os.RemoveAll(out)
-	args := []string{"--min-tokens", strconv.Itoa(minTokens), "--ignore-identifiers",
-		"--reporters", "json", "--output", out, "--no-tips"}
-	if hasHead(dir) {
-		args = append(args, "--baseline-from-ref", "HEAD")
+	common := []string{"--min-tokens", strconv.Itoa(minTokens), "--ignore-identifiers", "--no-tips"}
+	args := append(common, "--reporters", "json", "--output", out)
+	baseline := hasHead(dir)
+	if baseline {
+		// jscpd's own --baseline-from-ref checks HEAD out as a git worktree, which writes into the
+		// repository's .git, and that is read-only in a sandbox. So HEAD is exported into a temporary
+		// folder, which only reads .git, and its clones become the baseline file.
+		base := filepath.Join(out, "head")
+		if err := exportHead(dir, base); err != nil {
+			return nil, fmt.Errorf("%w: %v", errUnavailable, err)
+		}
+		file := filepath.Join(out, "baseline.json")
+		if err := jscpd(base, append(common, "--baseline", file, "--update-baseline", "--reporters", "silent")); err != nil {
+			return nil, err
+		}
+		args = append(args, "--baseline", file)
 	}
-	var errb bytes.Buffer
-	cmd := exec.Command("jscpd", append(args, ".")...)
-	cmd.Dir, cmd.Stdout, cmd.Stderr = dir, io.Discard, &errb
-	if err := cmd.Run(); err != nil {
-		return nil, fmt.Errorf("%w: jscpd failed: %v: %s", errUnavailable, err, strings.TrimSpace(errb.String()))
+	if err := jscpd(dir, args); err != nil {
+		return nil, err
 	}
 	b, err := os.ReadFile(filepath.Join(out, "jscpd-report.json"))
 	if err != nil {
 		return nil, fmt.Errorf("%w: jscpd wrote no report: %v", errUnavailable, err)
 	}
-	return parse(b, hasHead(dir))
+	return parse(b, baseline)
+}
+
+// jscpd scans the folder dir.
+func jscpd(dir string, args []string) error {
+	var errb bytes.Buffer
+	cmd := exec.Command("jscpd", append(args, ".")...)
+	cmd.Dir, cmd.Stdout, cmd.Stderr = dir, io.Discard, &errb
+	if err := cmd.Run(); err != nil {
+		return fmt.Errorf("%w: jscpd failed: %v: %s", errUnavailable, err, strings.TrimSpace(errb.String()))
+	}
+	return nil
+}
+
+// exportHead writes the files of dir as HEAD has them into to, without writing to the repository.
+func exportHead(dir, to string) error {
+	if err := os.MkdirAll(to, 0o755); err != nil {
+		return err
+	}
+	var archive, errb bytes.Buffer
+	git := exec.Command("git", "archive", "--format=tar", "HEAD:./")
+	git.Dir, git.Stdout, git.Stderr = dir, &archive, &errb
+	if err := git.Run(); err != nil {
+		return fmt.Errorf("git archive of HEAD failed: %v: %s", err, strings.TrimSpace(errb.String()))
+	}
+	errb.Reset()
+	tar := exec.Command("tar", "-x", "-C", to)
+	tar.Stdin, tar.Stderr = &archive, &errb
+	if err := tar.Run(); err != nil {
+		return fmt.Errorf("unpacking HEAD failed: %v: %s", err, strings.TrimSpace(errb.String()))
+	}
+	return nil
 }
 
 func hasHead(dir string) bool {
@@ -240,7 +280,7 @@ func Main(dir string, args []string, w io.Writer) int {
 	}
 	clones, err := Scan(dir, minTokens)
 	if err != nil {
-		fmt.Fprintf(w, "a tool is missing: %s\n", strings.TrimPrefix(err.Error(), errUnavailable.Error()+": "))
+		fmt.Fprintf(w, "could not run: %s\n", strings.TrimPrefix(err.Error(), errUnavailable.Error()+": "))
 		return ExitUnavailable
 	}
 	found := Findings(clones, rels)

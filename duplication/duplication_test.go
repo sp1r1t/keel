@@ -73,6 +73,26 @@ func TestOldCopyIsNotAFinding(t *testing.T) {
 	}
 }
 
+// In a sandbox the repository's .git is read-only: comparing with HEAD must only read it.
+func TestReadOnlyGitStillComparesWithHead(t *testing.T) {
+	needJscpd(t)
+	dir := repo(t, map[string]string{"a.go": "package a\n\n" + process, "b.go": "package a\n\n" + renamed},
+		map[string]string{"c.go": "package a\n\n" + strings.ReplaceAll(process, "process", "again")})
+	gitDir := filepath.Join(dir, ".git")
+	if out, err := exec.Command("chmod", "-R", "a-w", gitDir).CombinedOutput(); err != nil {
+		t.Fatal(err, string(out))
+	}
+	t.Cleanup(func() { exec.Command("chmod", "-R", "u+w", gitDir).Run() })
+	out, code := run(t, dir, "b.go")
+	if code != 0 {
+		t.Fatalf("b.go holds only an old copy; exit %d:\n%s", code, out)
+	}
+	out, code = run(t, dir, "c.go")
+	if code != ExitFindings || !strings.Contains(out, "c.go:1-19 is a copy of a.go") {
+		t.Fatalf("c.go is a new copy; exit %d:\n%s", code, out)
+	}
+}
+
 func TestWithoutCommitsEveryCopyIsNew(t *testing.T) {
 	needJscpd(t)
 	dir := t.TempDir()

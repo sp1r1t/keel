@@ -42,7 +42,7 @@ RUN set -eux; \
 ENV PATH=/usr/local/go/bin:$PATH
 
 # The code health check (host complexity, see design/quality-checks.md): lizard, pinned, measures
-# lines, parameters, nesting and cyclomatic complexity in about twenty languages; Go is measured
+# cognitive complexity, lines, parameters and nesting in about twenty languages; Go is measured
 # inside host. Installed under /usr/local/lib, which the sandbox may read (not /opt). No venv,
 # 12 MB: lizard 1.26 imports pygments at start, so it cannot be left out.
 ARG LIZARD_VERSION=1.26.1

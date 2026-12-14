@@ -72,7 +72,8 @@ var ErrUnavailable = errors.New("complexity cannot be measured here")
 type plan map[Adapter][]Metric
 
 // planFor picks, for each limited metric, the first adapter that handles the extension and provides
-// it. Cyclomatic complexity is measured only where no adapter provides cognitive complexity. A metric
+// it. Cyclomatic complexity is measured only where cognitive complexity is not limited or no adapter
+// provides it. A metric
 // no adapter provides for the extension is not checked; one whose adapter is not available is an
 // ErrUnavailable.
 func planFor(ext string, limits Limits) (plan, error) {
@@ -91,7 +92,7 @@ func planFor(ext string, limits Limits) (plan, error) {
 		if _, ok := limits[m]; !ok {
 			continue
 		}
-		if m == Cyclomatic && owner(Cognitive) != nil {
+		if _, cog := limits[Cognitive]; m == Cyclomatic && cog && owner(Cognitive) != nil {
 			continue
 		}
 		a := owner(m)

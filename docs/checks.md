@@ -65,7 +65,7 @@ The `complexity` check holds every function an agent changes to a fixed standard
      "run": ["host", "complexity", "--cognitive", "15", "--cyclomatic", "10", "--lines", "60",
              "--params", "6", "--nesting", "3", "{file}"]}
 
-- **Cognitive complexity** counts branches, and charges more for each level of nesting, so it measures how hard a function is to read. Go is measured inside `host` (gocognit). Languages without a cognitive measure yet, such as C, JavaScript and TypeScript, are held to `--cyclomatic` instead, from lizard (a `switch` counts once).
+- **Cognitive complexity** counts branches, and charges more for each level of nesting, so it measures how hard a function is to read. Go is measured inside `host` (gocognit); about twenty other languages, among them TypeScript, JavaScript, Python and C, by lizard. `--cyclomatic` (plain branch count, a `switch` counted once) applies only when a check gives no `--cognitive` limit.
 - **Lines, parameters and nesting** come from the syntax tree for Go and from lizard for about twenty other languages.
 - **Only what changed since the last commit is judged.** A new function must be within the standard. A changed function that was within it must stay within it. A changed function that was already above it must not get worse. Functions nobody touched are not looked at.
 - **The standard is fixed:** it never tightens or loosens by itself. You change it by editing the numbers in the check.

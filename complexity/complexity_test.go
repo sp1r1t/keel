@@ -192,7 +192,7 @@ func TestMissingToolIsUnavailable(t *testing.T) {
 	if _, err := Check(dir, "a.c", Limits{Cyclomatic: 10, Lines: 60}, false); err == nil || !strings.Contains(err.Error(), ErrUnavailable.Error()) {
 		t.Fatal(err)
 	}
-	if p := Doctor([]string{".c", ".go", ".md"}, Limits{Cognitive: 10, Cyclomatic: 10}); len(p) != 1 || !strings.Contains(p[0], ".c files need lizard for cyclomatic") {
+	if p := Doctor([]string{".c", ".go", ".md"}, Limits{Cognitive: 10, Cyclomatic: 10}); len(p) != 1 || !strings.Contains(p[0], ".c files need lizard for cognitive") {
 		t.Fatal(p)
 	}
 }
@@ -209,8 +209,29 @@ func TestCWithLizard(t *testing.T) {
 	for _, f := range fs {
 		got = append(got, f.String())
 	}
-	if len(fs) != 2 || fs[0].Function != "deep" || fs[0].Metric != Cyclomatic || fs[1].Metric != Nesting {
-		t.Fatalf("want cyclomatic and nesting for deep, and cognitive not measured, got %v", got)
+	// Cognitive: if 1, for 2, if 3, and the new if 4, so 6 before and 10 after. Cyclomatic is not
+	// measured, because lizard knows cognitive complexity.
+	if len(fs) != 2 || fs[0].Function != "deep" || fs[0].Metric != Cognitive || fs[0].Value != 10 || fs[0].Was != 6 || fs[1].Metric != Nesting {
+		t.Fatalf("want cognitive 10 (was 6) and nesting for deep, got %v", got)
+	}
+}
+
+// Python and TypeScript get cognitive complexity from lizard, with the same numbers as Sonar's rule:
+// each branch costs 1 more for each level it is nested in.
+func TestCognitiveForPythonAndTypeScript(t *testing.T) {
+	if _, err := exec.LookPath("lizard"); err != nil {
+		t.Skip("lizard is not installed")
+	}
+	files := map[string]string{
+		"a.py": "def f(items, limit):\n    for i in items:\n        if i > limit:\n            if i % 2:\n                return i\n    return 0\n",
+		"a.ts": "function f(items: number[], limit: number): number {\n  for (const i of items) {\n    if (i > limit) {\n      if (i % 2) {\n        return i;\n      }\n    }\n  }\n  return 0;\n}\n",
+	}
+	dir := repo(t, nil, files)
+	for name := range files {
+		fs := check(t, dir, name, Limits{Cognitive: 5}, false)
+		if len(fs) != 1 || fs[0].Metric != Cognitive || fs[0].Value != 6 {
+			t.Fatalf("%s: want cognitive 6 (for 1, if 2, if 3), got %v", name, fs)
+		}
 	}
 }
 

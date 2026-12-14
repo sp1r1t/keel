@@ -17,9 +17,9 @@ Differences found while building steps 8 to 11:
 - **The tool check is `host check --preflight`**, run by `keel run` in the factory floor, not a `keel checks doctor` on the host: the host's tools say nothing about the sandbox's. `host complexity --doctor` shows the adapters.
 - **`host complexity` runs inside the program** that runs the checks (`checks.Internal`), so `keel checks run` measures on the host as well as in the sandbox.
 - **Go needs no lizard:** the Go adapter counts lines, parameters and nesting from the syntax tree, and links gocognit as a library (the module now needs `golang.org/x/tools`).
-- **No clang-tidy.** It was built as the C adapter, but adds about 440 MB to the image; the limit for one addition is 10 MB, and more needs your approval. C is measured by lizard, with cyclomatic complexity like JS/TS, until a small cognitive measure for C exists.
+- **No clang-tidy.** It was built as the C adapter, but adds about 440 MB to the image; the limit for one addition is 10 MB, and more needs your approval. C is measured by lizard, which has its own cognitive complexity (see below).
 - **Lizard is 12 MB in the image**: installed without a venv under `/usr/local/lib`, which the sandbox may read (it may not read `/opt`). pygments stays: lizard 1.26 imports it at start, and without it lizard does not run at all. gocognit adds 1.6 MB to `host` (9.8 to 11.4 MB).
-- **JS/TS has no cognitive adapter yet**: lizard's cyclomatic complexity stands in. The default standard has `--cyclomatic 10`, which applies only to files without a cognitive measure.
+- **Lizard measures cognitive complexity too** (`-Ecognitive`, in lizard since 1.17), for every language it reads, at no extra size. On keel's Go code it gives the same value as gocognit for 88% of functions; every function it puts above 15, gocognit does too. The differences are closures, which lizard measures as functions of their own. Go stays with gocognit; TS, JS, Python, C and the rest use lizard. `--cyclomatic` now applies only to a check without a `--cognitive` limit.
 
 ## Purpose
 
@@ -182,7 +182,7 @@ One check, one wrapper, one adapter per language. Workers and projects do not ne
                          5. apply the rules above, print findings with a hint
                                          |
              Go: gocognit (library, built in)         all others: lizard
-             cognitive, lines, params, nesting        cyclomatic, lines, params, nesting
+             cognitive, lines, params, nesting        cognitive, lines, params, nesting
 
 An adapter only measures:
 
@@ -212,11 +212,8 @@ Everything the adapters share is in the core, written once:
 | Language | Adapter | Notes |
 |---|---|---|
 | Go | gocognit | Also a Go library: compiled into `host`, no extra binary. Counts closures into the enclosing function, with a nesting charge; right for a callback full of logic, too high for a table of small closures (the exception comment). |
-| C | lizard, cyclomatic | clang-tidy's `readability-function-cognitive-complexity` was built and removed: 440 MB, over the 10 MB limit. |
-| JS/TS | `eslint-plugin-sonarjs` (`cognitive-complexity`) or rust-code-analysis | sonarjs needs ESLint and the plugin installed in the project. rust-code-analysis is one binary for JS/TS, Rust, C/C++ and Python; check how well it is maintained before relying on it. |
-| Rust | rust-code-analysis | clippy's `cognitive_complexity` is in the nursery group, which the Rust team considers unreliable, and needs a cargo build. |
-| Kotlin, Python | detekt `CognitiveComplexMethod`, complexipy | Later. detekt needs a JVM. |
-| All | lizard | Lines and parameters; cyclomatic complexity (with `-Emodified`, a `switch` counts once) where no cognitive adapter exists. Python, about 20 languages. |
+| All others (TS, JS, Python, C, Rust, Kotlin, …) | lizard `-Ecognitive` | Cognitive complexity, lines, parameters, nesting, about 20 languages. Measures a closure as a function of its own. clang-tidy was built for C and removed (440 MB); sonarjs, rust-code-analysis, detekt and complexipy are no longer needed for this. |
+| All | lizard `-Emodified` | Cyclomatic complexity (a `switch` counts once), only for a check without a `--cognitive` limit. |
 
 Not chosen: SonarQube. It needs a server (Java, about 2 GB), the free edition does not analyse branches, which is all `keel run` produces, and it scans the whole project, not one file. Its rules for JS/TS are available without it through sonarjs.
 

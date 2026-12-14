@@ -48,8 +48,9 @@ Options:
                   sandbox already has, else the default account. Switching ends the
                   login of sessions still running in the sandbox
   --profile <p>   broker profile (see keel broker status), default android
-  --recreate      delete and create the sandbox again (picks up a new image,
-                  new mounts or a new policy); the agent home is kept
+  --recreate      delete and create the sandbox again (picks up new mounts or a
+                  new policy); the agent home is kept. A sandbox older than the
+                  image is created again by itself when no session runs in it
   -- <command>    run this instead of claude, for example: -- bash
   --happier       run the planning room as a Happier session, so it shows up in
                   the Happier app and Keel can wake it with a message. Starts

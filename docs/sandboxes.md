@@ -41,7 +41,7 @@ related: [sessions, accounts, agent-homes, orchestrator, security]
 
 - `keel stop`: stops the sandbox. Its processes end; files and history stay. The next `keel start` brings it back.
 - `keel delete`: deletes the sandbox and its broker registration. The agent home (history, settings) stays, so a new sandbox for the same folder continues where this one left off.
-- `keel start --recreate`: deletes and creates it again. Needed after a new image, new mounts or a new policy, which are fixed at creation.
+- `keel start --recreate`: deletes and creates it again. Needed after new mounts or a new policy, which are fixed at creation. A sandbox created before the current image, or without an agent CLI this Keel version mounts, is created again by the next start on its own when no session runs in it; while sessions run, the start says so and leaves it.
 - The login is not part of the sandbox: it is attached per session (see [accounts](accounts.md)), so switching accounts needs no `--recreate`.
 
 ## Platforms

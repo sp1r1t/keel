@@ -183,7 +183,13 @@ allowed end your reply with the command that would allow it, alone in a fenced c
 2. **Cross-phase dependencies**: which phases need an earlier one, and why.
 3. **Shared files**: two steps that write one file never run at one time. Put them in one group with a
    dependency between them, or in two groups, and fill in `Written also by` for both.
-4. **The groups.** **A group exists so that the tree is green at its end.** It is the smallest set of
+4. **Shared logic**: steps that run at one time cannot see each other's code, so each writes its own
+   copy of what they both need: a parser, a format, a validation. Where two or more steps need the same
+   logic, give it a step of its own before them, in its own file (`expense.go` with `parseExpense`), and
+   make them depend on it. That step names the shared function and its error texts, and the later steps
+   say to call it. The post-plan `/simplify` does not repair this afterwards: two copies whose error
+   texts differ cannot be merged without changing behaviour, so it leaves them.
+5. **The groups.** **A group exists so that the tree is green at its end.** It is the smallest set of
    steps after which the gate can answer green. One gate runs after each group, so the groups ARE the
    gate placement.
    - A group is not "the steps that can run at one time". A step that renames a function leaves the

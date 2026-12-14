@@ -37,7 +37,8 @@ nothing reaches your agent session while it runs.
      agent; steps it names are sent back; at most two rounds, then the run halts
   5. when a gate is green the group is committed to the branch
   6. after the last group the post-plan hooks run, one agent each (default /simplify; see
-     keel run hooks); then the final gate runs, then a read-only check agent tries to refute the claim of every step
+     keel run hooks), and their edits get a commit of their own; then the final gate runs,
+     then a read-only check agent tries to refute the claim of every step
   7. a report is printed and written to <plan>.report.md; progress goes to <plan>.progress.jsonl
 
 Keel never merges and never pushes: the branch is yours to review.
@@ -455,6 +456,7 @@ func (r *planRun) overBudget() bool {
 
 func (r *planRun) execute(ctx context.Context, complete map[string]bool) error {
 	var lastGroup string
+	hooks := r.postPlanHookList()
 	for gi, g := range r.sc.Groups {
 		stages, err := planpkg.DeriveStages(g, r.sc.Dependencies)
 		if err != nil {
@@ -498,10 +500,11 @@ func (r *planRun) execute(ctx context.Context, complete map[string]bool) error {
 			continue
 		}
 		lastGroup = g.Name
-		last := gi == len(r.sc.Groups)-1
-		if last {
+		if gi == len(r.sc.Groups)-1 && len(hooks) == 0 {
 			break // the final gate below stands in for the gate after the last group
 		}
+		// With post-plan hooks, the last group is gated and committed on its own too, so the
+		// hooks' edits get a commit of their own that can be reviewed apart.
 		if err := r.gateWithRepair(ctx, g.Name, r.opts.gate, false, todo); err != nil {
 			return err
 		}
@@ -510,11 +513,17 @@ func (r *planRun) execute(ctx context.Context, complete map[string]bool) error {
 	if lastGroup == "" {
 		return nil
 	}
-	r.runPostPlanHooks(ctx)
+	for _, h := range hooks {
+		r.runHook(ctx, h, r.sentFiles())
+	}
 	if err := r.gateWithRepair(ctx, lastGroup, r.opts.finalGate, true, r.sent); err != nil {
 		return err
 	}
-	r.commit("group " + lastGroup)
+	if len(hooks) > 0 {
+		r.commit("post-plan hooks (/" + strings.Join(hooks, ", /") + ")")
+	} else {
+		r.commit("group " + lastGroup)
+	}
 	if r.opts.noCheck {
 		r.logf("no check agent (--no-check)")
 		return nil
@@ -906,23 +915,25 @@ type checkAnswer struct {
 	PlanFaults []PlanFault `json:"planFaults"`
 }
 
-// runPostPlanHooks starts one agent per post-plan hook, in order, after the last group and before
-// the final gate, so the gate and the check agent judge their changes too. Each may write only the
-// files the run's steps owned. A hook that fails or gives no usable answer is reported; it never
-// stops the run.
-func (r *planRun) runPostPlanHooks(ctx context.Context) {
+// postPlanHookList returns the post-plan hooks this run will start, one agent each, after the last
+// group and before the final gate, so the gate and the check agent judge their changes too. Each
+// may write only the files the run's steps owned. A hook that fails or gives no usable answer is
+// reported; it never stops the run.
+func (r *planRun) postPlanHookList() []string {
 	if r.opts.noHooks {
 		r.logf("no post-plan hooks (--no-hooks)")
-		return
-	}
-	if len(r.sent) == 0 {
-		return
+		return nil
 	}
 	hooks, _, err := postPlanHooks(r.repo)
 	if err != nil {
 		r.logf("post-plan hooks: %v", err)
-		return
+		return nil
 	}
+	return hooks
+}
+
+// sentFiles are the files of the steps this run sent to agents, each once.
+func (r *planRun) sentFiles() []string {
 	var files []string
 	seen := map[string]bool{}
 	for _, s := range r.sent {
@@ -933,9 +944,7 @@ func (r *planRun) runPostPlanHooks(ctx context.Context) {
 			}
 		}
 	}
-	for _, name := range hooks {
-		r.runHook(ctx, name, files)
-	}
+	return files
 }
 
 func (r *planRun) runHook(ctx context.Context, name string, files []string) {

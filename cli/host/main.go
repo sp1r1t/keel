@@ -17,6 +17,7 @@ import (
 	"keel/boundary"
 	"keel/checks"
 	"keel/complexity"
+	"keel/deadcode"
 	"keel/duplication"
 )
 
@@ -30,6 +31,7 @@ Usage:
                        125 a check could not run. --preflight: only say what is missing for them
   host complexity ...  the code health check (host complexity --help)
   host duplication ... new copies of code (host duplication --help)
+  host deadcode ...    Go functions a change left unused (host deadcode --help)
 
 The broker runs the command in the current folder, on the host, if this
 sandbox's profile allows it. Full output goes to a log file in the project
@@ -162,6 +164,7 @@ func main() {
 	}
 	complexity.Register(sharedChecks())
 	duplication.Register()
+	deadcode.Register()
 	switch args[0] {
 	case "--hook":
 		hook()
@@ -174,6 +177,9 @@ func main() {
 	case "duplication":
 		cwd, _ := os.Getwd()
 		os.Exit(duplication.Main(cwd, args[1:], os.Stdout))
+	case "deadcode":
+		cwd, _ := os.Getwd()
+		os.Exit(deadcode.Main(cwd, args[1:], os.Stdout))
 	}
 	if args[0] == "--tail" {
 		if len(args) < 3 {

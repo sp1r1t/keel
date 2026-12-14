@@ -48,7 +48,13 @@ func Sets(dir, shared string) (sets []*File, root string, err error) {
 func RunFiles(root string, rels []string, sets []*File) (string, int) {
 	var failed, unchecked []string
 	ordered := Ordered(sets)
+	gate := map[string][]string{} // the files of each gate check, deleted ones included
 	for _, rel := range rels {
+		for _, c := range ordered {
+			if c.AtGate() && c.Applies(rel) {
+				gate[c.ID] = append(gate[c.ID], rel)
+			}
+		}
 		if _, err := os.Stat(filepath.Join(root, rel)); errors.Is(err, os.ErrNotExist) {
 			if !knownToGit(root, rel) {
 				unchecked = append(unchecked, fmt.Sprintf("%s: not found, and git does not know it, so it was not checked", rel))
@@ -56,7 +62,7 @@ func RunFiles(root string, rels []string, sets []*File) (string, int) {
 			continue
 		}
 		for _, c := range ordered {
-			if !c.Applies(rel) {
+			if !c.Applies(rel) || c.AtGate() {
 				continue
 			}
 			o := RunCheck(root, rel, c)
@@ -66,6 +72,19 @@ func RunFiles(root string, rels []string, sets []*File) (string, int) {
 			case o.Failed:
 				failed = append(failed, fmt.Sprintf("Check %q failed on %s. Command: %s\n\n%s", c.ID, rel, strings.Join(o.Command, " "), Trim(o.Output)))
 			}
+		}
+	}
+	for _, c := range ordered {
+		files := gate[c.ID]
+		if len(files) == 0 {
+			continue
+		}
+		o := RunCheckFiles(root, files, c)
+		switch {
+		case o.Unchecked != "":
+			unchecked = append(unchecked, fmt.Sprintf("check %q on the %d changed files: %s", c.ID, len(files), o.Unchecked))
+		case o.Failed:
+			failed = append(failed, fmt.Sprintf("Check %q failed on the changed files. Command: %s\n\n%s", c.ID, shortCommand(o.Command), Trim(o.Output)))
 		}
 	}
 	var b strings.Builder
@@ -206,4 +225,12 @@ func findProgram(root, prog string) error {
 		return fmt.Errorf("%s is not installed here", prog)
 	}
 	return nil
+}
+
+// shortCommand is a command for a report, with a long list of files cut short.
+func shortCommand(argv []string) string {
+	if len(argv) > 8 {
+		return strings.Join(argv[:8], " ") + fmt.Sprintf(" ... (%d more)", len(argv)-8)
+	}
+	return strings.Join(argv, " ")
 }

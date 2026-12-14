@@ -28,7 +28,15 @@ type Check struct {
 	FailOnOutput bool     `json:"fail_on_output,omitempty"` // fail when the command prints anything, whatever its exit status
 	Format       bool     `json:"format,omitempty"`         // a formatter: runs before the other checks; every code file needs one
 	Timeout      int      `json:"timeout,omitempty"`        // seconds; 0 means DefaultTimeout
+	// When is "edit" (the default: after each edit, and again at the gate) or "gate": only at the
+	// gate, once, on all the files of the group it applies to, which {files} stands for. A check
+	// of the whole change, such as dead code, belongs there: in the middle of a step a function
+	// may not have its caller yet.
+	When string `json:"when,omitempty"`
 }
+
+// AtGate says whether the check runs only at the gate.
+func (c Check) AtGate() bool { return c.When == "gate" }
 
 // File is a checks file: the project's .keel/checks.json or the user's.
 type File struct {
@@ -72,6 +80,10 @@ func Parse(p string, b []byte) (*File, error) {
 			return nil, fmt.Errorf("%s: check %q has no run command", p, c.ID)
 		case c.Timeout < 0 || c.Timeout > maxTimeout:
 			return nil, fmt.Errorf("%s: check %q: timeout must be 1 to %d seconds", p, c.ID, maxTimeout)
+		case c.When != "" && c.When != "edit" && c.When != "gate":
+			return nil, fmt.Errorf("%s: check %q: when must be \"edit\" or \"gate\", not %q", p, c.ID, c.When)
+		case c.AtGate() && c.Format:
+			return nil, fmt.Errorf("%s: check %q: a formatter runs after each edit, not only at the gate", p, c.ID)
 		}
 		seen[c.ID] = true
 	}
@@ -224,10 +236,20 @@ type Outcome struct {
 // own, such as host complexity). ok is false for a command it does not know.
 var Internal func(dir string, argv []string) (out string, code int, ok bool)
 
-func subst(argv []string, file string) []string {
-	out := make([]string, len(argv))
-	for i, a := range argv {
-		out[i] = strings.ReplaceAll(a, "{file}", file)
+// subst puts the files into a command: an argument "{files}" becomes all of them, and "{file}" in
+// an argument the first.
+func subst(argv []string, files []string) []string {
+	first := ""
+	if len(files) > 0 {
+		first = files[0]
+	}
+	var out []string
+	for _, a := range argv {
+		if a == "{files}" {
+			out = append(out, files...)
+			continue
+		}
+		out = append(out, strings.ReplaceAll(a, "{file}", first))
 	}
 	return out
 }
@@ -303,15 +325,20 @@ func run(dir string, argv []string, timeout time.Duration) (out string, exit int
 
 // RunCheck runs one check on a file (rel is relative to root): its fix step first, then the check.
 func RunCheck(root, rel string, c Check) Outcome {
+	return RunCheckFiles(root, []string{rel}, c)
+}
+
+// RunCheckFiles runs one check once on several files, as the gate runs a check with "when": "gate".
+func RunCheckFiles(root string, rels []string, c Check) Outcome {
 	o := Outcome{Check: c}
 	timeout := time.Duration(c.Timeout) * time.Second
 	if c.Timeout == 0 {
 		timeout = DefaultTimeout * time.Second
 	}
 	if len(c.Fix) > 0 {
-		execute(root, subst(c.Fix, rel), timeout)
+		execute(root, subst(c.Fix, rels), timeout)
 	}
-	o.Command = subst(c.Run, rel)
+	o.Command = subst(c.Run, rels)
 	out, code, started, timedOut := run(root, o.Command, timeout)
 	switch {
 	case !started:
@@ -426,7 +453,7 @@ func Decide(data []byte, opt Options) (string, error) {
 	var report, unchecked []string
 	stuck := false
 	for _, c := range Ordered(sets) {
-		if !c.Applies(rel) {
+		if !c.Applies(rel) || c.AtGate() {
 			continue
 		}
 		o := RunCheck(root, rel, c)

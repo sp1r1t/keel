@@ -1122,15 +1122,6 @@ func (r *planRun) report() (terminal, markdown string) {
 	return rep.terminal(reportWidth(), style{color: colorWanted(false)}), rep.markdown()
 }
 
-func lastOfKind(lines []ProgressLine, run, kind string) *ProgressLine {
-	for i := len(lines) - 1; i >= 0; i-- {
-		if lines[i].Run == run && lines[i].Kind == kind {
-			return &lines[i]
-		}
-	}
-	return nil
-}
-
 func runStatus(args []string) error {
 	path, err := planPathArg(args)
 	if err != nil {

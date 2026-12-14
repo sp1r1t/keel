@@ -29,7 +29,7 @@ A check that cannot run never blocks the agent, and never counts as passed eithe
 
 is the one setup command of a project for plans and runs. From what it finds, it writes:
 
-- `.keel/checks.json`: ESLint and Prettier in `node_modules/.bin`, a Go module, the code health check;
+- `.keel/checks.json`: ESLint and Prettier in `node_modules/.bin`, a Go module, the code health checks (complexity and duplication, and in a Go project dead code at the gate);
 - `.keel/setup`: the install command for `keel run`'s worktree (`npm ci`);
 - the gate goals `workflow-serial-gate` and `workflow-final-gate` in the makefile (created if there is none), for Node, Go, Python and Rust. Goals that exist are never changed.
 - the toolchain's generated folders in `.gitignore` (created if there is none): `node_modules/` for Node, `target/` for Rust, `__pycache__/`, `.venv/` and `.pytest_cache/` for Python. Entries that exist are kept.
@@ -43,7 +43,7 @@ Run again, it keeps what exists and adds only what is missing. `keel start` in a
 - The check fails when the command exits non-zero. With `--fail-on-output` it fails when the command prints anything instead, whatever its exit status. Use that for tools that print findings and exit 0 (`gofmt -l`) or exit 1 when they find nothing (`rg`, `grep`).
 - `--timeout <seconds>`: default 20, at most 300.
 
-In the file, a check can also have `"fix"` (`--fix`), a command that runs first, for tools that repair what they report (`eslint --fix`, `prettier --write`), and `"exclude"`, globs of files to skip.
+In the file, a check can also have `"when": "gate"`: it then does not run after each edit, only once at each gate of a run, with `{files}` standing for all the group's changed files it applies to (deleted ones included). That is for checks of the whole change, such as dead code: in the middle of a step a new function may not have its caller yet. A formatter cannot be a gate check. A check can also have `"fix"` (`--fix`), a command that runs first, for tools that repair what they report (`eslint --fix`, `prettier --write`), and `"exclude"`, globs of files to skip.
 
 ## Formatters are required
 

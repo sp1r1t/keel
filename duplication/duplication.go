@@ -18,6 +18,7 @@ import (
 	"strings"
 
 	"keel/checks"
+	"keel/headcopy"
 )
 
 const (
@@ -96,13 +97,13 @@ func Scan(dir string, minTokens int) ([]Clone, error) {
 	defer os.RemoveAll(out)
 	common := []string{"--min-tokens", strconv.Itoa(minTokens), "--ignore-identifiers", "--no-tips"}
 	args := append(common, "--reporters", "json", "--output", out)
-	baseline := hasHead(dir)
+	baseline := headcopy.HasHead(dir)
 	if baseline {
 		// jscpd's own --baseline-from-ref checks HEAD out as a git worktree, which writes into the
 		// repository's .git, and that is read-only in a sandbox. So HEAD is exported into a temporary
 		// folder, which only reads .git, and its clones become the baseline file.
 		base := filepath.Join(out, "head")
-		if err := exportHead(dir, base); err != nil {
+		if err := headcopy.Export(dir, base); err != nil {
 			return nil, fmt.Errorf("%w: %v", errUnavailable, err)
 		}
 		file := filepath.Join(out, "baseline.json")
@@ -130,30 +131,6 @@ func jscpd(dir string, args []string) error {
 		return fmt.Errorf("%w: jscpd failed: %v: %s", errUnavailable, err, strings.TrimSpace(errb.String()))
 	}
 	return nil
-}
-
-// exportHead writes the files of dir as HEAD has them into to, without writing to the repository.
-func exportHead(dir, to string) error {
-	if err := os.MkdirAll(to, 0o755); err != nil {
-		return err
-	}
-	var archive, errb bytes.Buffer
-	git := exec.Command("git", "archive", "--format=tar", "HEAD:./")
-	git.Dir, git.Stdout, git.Stderr = dir, &archive, &errb
-	if err := git.Run(); err != nil {
-		return fmt.Errorf("git archive of HEAD failed: %v: %s", err, strings.TrimSpace(errb.String()))
-	}
-	errb.Reset()
-	tar := exec.Command("tar", "-x", "-C", to)
-	tar.Stdin, tar.Stderr = &archive, &errb
-	if err := tar.Run(); err != nil {
-		return fmt.Errorf("unpacking HEAD failed: %v: %s", err, strings.TrimSpace(errb.String()))
-	}
-	return nil
-}
-
-func hasHead(dir string) bool {
-	return exec.Command("git", "-C", dir, "rev-parse", "--verify", "--quiet", "HEAD").Run() == nil
 }
 
 // parse reads jscpd's JSON report. Without a HEAD to compare with, every copy is new.
@@ -280,7 +257,7 @@ func Main(dir string, args []string, w io.Writer) int {
 	}
 	clones, err := Scan(dir, minTokens)
 	if err != nil {
-		fmt.Fprintf(w, "could not run: %s\n", strings.TrimPrefix(err.Error(), errUnavailable.Error()+": "))
+		fmt.Fprintf(w, "%s\n", strings.TrimPrefix(err.Error(), errUnavailable.Error()+": "))
 		return ExitUnavailable
 	}
 	found := Findings(clones, rels)

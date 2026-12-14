@@ -8,12 +8,14 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"slices"
 	"sort"
 	"strconv"
 	"strings"
 
 	"keel/checks"
 	"keel/complexity"
+	"keel/deadcode"
 	"keel/duplication"
 )
 
@@ -445,6 +447,7 @@ func editInEditor(name string, orig []byte, validate func([]byte) error) (edited
 func checksRun(args []string) error {
 	complexity.Register(globalChecksPath()) // host complexity and host duplication run inside keel here
 	duplication.Register()
+	deadcode.Register()
 	f, err := parseCheckFlags(args)
 	if err != nil {
 		return err
@@ -649,6 +652,10 @@ func writeChecks(dir, p string) error {
 	if globs := healthGlobs(dir); len(globs) > 0 {
 		set.Checks = append(set.Checks, complexityCheck(globs), duplicationCheck(globs))
 		found = append(found, "code health (host complexity and host duplication: "+strings.Join(globs, ", ")+")")
+		if slices.Contains(globs, "**/*.go") {
+			set.Checks = append(set.Checks, deadcodeCheck())
+			found = append(found, "dead code at the gate (host deadcode)")
+		}
 	}
 	if err := set.Save(); err != nil {
 		return err

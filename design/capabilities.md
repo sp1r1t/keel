@@ -29,7 +29,7 @@ The same shape as the complexity check, which becomes the first capability:
 
 - **One `host` command per capability** (`host complexity`, `host duplication`, `host deadcode`, `host mutation`), run inside the checks runner (`checks.Internal`), so it works the same in the sandbox and in `keel checks run` on the host.
 - **One adapter per language and tool.** An adapter only measures and reports, in one shape per capability (functions with metrics; clones with locations; unused symbols; surviving mutants). The rules live once, in the capability's core.
-- **Only what changed counts.** Every capability judges the change, never the whole project, so a worker never fails on code it did not touch. Complexity and duplication compare with `HEAD`; dead code compares the unused symbols after the group with those at the start of the run, so code that a change made unused counts even in a file the change did not touch.
+- **Only what changed counts.** Every capability judges the change, never the whole project, so a worker never fails on code it did not touch. Complexity and duplication compare with `HEAD`; dead code compares the whole module's unused functions with those at `HEAD` (the previous group's commit at a gate), so code that a change made unused counts even in a file the change did not touch.
 - **A missing tool is unchecked**, exit 125, as for every check. `host <capability> --doctor` lists the adapters and what is missing.
 
 The table in keel's code is the registry of these adapters: capability, language, tool, where it runs. `keel quality table` prints it as Markdown, and a test fails when `docs/quality.md` does not contain the same table.
@@ -60,7 +60,11 @@ Checks that run on the whole change rather than on one file get a new field, `"w
 
 The user's rule: unused code goes immediately. So dead code is never a warning: it fails the gate, and the repair agent removes it.
 
-- **Go:** `deadcode` from golang.org/x/tools reports functions no `main` can reach. Needs the whole program and its dependencies, which the run installs.
+- **Go:** the analysis of `deadcode` from golang.org/x/tools, linked into `host` (+3.1 MB, 12.1 → 15.1 MB) instead of installing the 18 MB binary. It is short: load the module with its tests, build SSA, run rapid type analysis from every `main` and `init`, and every function declared in the module that is not reached is dead. Tests count as callers (`Tests: true`), so a helper only a test uses is alive; generated files are left out.
+- **What counts:** dead now and not dead at `HEAD`, compared by package and name. `HEAD` is exported with `git archive` (package `headcopy`, shared with duplication), because `.git` is read-only in the sandbox. At a gate `HEAD` is the previous group's commit, so this is "dead code this group made".
+- **It runs once per gate**, through `"when": "gate"`: a check with it is left out after each edit and run once at the gate with `{files}`, all the group's changed files it applies to (deleted files included, since deleting a file can leave its callees dead). `host deadcode` only uses the files to see whether any Go code changed; the analysis is always the whole module.
+- **Code that does not build** is a finding (exit 1), not unchecked: the agent can fix it. No `go` or no `go.mod` is unchecked (125).
+- The first trial on keel found two dead functions, `deleteWorkerProvider` and `lastOfKind`, both left behind by earlier changes. They are removed.
 - **TS/JS:** knip (unused files, exports, dependencies), from the project's `node_modules`.
 - **Python:** vulture, small, with a confidence threshold (80% at first, to keep false alarms out).
 - Dead code that was there before the run is listed in the run report and found by `keel quality scan`, for the planning room. It does not fail a worker.
@@ -81,14 +85,15 @@ Over 10 MB needs the user's approval before it goes into the image. Tools that c
 |---|---|---|
 | lizard (with `-Ecognitive`) | 12 MB | In the image, approved |
 | jscpd | 47 MB | In the image, approved |
-| deadcode, gremlins, vulture, mutmut | not measured | Measure before building |
+| deadcode, linked into `host` | +3.1 MB | Built |
+| gremlins, vulture, mutmut | not measured | Measure before building |
 
 ## Build plan
 
 1. **Complexity as a capability**, plus the registry, `keel quality list|on|off|table` and `docs/quality.md`. Cognitive complexity for TS, JS and Python from lizard (done).
 2. **Duplication** with jscpd, once its size is approved.
-3. **`when` for checks**, and `{files}`; the gate and the final gate run them.
-4. **Dead code**, at the gate.
+3. **`when` for checks**, and `{files}`; the gate runs them (done; the final gate still to come, with mutation testing).
+4. **Dead code**, at the gate (Go done; knip and vulture still to come).
 5. **Mutation testing**, at the final gate.
 6. **Security**: gitleaks, then the pattern tools.
 7. **Generic architecture rules.**
@@ -96,5 +101,5 @@ Over 10 MB needs the user's approval before it goes into the image. Tools that c
 ## Open questions
 
 - Duplication's minimum size: 50 tokens as a start; jscpd's default is 50 tokens and 5 lines.
-- Whether `deadcode` for Go should also count exported functions no test or `main` uses, or only report what is unreachable from `main`.
+- Exported functions count like any other: a library with no `main` and no test of its own has every function dead. Such a module needs tests that use its API, or the check switched off.
 - mutmut 3 has no option for line ranges; it may need to run on whole changed files.

@@ -320,8 +320,3 @@ func attachedWorkerProviders(sandbox string) (map[string]bool, error) {
 	}
 	return have, nil
 }
-
-// deleteWorkerProvider removes an account's worker provider and profile, if there are any.
-func deleteWorkerProvider(account string) {
-	openshellQuiet("provider", "delete", workerProviderName(account))
-}

@@ -4,6 +4,7 @@ import (
 	"errors"
 	"fmt"
 	"path/filepath"
+	"slices"
 	"strconv"
 	"strings"
 
@@ -144,6 +145,11 @@ func capabilityCheck(c quality.Capability, dir string) (checks.Check, error) {
 		return complexityCheck(globs), nil
 	case "duplication":
 		return duplicationCheck(globs), nil
+	case "deadcode":
+		if !slices.Contains(globs, "**/*.go") {
+			return checks.Check{}, fmt.Errorf("dead code is built for Go only so far, and %s has no Go code", dir)
+		}
+		return deadcodeCheck(), nil
 	}
 	return checks.Check{}, fmt.Errorf("%s has no check yet", c.ID)
 }
@@ -173,6 +179,12 @@ func complexityCheck(globs []string) checks.Check {
 func duplicationCheck(globs []string) checks.Check {
 	return checks.Check{ID: "duplication", Files: globs, Timeout: 60,
 		Run: []string{"host", "duplication", "--min-tokens", strconv.Itoa(duplication.DefaultMinTokens), "{file}"}}
+}
+
+// deadcodeCheck finds Go functions that a group's changes left unused, once, at the gate.
+func deadcodeCheck() checks.Check {
+	return checks.Check{ID: "deadcode", Files: []string{"**/*.go"}, When: "gate", Timeout: 180,
+		Run: []string{"host", "deadcode", "{files}"}}
 }
 
 func checkIndex(set *checks.File, id string) int {

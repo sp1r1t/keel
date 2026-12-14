@@ -46,6 +46,8 @@ func TestParse(t *testing.T) {
 		"no run":       `{"checks":[{"id":"a","files":["*"]}]}`,
 		"duplicate id": `{"checks":[{"id":"a","files":["*"],"run":["x"]},{"id":"a","files":["*"],"run":["x"]}]}`,
 		"timeout":      `{"checks":[{"id":"a","files":["*"],"run":["x"],"timeout":9999}]}`,
+		"when":         `{"checks":[{"id":"a","files":["*"],"run":["x"],"when":"later"}]}`,
+		"gate format":  `{"checks":[{"id":"a","files":["*"],"run":["x"],"when":"gate","format":true}]}`,
 	} {
 		if _, err := Parse("x", []byte(body)); err == nil {
 			t.Errorf("%s: want an error", name)
@@ -183,6 +185,28 @@ func TestRunFiles(t *testing.T) {
 	}
 	if out, code := RunFiles(root, []string{"a.txt", "c.md"}, sets); code != 1 || !strings.Contains(out, "nofoo") || !strings.Contains(out, "unchecked") {
 		t.Errorf("a failure comes first and the unchecked are still listed: %d %q", code, out)
+	}
+}
+
+// A check with "when": "gate" runs once at the gate, on all the files it applies to, and never after an edit.
+func TestGateCheck(t *testing.T) {
+	dir := project(t, `{"checks":[{"id":"all","files":["*.txt"],"when":"gate","run":["sh","-c","echo \"$@\" >> calls; exit 1","sh","{files}"]}]}`)
+	os.WriteFile(filepath.Join(dir, "a.txt"), []byte("a\n"), 0o644)
+	os.WriteFile(filepath.Join(dir, "b.txt"), []byte("b\n"), 0o644)
+	sets, root, err := Sets(dir, "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if out, err := Decide(event(dir, filepath.Join(dir, "a.txt"), "s"), Options{StateDir: t.TempDir()}); err != nil || out != "" {
+		t.Fatalf("after an edit a gate check does not run: %q %v", out, err)
+	}
+	out, code := RunFiles(root, []string{"a.txt", "b.txt", "c.md"}, sets)
+	if code != 1 || !strings.Contains(out, `Check "all" failed on the changed files`) {
+		t.Fatalf("gate: %d %q", code, out)
+	}
+	calls, _ := os.ReadFile(filepath.Join(dir, "calls"))
+	if string(calls) != "a.txt b.txt\n" {
+		t.Fatalf("the check ran with %q, want once with a.txt b.txt", calls)
 	}
 }
 

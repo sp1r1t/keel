@@ -59,7 +59,7 @@ var Capabilities = []Capability{
 		Tools: map[string]Tool{"Go": {"jscpd", true}, "TypeScript / JavaScript": {"jscpd", true}, "Python": {"jscpd", true}}},
 	{ID: "deadcode", Summary: "no code that the change left unused, wherever it lives",
 		When:  "at the gate",
-		Tools: map[string]Tool{"Go": {"deadcode", false}, "TypeScript / JavaScript": {"knip", false}, "Python": {"vulture", false}}},
+		Tools: map[string]Tool{"Go": {"deadcode (in host)", true}, "TypeScript / JavaScript": {"knip", false}, "Python": {"vulture", false}}},
 	{ID: "mutation", Summary: "no surviving mutant in changed lines: every change some test would notice",
 		When:  "at the final gate",
 		Tools: map[string]Tool{"Go": {"gremlins", false}, "TypeScript / JavaScript": {"Stryker", false}, "Python": {"mutmut", false}}},

@@ -85,10 +85,10 @@ A branch is the unit of work, not a plan. Each `keel/` branch has its own worktr
 
 `keel branch` lists the branches, with how far each is ahead of and behind its base, the plans that ran on it, and any work a halted run left.
 
-`keel branch merge <name>` brings a finished branch into its base, with a fast-forward, so the history stays straight and nothing gets a merge commit:
+`keel branch merge <name>` brings a finished branch into its base with a fast-forward. No commit is rewritten: the base gets the branch's commits as they were made and gated.
 
-1. In the branch's worktree it rebases the branch onto its base. A conflict stops it and leaves everything as it was; resolve it in a plan on the branch, or by hand in the worktree.
-2. It runs the final gate (`make workflow-final-gate`, `--final-gate` for another) in the branch's factory floor. Red: the rebase is undone and nothing is merged.
+1. If the base moved on since the branch started, it merges the base into the branch, in the branch's worktree (one merge commit, "Merge main into keel/login"). If it didn't move, nothing happens here. A conflict stops it and leaves everything as it was; resolve it in a plan on the branch, or by hand in the worktree.
+2. It runs the final gate (`make workflow-final-gate`, `--final-gate` for another) in the branch's factory floor, so the combination is tested before the base sees it. Red: the merge commit is undone and nothing is merged.
 3. It fast-forwards the base to the branch. When the base is checked out in the project folder, git moves its files too, so the folder must have no uncommitted changes. A base checked out in another worktree is refused.
 4. It removes the worktree, the factory floor and the branch, whose commits are now in the base. `--keep` keeps them.
 

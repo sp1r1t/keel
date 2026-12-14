@@ -55,9 +55,11 @@ func TestBranchRemembersBase(t *testing.T) {
 	}
 }
 
-func TestBranchMergeRebasesAndFastForwards(t *testing.T) {
+func TestBranchMergeKeepsHistoryAndFastForwards(t *testing.T) {
 	repo := branchRepo(t)
-	// main moved on after the branch started: the merge must rebase, not make a merge commit.
+	// main moved on after the branch started: main is merged into the branch, then main
+	// fast-forwards. The branch's own commit stays as it was.
+	branchTip, _ := gitIn(repo, "rev-parse", "keel/login")
 	os.WriteFile(filepath.Join(repo, "c.txt"), []byte("c\n"), 0o644)
 	gitIn(repo, "add", "-A")
 	gitIn(repo, "commit", "-qm", "c")
@@ -68,9 +70,12 @@ func TestBranchMergeRebasesAndFastForwards(t *testing.T) {
 	if *calls != 1 {
 		t.Errorf("gate ran %d times", *calls)
 	}
-	log, _ := gitIn(repo, "log", "--format=%s", "main")
-	if log != "b\nc\na" {
+	log, _ := gitIn(repo, "log", "--first-parent", "--format=%s", "main")
+	if log != "Merge main into keel/login\nb\na" {
 		t.Errorf("main history:\n%s", log)
+	}
+	if !isAncestor(repo, branchTip, "main") {
+		t.Error("the branch's commit was rewritten")
 	}
 	if _, err := os.Stat(filepath.Join(repo, "b.txt")); err != nil {
 		t.Error("the project folder did not get the branch's file")

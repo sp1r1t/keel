@@ -27,10 +27,11 @@ The planning session sees every branch through git, without a worktree of its ow
 git log main..keel/login, git diff main...keel/login, git show keel/login:src/app.js.
 
 merge, in the branch's worktree:
-  1. rebases the branch onto its base, so the base can move forward without a merge commit
-     (a conflict stops it and leaves everything as it was)
+  1. when the base moved on since the branch started, merges the base into the branch, so that
+     the base can then fast-forward; no commit is rewritten (a conflict stops it and leaves
+     everything as it was)
   2. runs the final gate (make workflow-final-gate) in the branch's factory floor; when it is
-     red, the rebase is undone and nothing is merged
+     red, that merge commit is undone and nothing is merged
   3. fast-forwards the base to the branch
   4. removes the worktree, the factory floor and the branch (all its commits are now in the base)
 
@@ -223,15 +224,15 @@ func branchMerge(args []string) error {
 	}
 	old, _ := gitIn(wd, "rev-parse", "HEAD")
 	if !isAncestor(repo, base, b) {
-		say(fmt.Sprintf("rebasing %s onto %s", b, base))
-		if out, err := gitIn(wd, "rebase", base); err != nil {
+		say(fmt.Sprintf("%s moved on since %s started: merging it into the branch", base, b))
+		if out, err := gitIn(wd, "merge", "--no-edit", "-m", "Merge "+base+" into "+b, base); err != nil {
 			conflicts, _ := gitIn(wd, "diff", "--name-only", "--diff-filter=U")
-			gitIn(wd, "rebase", "--abort")
+			gitIn(wd, "merge", "--abort")
 			if conflicts == "" {
-				return fmt.Errorf("git rebase %s failed: %s", base, lastLines(out, 10))
+				return fmt.Errorf("git merge %s failed: %s", base, lastLines(out, 10))
 			}
-			return fmt.Errorf("%s conflicts with %s in %s. Nothing was changed. Resolve it in a plan on the branch, or rebase by hand in %s",
-				b, base, strings.ReplaceAll(conflicts, "\n", ", "), tilde(wd))
+			return fmt.Errorf("%s conflicts with %s in %s. Nothing was changed. Resolve it in a plan on the branch, or merge %s by hand in %s",
+				b, base, strings.ReplaceAll(conflicts, "\n", ", "), base, tilde(wd))
 		}
 	}
 
@@ -244,7 +245,7 @@ func branchMerge(args []string) error {
 		if err == nil {
 			err = fmt.Errorf("%s exited %d", strings.Join(gate, " "), code)
 		}
-		return fmt.Errorf("the final gate on %s rebased onto %s is red (%v); nothing was merged and the branch is as it was:\n%s", b, base, err, lastLines(out, 15))
+		return fmt.Errorf("the final gate on %s with %s merged in is red (%v); nothing was merged and the branch is as it was:\n%s", b, base, err, lastLines(out, 15))
 	}
 
 	tip, _ := gitIn(wd, "rev-parse", "HEAD")

@@ -6,7 +6,7 @@ commands: [keel docs, keel start, keel sessions]
 related: [layers, concepts, install, sandboxes]
 ---
 
-Keel runs coding agents in sandboxes and keeps them within limits you set. Claude Code is supported now; Codex and Cursor are planned.
+Keel runs coding agents in sandboxes and keeps them within limits you set. Claude Code is fully supported. Codex and Cursor run in the sandbox too (`keel agent codex`, `keel agent cursor`), so far without the regulator, the quality checks and the factory's workers.
 
 Keel is built on [OpenShell](https://github.com/ai-openshell/openshell), which provides the sandboxes and enforces their file, network and system-call rules. Keel adds what OpenShell does not have: token budgets, logins per account, access to host tools, and one command to start a project's sandbox.
 
@@ -44,4 +44,5 @@ Keel has two layers: hard limits (the sandbox) and the factory inside it, where 
 - Built and in daily use on Linux: budget hook, accounts, planning rooms, broker.
 - macOS (Apple Silicon): the code supports OpenShell's VM driver and the broker is tested there, but a sandbox image for arm64 is not published yet.
 - Built, newer: the factory: planning commands, `keel run` with its factory floor (see [plans and runs](orchestrator.md)).
-- Planned: automatic stop of idle sandboxes, Keel profiles, Codex and Cursor.
+- Built, newest: quality capabilities: complexity, duplication and dead code in Go, TypeScript and JavaScript, Python and Kotlin (see [quality capabilities](quality.md)). Mutation testing is designed, not built.
+- Planned: automatic stop of idle sandboxes, Keel profiles, and the regulator, quality checks and factory workers for Codex and Cursor.

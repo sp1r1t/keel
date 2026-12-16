@@ -4,9 +4,11 @@
 
 **Ship better software.**
 
-Keel runs coding agents in sandboxes and keeps them within limits you set: a token budget per session, logins the agent cannot read, only its own project folder, only the Claude API on the network, and host tools (Gradle, `adb`, `nmap`) only through a broker that checks every command. Claude Code is supported now; Codex and Cursor are planned. Keel is built on [OpenShell](https://github.com/ai-openshell/openshell).
+Keel runs coding agents in sandboxes and keeps them within limits you set: a token budget per session, logins the agent cannot read, only its own project folder, only the Claude API on the network, and host tools (Gradle, `adb`, `nmap`) only through a broker that checks every command. Claude Code is fully supported. Codex and Cursor run in the sandbox too (`keel agent codex`, `keel agent cursor`), so far without the regulator, the quality checks and the factory's workers. Keel is built on [OpenShell](https://github.com/ai-openshell/openshell).
 
 Keel has two layers. The sandbox is layer 1: hard limits that do not depend on the agent's cooperation. The **factory** is layer 2: a planning room where you and an agent write a plan, and a factory floor where `keel run` turns the plan into code with worker agents, gates between the stations and a check at the end, leaving a branch for you to review. See `keel docs layers` and `keel docs orchestrator`.
+
+Quality checks run after every edit an agent makes and again at every gate: formatting, and the quality capabilities a project switches on, such as cognitive complexity, duplicated code and dead code, in Go, TypeScript and JavaScript, Python and Kotlin. They judge only what the agent changed, and a check that cannot run never counts as passed. See `keel docs checks` and `keel docs quality`.
 
 ## Quick start
 
@@ -34,6 +36,8 @@ Start with `keel docs overview`, then `keel docs concepts`. `keel docs security`
 ## Repository
 
 - `cli/`: the `keel` command; `cli/host/`: the `host` client used inside sandboxes.
+- `plan/`: plans and their checker (`keel-plan`); `boundary/`: the file boundary of a worker.
+- `checks/`: the quality checks runner; `quality/`: the table of quality capabilities; `complexity/`, `duplication/`, `deadcode/`: the capabilities, one adapter per language.
 - `docs/`: the documentation; `docs/web/`: the website template.
 - `image/`: the sandbox image `keel:latest`.
 - `tests/`: end-to-end tests that need OpenShell; `go test ./...` for the rest.
